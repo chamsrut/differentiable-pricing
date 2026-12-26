@@ -1,0 +1,21 @@
+{
+  "about": "Digests of the small dataset. CI makes it again with scripts/generate_american_dataset.py --small.",
+  "files": {
+    "train/part-0000.npy": {
+      "rows": 1000,
+      "sha256": "3e862ffb608c14771cac70e4fa50b6ae02b3b0d7bd7518fdf393355454001250"
+    },
+    "train/part-0001.npy": {
+      "rows": 1000,
+      "sha256": "fd0c279a04fe52a0d8852ec7d4015dcbe8dcea77d04340e7b7ca62d60b33c950"
+    },
+    "train/part-0002.npy": {
+      "rows": 1000,
+      "sha256": "5d83f347db09607e27396b2c3b5159ee49695a02f7a9d8203c07bd7c6c37d980"
+    },
+    "stress/part-0000.npy": {
+      "rows": 1000,
+      "sha256": "2b63242448b3a6bd661e81d2d5007ffdb9ea5a06768f85203593358c625b93db"
+    }
+  }
+}

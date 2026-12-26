@@ -59,6 +59,17 @@ foreach(library dp_fast dp_fast_portable)
     endforeach()
 endforeach()
 
+# The dataset generator and the test of its random contracts, in the portable build only.
+add_executable(dp_generate apps/generate.cpp)
+target_link_libraries(dp_generate PRIVATE dp_fast_portable)
+target_compile_options(dp_generate PRIVATE ${DP_FAST_WARNINGS})
+string(JOIN " " flags -O3 ${DP_FAST_PORTABLE_FLAGS})
+target_compile_definitions(dp_generate PRIVATE DP_FAST_FLAGS="${flags}")
+add_executable(dp_fast_portable_test_sampling tests/test_sampling.cpp)
+target_link_libraries(dp_fast_portable_test_sampling PRIVATE dp_fast_portable)
+target_compile_options(dp_fast_portable_test_sampling PRIVATE ${DP_FAST_WARNINGS})
+add_test(NAME dp_fast_portable_test_sampling COMMAND dp_fast_portable_test_sampling)
+
 find_package(Threads REQUIRED)
 foreach(program benchmark compare_labels)
     add_executable(dp_${program} apps/${program}.cpp)

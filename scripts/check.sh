@@ -79,6 +79,9 @@ if [[ "$(uname -sm)" == "Linux x86_64" ]]; then
     cmake -S cpp/fast -B build/fast
     cmake --build build/fast --parallel
     ctest --test-dir build/fast --output-on-failure --parallel 4
+    rm -rf build/fast/small
+    python3 scripts/generate_american_dataset.py --small \
+        --output build/fast/small --expect cpp/fast/data/small_dataset.json
 fi
 
 # The Python suite covers the pybind11 boundary and the dataset generator, so
