@@ -27,7 +27,7 @@ Before any change:
    [docs/architecture.md](docs/architecture.md) — also a normative contract,
    not narrative — whenever the work touches language-boundary architecture,
    artifact identity/provenance, model structure, or stage-1 compatibility.
-5. [docs/american-neural-architecture-freeze-v2.3.md](docs/american-neural-architecture-freeze-v2.3.md)
+5. [docs/american-neural-architecture-freeze-v2.4.md](docs/american-neural-architecture-freeze-v2.4.md)
    — the normative parent of the American neural-pricer roadmap — whenever the
    work touches the American surrogate: its teacher, datasets, partitions,
    references, Greeks, artifacts, native inference, or acceptance sequencing.
@@ -42,7 +42,7 @@ edit policy for each document class are in
 1. code, versioned configuration, and frozen evidence (`docs/results/`,
    `docs/figures/`);
 2. normative contracts — for the American neural-pricer roadmap,
-   [docs/american-neural-architecture-freeze-v2.3.md](docs/american-neural-architecture-freeze-v2.3.md)
+   [docs/american-neural-architecture-freeze-v2.4.md](docs/american-neural-architecture-freeze-v2.4.md)
    first; then [docs/architecture.md](docs/architecture.md) and the
    applicable `docs/*-contract.md` files;
 3. [docs/decision-log.md](docs/decision-log.md);
@@ -91,14 +91,37 @@ it is the work to pick up.
 5. Run the narrowest relevant test, then the project's full local gate.
 6. Resolve review findings, then rerun the gates.
 
-## No agent-supervised expensive numerical runs
+## Long numerical runs
 
-Long numerical studies (CRR convergence, LSM cross-check, PDE label-policy
-pilots, market ingestion/reconstruction) are manual, terminal-invoked jobs
-only. No hook, CI job, or agent may launch one, schedule one, or treat its
-completion as a gate. An agent may report the documented command; a human
-runs it, reviews the raw report, and only then does a designated script
-freeze a snapshot.
+An agent may launch a long numerical run (label generation, training, a
+convergence or benchmark study) once the user has approved that run or the task
+step that contains it. Before starting, say what it will run, roughly how long
+it will take, and on how many cores. Every such run:
+
+- uses a configuration and seed that are already committed, and records the
+  commit, the exact command, and the CPU model;
+- prints progress and can resume after being stopped, because a cloud machine
+  can shut down in the middle of it;
+- writes raw output under the ignored `artifacts/` tree. Only small reports are
+  committed.
+
+These limits still hold:
+
+- No hook or CI job launches or schedules a long run, or treats its completion
+  as a gate.
+- A finished run does not certify its own result. A snapshot under
+  `docs/results/` is frozen only by its designated script, after a human has
+  reviewed the raw report.
+- Once a final partition is written, no agent or development code opens, hashes,
+  counts, or otherwise inspects it. A final evaluation is one named command that
+  a human types, once.
+- No finished study is rerun, and no consumed partition is reused.
+- The market archive is used only on a machine where the user has put it, never
+  in CI. Nothing derived from it is committed.
+
+This section replaced "No agent-supervised expensive numerical runs" (DEC-051).
+Checksum-locked contracts and older task specs still cite that title. The
+finished studies they describe keep their own terms.
 
 ## Verification requirements
 

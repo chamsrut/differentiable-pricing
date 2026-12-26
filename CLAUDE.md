@@ -4,7 +4,7 @@
 
 Read `AGENTS.md` first, in full — it is imported above and holds every
 durable, cross-tool rule (mission, source-of-truth hierarchy, git/data
-safety, the bounded workflow, the ban on agent-supervised expensive runs,
+safety, the bounded workflow, the rules for long numerical runs,
 and the preliminary-vs-independent-review distinction). This file imports
 `AGENTS.md` and primarily adds Claude Code-specific instructions. It also
 repeats a small number of critical shared reading, workflow, and
@@ -17,7 +17,7 @@ Also read, before starting work:
   evidence, limitations, and the **exact next task**. It is the authority on
   what the project is doing right now; this file deliberately does not
   duplicate it, so it cannot go stale here.
-- [docs/american-neural-architecture-freeze-v2.3.md](docs/american-neural-architecture-freeze-v2.3.md)
+- [docs/american-neural-architecture-freeze-v2.4.md](docs/american-neural-architecture-freeze-v2.4.md)
   — the normative parent of the American neural-pricer roadmap, whenever the
   work touches the American surrogate.
 - The active task spec, and [docs/tasks/README.md](docs/tasks/README.md) for
@@ -139,7 +139,7 @@ triage subagent: [docs/agent-system.md](docs/agent-system.md).
 ## Required workflow
 
 1. Read `AGENTS.md`, the relevant contract(s) — including
-   [docs/american-neural-architecture-freeze-v2.3.md](docs/american-neural-architecture-freeze-v2.3.md)
+   [docs/american-neural-architecture-freeze-v2.4.md](docs/american-neural-architecture-freeze-v2.4.md)
    for American neural work — and the active task spec.
 2. State the numerical or software assumption being changed.
 3. Make the smallest coherent change.

@@ -10,7 +10,7 @@ Nothing in this file is evidence that a planned piece is implemented; see
 `AGENTS.md` (repository root) is **automatically discovered and loaded by
 Codex**. It contains the shared, durable, cross-tool coding-agent rules:
 mission, source-of-truth hierarchy, git/data safety, the bounded
-implementation workflow, the ban on agent-supervised expensive runs, and the
+implementation workflow, the rules for long numerical runs, and the
 preliminary-vs-independent-review distinction. It is written to be read
 directly by Codex, and by any other AGENTS.md-aware tool, not only Claude
 Code.
@@ -105,13 +105,13 @@ and is syntactically/format-clean with whichever tools were actually
 available," nothing more — and specifically not "linted" if Ruff was absent
 and the fallback ran instead.
 
-## Long jobs remain manual
+## Long jobs need approval
 
-No hook, skill, or subagent may launch, schedule, or gate on a long
-numerical study (CRR convergence, LSM cross-check, PDE label-policy pilots,
-market ingestion/reconstruction). See `AGENTS.md`, "No agent-supervised
-expensive numerical runs," and `docs/project-state.md`, "Operational
-constraints."
+The main session may launch a long numerical run once the user has approved it
+or the task step that contains it, under the conditions in `AGENTS.md`, "Long
+numerical runs" (DEC-051). No hook, CI job, or review subagent launches or
+schedules one, and a finished run does not certify its own result. A final
+evaluation is still a command that a human types.
 
 ## Cross-tool skill sharing requires a prototype
 

@@ -1,6 +1,6 @@
 # Task 9C-C2b2: deterministic parallel/resumable generation infrastructure
 
-> **Lifecycle: deferred.** Not the active task and not work to pick up. Task specs are marked in place and never relocated; the lifecycle grouping is [../README.md](../README.md). The one active task is [task-9i-architecture-v2-3-phase-0.md](task-9i-architecture-v2-3-phase-0.md).
+> **Lifecycle: deferred.** Not the active task and not work to pick up. Task specs are marked in place and never relocated; the lifecycle grouping is [../README.md](../README.md). The active task is listed there.
 
 ## Status
 
@@ -27,8 +27,7 @@ specification to resume from, unchanged. This file stays at this path — the
 repository marks task status in place and has no `tasks/deferred/` location —
 so every link to it stays valid.
 
-The single active task is
-[task-9d-data-holdings-audit.md](task-9d-data-holdings-audit.md) (DEC-030).
+The active task is listed in [../README.md](../README.md).
 
 ## Objective
 

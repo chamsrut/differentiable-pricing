@@ -202,45 +202,40 @@ An accepted label policy is not an accepted dataset.
 
 ---
 
-## The neural surrogate: Architecture Freeze v2.3
+## The neural surrogate: roadmap v2.4
 
-[**docs/american-neural-architecture-freeze-v2.3.md**](docs/american-neural-architecture-freeze-v2.3.md)
-is the normative parent of the American neural-pricer roadmap. It is a
-contract, and it wins over every other document about the American neural
-design. In brief:
+[**docs/american-neural-architecture-freeze-v2.4.md**](docs/american-neural-architecture-freeze-v2.4.md)
+is the normative parent of the American neural-pricer roadmap. It is a contract,
+and it wins over every other document about the American neural design. In brief:
 
-- **The teacher is reproducible C++ CRR.** The base label is
-  $L_N = \tfrac12[CRR_N + CRR_{N+1}]$, with both components persisted. Depth $N$
-  is not a network input, and $CRR_N$ is not recoverable from an $N+1$ tree —
-  changing $N$ changes the whole lattice.
-- **Base label and deep reference are separate objects.** Final evaluation
-  reports the decomposition $V_{NN}-L_N$, $V_{NN}-L_{ref}$, and $L_N-L_{ref}$,
-  so teacher discretization is never silently charged to the network.
-  Price-reference and per-Greek reference depths may differ, because
-  differentiation amplifies finite-depth lattice error differently.
-- **Unseen state and deeper tree test different things.** "Out of sample" means
-  an unseen option state $x$; changing $N$ is a reference-quality axis.
-- **All partitions are generated atomically** — train, validation, development
-  holdouts, the neutrally sampled final interpolation set, and a predeclared
-  economic stress set — from one invocation of one committed generator
-  configuration, bound by one manifest. "Untouched final" becomes a property of
-  a precommitted sampling design, not of a second sampling event.
-- **Adaptive-development controls are architectural**: append-only attempt
-  ledger, declared attempt budget, development holdouts, final-partition access
-  guard, one-shot final evaluation, no post-final tuning under the same claim.
-- **The model artifact is deterministic and non-pickle**, loadable from C++.
-- **Native C++ inference is the production latency path.** The question is not
-  whether PyTorch beats CRR; it is whether the exact frozen deployed function,
-  implemented natively, beats the matched native CRR request. No speedup is
-  asserted until native timings exist.
+- **Speed counts only at equal error.** The network is compared with the best
+  version of each classical method (vectorized and smoothed trees, a direct-solve
+  PDE, the Andersen–Lake–Offengenden method, analytic approximations, and an
+  interpolation table) on one error-against-time chart.
+- **Targets.** A root-mean-square error of at most 3e-5 of spot, aiming for 1e-5,
+  at no more than 3 µs per price on one core.
+- **Labels are ten times more accurate than the target** and come from committed
+  C++ source. The reference is ten times more accurate again and is confirmed by a
+  method from another numerical family.
+- **The network is small and runs in C++** from a deterministic, non-pickle file.
+- **One run generates every partition.** The final set is sampled neutrally and
+  opened once, by a human. Every training attempt is recorded.
 - **Greek claims are bounded by reference quality.** Agreement with a
-  finite-depth lattice Greek does not establish a continuous-American Greek
-  unless the reference is itself converged.
+  finite-depth lattice Greek does not establish a true American Greek unless the
+  reference is itself converged.
 
-The complexity claim the architecture permits, and no more: standard CRR
-backward induction is $O(N^2)$ time per option; a frozen network with $P$
-parameters has fixed $O(P)$ inference work, which is $O(1)$ with respect to
-lattice depth $N$ — not constant with respect to model size.
+The work has five steps, in this order:
+
+1. Fair C++ baselines and a reproducible data generator.
+2. A small network in C++, with a go/no-go on accuracy and speed.
+3. Cash dividends.
+4. Real SPY and XSP quotes.
+5. The volatility surface.
+
+The complexity claim the roadmap permits, and no more: standard CRR backward
+induction is $O(N^2)$ time per option; a frozen network with $P$ parameters has
+fixed $O(P)$ inference work, which is $O(1)$ with respect to lattice depth $N$.
+Its error is fixed too, so it cannot be lowered by spending more time per price.
 
 ---
 
@@ -256,9 +251,9 @@ lattice depth $N$ — not constant with respect to model size.
 | PDE label policy | **Accepted `grid_1600x800`** — labeling only |
 | Local continuous-yield CRR dataset | Conditionally admitted, **mapping-only**; not regenerable from committed source |
 | American neural-pricer feasibility pilot (task 9G) | **Complete — negative.** `validation_gates_failed` / `failure_to_learn`; final partition unconsumed |
-| Adaptive development loop (task 9H) | Archived exploratory; roadmap superseded by v2.3; not a project result |
-| Architecture Freeze v2.3 Phase 0 (task 9I) | **Active** — Greek/head diagnostics and a native C++ feasibility prototype, in parallel |
-| Reproducible American generator, v2 dataset, v2 training | Not started |
+| Adaptive development loop (task 9H) | Archived exploratory; not a project result |
+| Roadmap step 1: fair C++ baselines and a data generator (task 10A) | **Next** — not started |
+| Roadmap steps 2–5: small network, cash dividends, real quotes, volatility surface | Not started |
 | Deterministic artifact export, native C++ inference | Not implemented |
 | Swaption stages 3–4 | Not started |
 
@@ -285,8 +280,8 @@ those snapshots alone.
   shuffle. A real claim needs at least five seeds and several label budgets.
 - **The local CRR dataset is not reproducible from committed source.** Its
   generator lives on an unmerged branch, and its label policy has no frozen
-  evidence on any branch. This is exactly why v2.3 makes a reproducible
-  generator a structural requirement.
+  evidence on any branch. The current roadmap does not use it and starts by
+  building a reproducible generator.
 - **Cross-engine agreement on the dataset is thin.** The 21-row PDE check is
   mapping-consistency evidence only — not a dataset-scale cross-check of
   250,000 labels, and not converged American-price truth.
@@ -309,8 +304,12 @@ Full, decision-linked list: [docs/project-state.md](docs/project-state.md),
 
 ## Build, test, run
 
-Prerequisites: CMake 3.20+, a C++20 compiler (recent GCC, Clang, or MSVC),
-Python 3.11+, and Git.
+**In the cloud:** open the repository in GitHub Codespaces. `.devcontainer/`
+installs the toolchain, the Python package with every test dependency, and Claude
+Code, so `./scripts/check.sh` runs straight away.
+
+**On your own machine** you need CMake 3.20+, a C++20 compiler (recent GCC,
+Clang, or MSVC), Python 3.11+, and Git.
 
 ```bash
 # C++ core only
@@ -396,9 +395,9 @@ of intrinsic value and must be evaluated as their own slice.
 
 ### Reproduce the American reference studies
 
-Deliberately **outside CI** — their production-sized grids are expensive, and
-per `AGENTS.md` every long numerical run is a manual, human-invoked terminal
-job.
+Deliberately **outside CI**, because their production-sized grids are expensive.
+No hook or CI job starts a long numerical run. The rules are in `AGENTS.md`,
+"Long numerical runs".
 
 ```bash
 python -m differentiable_pricing.american.convergence \
@@ -438,7 +437,7 @@ from proprietary quote-level data and are never staged.
 | Document | Contents |
 |---|---|
 | [docs/project-state.md](docs/project-state.md) | Current state and the exact next task — more current than this file wherever they disagree |
-| [docs/american-neural-architecture-freeze-v2.3.md](docs/american-neural-architecture-freeze-v2.3.md) | Normative parent of the American neural-pricer roadmap |
+| [docs/american-neural-architecture-freeze-v2.4.md](docs/american-neural-architecture-freeze-v2.4.md) | Normative parent of the American neural-pricer roadmap |
 | [docs/research-contract.md](docs/research-contract.md) | Hypotheses, stage reference standards, data protocol, metrics, gates, non-claims |
 | [docs/architecture.md](docs/architecture.md) | Language boundary, snapshot discipline, artifact contract, stage-1 model math |
 | [docs/american-crr-contract.md](docs/american-crr-contract.md) | Lattice, recursion, exercise metadata, complexity, convergence semantics |
@@ -483,6 +482,7 @@ docs/                           Contracts, decisions, and research protocol
 docs/results/ docs/figures/     Frozen snapshots and rendered plots
 scripts/                        Developer checks and study runners
 .claude/ .githooks/ .github/    Review agents, local hooks, CI
+.devcontainer/                  GitHub Codespaces setup
 ```
 
 **C++** owns reference pricing and analytic sensitivities, CRR early-exercise

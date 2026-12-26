@@ -1,10 +1,17 @@
 # Task 9I: Architecture v2.3 transition — Phase 0
 
+> **Lifecycle: superseded before it started.** Not the active task and not work to pick up. Task specs are marked in place and never relocated; the lifecycle grouping is [../README.md](../README.md). The active task is listed there.
+
 ## Status
 
-`Active` — **exploratory only.** Two independent workstreams run in parallel.
-Neither may open a final partition, train a new neural attempt, retune a frozen
-result, or produce a project result.
+`Superseded` by [../../decision-log.md](../../decision-log.md) DEC-050, which
+replaced Architecture Freeze v2.3 with
+[v2.4](../../american-neural-architecture-freeze-v2.4.md). No work on this task
+was recorded. Everything below is kept as it was written.
+
+The original status was: exploratory only. Two independent workstreams run in
+parallel. Neither may open a final partition, train a new neural attempt, retune
+a frozen result, or produce a project result.
 
 This task is opened by [../../decision-log.md](../../decision-log.md) DEC-049,
 which adopts

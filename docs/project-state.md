@@ -33,36 +33,30 @@ implied-volatility inversion and surface construction?
 
 ## Current accepted architecture
 
-**[american-neural-architecture-freeze-v2.3.md](american-neural-architecture-freeze-v2.3.md)
-is the normative parent of the American neural-pricer roadmap** (DEC-049). It
+**[american-neural-architecture-freeze-v2.4.md](american-neural-architecture-freeze-v2.4.md)
+is the normative parent of the American neural-pricer roadmap** (DEC-050). It
 is a contract, not narrative; where any other document disagrees with it about
-the American neural design, it wins. This file does not duplicate it.
+the American neural design, it wins. This file does not duplicate it. It replaced
+[v2.3](american-neural-architecture-freeze-v2.3.md), which is kept as history.
 
-What it settles, in one paragraph each:
+What it settles:
 
-- **The teacher is reproducible C++ CRR.** `L_N = ½[CRR_N + CRR_{N+1}]`, with
-  both components persisted. `N` is not a network input, and `CRR_N` is not
-  recoverable from an `N+1` tree.
-- **Base label and deep reference are separate objects.** Final evaluation
-  reports the three-way decomposition `V_NN − L_N`, `V_NN − L_ref`, and
-  `L_N − L_ref`, so teacher discretization is never silently charged to the
-  network. Price-reference and per-Greek reference depths may differ.
-- **All v2 partitions are generated atomically**, by one invocation of one
-  committed generator configuration, bound by one manifest. "Untouched final"
-  becomes a property of a precommitted sampling design rather than of a second
-  sampling event.
-- **The primary final interpolation set is neutrally sampled.** Model-specific
-  crossover and projection scans are separate adversarial stress diagnostics,
-  never the headline denominator.
-- **Adaptive-development controls survive the rewrite**: append-only attempt
-  ledger, declared attempt budget, development holdouts, final-partition access
-  guard, one-shot final evaluation, no post-final tuning under the same claim.
-- **The model artifact is deterministic and non-pickle**, and native C++
-  inference — not PyTorch — is the production latency path. No speedup is
-  asserted until native timings exist.
-- **E2c cannot be the v2 confirmation model**, because its teacher dataset is
-  not reproducible from committed source. It survives only as a concrete
-  specimen for the native prototype.
+- **Speed counts only at equal error.** Every method is compared on an
+  error-against-time chart, against the best version of each classical method and
+  not against this repository's unoptimized tree.
+- **Targets.** An RMSE of at most 3e-5 of spot, aiming for 1e-5, and at most 3 µs
+  per price on one core with all per-request work included.
+- **Labels are ten times more accurate than the target**, so 1,024-step tree
+  labels are not used. The reference is ten times more accurate again and is
+  confirmed by a method from another numerical family.
+- **Five steps, in order:** fair C++ baselines and a data generator; a small
+  network in C++ with a go/no-go; cash dividends; real SPY and XSP quotes; the
+  volatility surface.
+- **The data discipline of v2.3 is kept.** One run generates every partition. The
+  final set is neutral and is opened once, by a human. Attempts are budgeted and
+  recorded. The network file is deterministic and never a pickle.
+- **E2c is not developed further.** Exploratory measurements put a 16-step tree
+  ahead of it in both accuracy and speed.
 
 ---
 
@@ -96,9 +90,9 @@ of synthetic continuous-dividend-yield American CRR labels, Git-ignored and
 untracked. Admission covers learning the known continuous-yield CRR mapping and
 nothing else (DEC-033, DEC-034, DEC-035);
 [american-crr-dataset-admission.md](american-crr-dataset-admission.md). It is
-**not** regenerable from committed source — the generator is on the unmerged
-branch `feat/american-dataset-v1` — which is precisely why v2.3 requires a
-restored generator before the confirmation campaign.
+**not** regenerable from committed source, because the generator is on the
+unmerged branch `feat/american-dataset-v1`. The current roadmap does not use it
+and builds a new generator instead (task 10A).
 
 **Task 9G — the one American neural experiment that has run — failed.** Its
 locked `run-to-validation` was invoked once by the human operator. Every entry
@@ -117,7 +111,7 @@ workbench, the append-only attempt ledger, the interim research brief, the
 E2c checkpoint, and decision entries `DEC-041`–`DEC-048` — lives **only** on the
 unmerged branch `experiment/task-9h-american-pricer-development`, archived at
 tag `task-9h-v1-exploratory-pre-v2.3` (commit `3950ed0`). Its roadmap is
-superseded by v2.3 (DEC-049); its evidence is preserved as exploratory history.
+superseded (DEC-049, DEC-050); its evidence is preserved as exploratory history.
 
 **Not built:** no accepted, versioned American training dataset; no accepted
 American neural surrogate; no reproducible American generator on this branch;
@@ -169,14 +163,14 @@ SPY dataset or surrogate. C++ deployment today is `SmoothMlp` inference only.
   finite-depth CRR Greek does not establish a continuous-American Greek unless
   the numerical Greek reference is itself adequately converged. Where it is not,
   the reference limitation is reported and no continuous-American claim is made
-  (freeze §15, §16.5). **There is no Gamma-degeneracy statistic**, and none is
+  (freeze v2.4, section 12). **There is no Gamma-degeneracy statistic**, and none is
   expected: the Vega metric exists because the declared downstream IV Newton
   workflow divides by Vega, and Gamma gets one only if a future declared
   workflow makes Gamma-near-zero operationally relevant. Gamma is assessed on
-  accuracy, sign/convexity behaviour, and crossover curvature (freeze §17.5).
+  accuracy, sign/convexity behaviour, and crossover curvature (freeze v2.4, section 12).
 - **No latency claim.** No native inference path exists, so no measured speedup
   exists. Memory-bandwidth and FLOP arithmetic are plausibility checks, never
-  latency results (freeze §13.3).
+  latency results (freeze v2.4, section 11).
 - **In-envelope interpolation only.** No boundary, extrapolation/OOD, or
   scenario-shock partition has been built or evaluated.
 - **No calibrated curve or volatility surface exists.** The real-market track
@@ -204,36 +198,30 @@ authoritative for them.
 
 ## Exact next task
 
-**Task 9I — the Architecture v2.3 Phase 0 transition** —
-[tasks/active/task-9i-architecture-v2-3-phase-0.md](tasks/active/task-9i-architecture-v2-3-phase-0.md)
-(DEC-049). Two independent, **exploratory** workstreams run in parallel:
+**Task 10A — fair C++ baselines and a reproducible data generator** —
+[tasks/active/task-10a-fair-baselines-and-generator.md](tasks/active/task-10a-fair-baselines-and-generator.md)
+(DEC-050). It is step 1 of the roadmap, it has not started, and it is planned for
+GitHub Codespaces (DEC-051).
 
-**A. Finish only the carried-forward Greek/head diagnostics** from the archived
-Task 9H line: the depth-convergence qualification propagation, the
-reference-digest and protocol-commit recording, the normalized-Vega degeneracy
-units repair with its three-bucket excess report, the removal of Gamma
-degeneracy from decision-bearing interpretation, and the B.2 eligibility
-dimensional-invariance test — all committed **before** any Grid-1 model result
-is observed — then Grid 1 validation, Grid 1 H1, Grid 2 spot crossover, and
-Grid 2b volatility crossover.
+1. Build the baselines in `cpp/fast/`: a vectorized tree, a smoothed tree with
+   extrapolation, native ALO, a direct-solve PDE, analytic approximations, and an
+   interpolation table.
+2. Measure error against time for all of them on one contract list.
+3. Choose the label method and the reference method from those measurements.
+4. Build the generator, with a small dataset regenerated byte for byte in CI.
+5. Generate the full dataset once and commit its manifest.
 
-**B. Independently build the native C++ E2c feasibility prototype**: the exact
-frozen deployed function in float64, numerically equivalent to fixed Python
-test vectors first, then benchmarked at batch 1 and batch 8 against a matched
-native CRR adjacent-average request.
+**Two traps.** Many source files, including the root `CMakeLists.txt`,
+`pyproject.toml`, the pricing engines, and the Python bindings, are locked by
+checksum, so new C++ goes in its own folder. The spec has a layout that was tried
+and works. And 1,024-step tree labels, which the old dataset used, are not
+accurate enough.
 
-**These are exploratory inputs to the v2 design, not confirmation work.**
-Neither may open a final partition, spend a neural attempt, or promote E2c's
-weights toward the v2 confirmation model. A negative or inconclusive answer on
-either side is a valid completion.
+After it comes step 2, the small network with its go/no-go, which needs its own
+specification and approval before any training.
 
-After Phase 0 is understood, the freeze's **Phase 1** — committing the v2
-architecture, application tolerances, reference-error budget, Greek-reference
-rules, attempt budget, sampling design, final-access policy, and native
-benchmark contract — is the next task, and needs its own spec and review.
-
-Everything else under `tasks/active/` is completed, deferred, or on hold. The
-lifecycle grouping is [tasks/README.md](tasks/README.md); specs are marked in
+Everything else under `tasks/active/` is completed, deferred, on hold, or
+superseded. The lifecycle grouping is [tasks/README.md](tasks/README.md); specs are marked in
 place and never relocated so that decision-log links keep resolving.
 
 ---
@@ -253,14 +241,19 @@ place and never relocated so that decision-log links keep resolving.
 | Task 9D: local data-holdings catalogue and integrity audit | Complete; admits nothing | [data-holdings-catalogue.md](data-holdings-catalogue.md) (DEC-031) |
 | Task 9E: CRR dataset admission | Closed conditional and partial — mapping-only; cross-check, semantic-coverage, and near-duplicate gates not discharged | [american-crr-dataset-admission.md](american-crr-dataset-admission.md) (DEC-034, DEC-035) |
 | Task 9G: American neural-pricer feasibility pilot | **Negative** — `validation_gates_failed` / `failure_to_learn`; final partition unconsumed | [results/american_neural_pilot_results_v1.json](results/american_neural_pilot_results_v1.json) (DEC-038) |
-| Task 9H: adaptive American price-model development | Archived exploratory; superseded by v2.3; not a project result | branch `experiment/task-9h-american-pricer-development`, tag `task-9h-v1-exploratory-pre-v2.3` (DEC-049) |
+| Task 9H: adaptive American price-model development | Archived exploratory; roadmap superseded; not a project result | branch `experiment/task-9h-american-pricer-development`, tag `task-9h-v1-exploratory-pre-v2.3` (DEC-049) |
 
 ---
 
 ## Operational constraints
 
-- **Long numerical studies are manual, human-invoked terminal jobs only** —
-  never CI-, hook-, or agent-triggered. See [../AGENTS.md](../AGENTS.md).
+- **An agent may launch a long numerical run once the user has approved it** or
+  the task step that contains it. Hooks and CI never launch one, and a final
+  evaluation is still typed by a human. Conditions:
+  [../AGENTS.md](../AGENTS.md), "Long numerical runs" (DEC-051).
+- **GitHub Codespaces is the main place for development and long runs**, set up
+  by `.devcontainer/` (DEC-051). A codespace is temporary, so push after every
+  meaningful result.
 - **Frozen evidence is never hand-edited.** Each snapshot family has one
   designated generator/validator script;
   `scripts/freeze_pde_label_policy_v2_results.py --check` and
@@ -273,7 +266,7 @@ place and never relocated so that decision-log links keep resolving.
   [american-crr-contract.md](american-crr-contract.md),
   [american-crr-dataset-admission.md](american-crr-dataset-admission.md), and
   [pde-numerical-contract.md](pde-numerical-contract.md). Editing any of them by
-  one byte fails that gate. They therefore still describe the pre-v2.3 plan in
+  one byte fails that gate. They therefore still describe an earlier plan in
   places; where they disagree with the freeze about the American neural design,
   **the freeze wins**, and they are read as the record of what task 9G built.
   See [documentation-map.md](documentation-map.md), "Digest-pinned documents."
@@ -308,7 +301,7 @@ place and never relocated so that decision-log links keep resolving.
 
 | Topic | Document |
 |---|---|
-| American neural-pricer architecture (normative parent) | [american-neural-architecture-freeze-v2.3.md](american-neural-architecture-freeze-v2.3.md) |
+| American neural-pricer architecture (normative parent) | [american-neural-architecture-freeze-v2.4.md](american-neural-architecture-freeze-v2.4.md) |
 | Hypotheses, gates, data protocol, non-claims | [research-contract.md](research-contract.md) |
 | Language boundary, artifact contract, stage-1 model math, phase-1 American representation | [architecture.md](architecture.md) |
 | CRR lattice and convergence semantics | [american-crr-contract.md](american-crr-contract.md) |
@@ -327,12 +320,13 @@ place and never relocated so that decision-log links keep resolving.
 1. Read [../AGENTS.md](../AGENTS.md) in full.
 2. Read this file in full.
 3. Read
-   [american-neural-architecture-freeze-v2.3.md](american-neural-architecture-freeze-v2.3.md)
+   [american-neural-architecture-freeze-v2.4.md](american-neural-architecture-freeze-v2.4.md)
    if the work touches the American neural-pricer roadmap.
 4. Read the active task spec, [tasks/README.md](tasks/README.md) for lifecycle.
 5. Read the normative contract for whatever you are about to touch.
 6. Check `git status` and the current branch before doing anything else.
-7. Do not run an expensive numerical study yourself; report the command.
+7. Launch a long numerical run only if the user approved it or its task step, and
+   follow [../AGENTS.md](../AGENTS.md), "Long numerical runs".
 8. Do not commit or push without an explicit instruction in the current
    conversation.
 9. If you are reviewing rather than implementing, your findings are

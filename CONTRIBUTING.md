@@ -31,7 +31,7 @@ machine state.
 
 When two documents disagree, the higher tier is correct: code/config/frozen
 evidence, then normative contracts — for the American neural-pricer roadmap
-[docs/american-neural-architecture-freeze-v2.3.md](docs/american-neural-architecture-freeze-v2.3.md)
+[docs/american-neural-architecture-freeze-v2.4.md](docs/american-neural-architecture-freeze-v2.4.md)
 first, then [docs/architecture.md](docs/architecture.md) and the applicable
 `docs/*-contract.md` files — then
 [docs/decision-log.md](docs/decision-log.md), then
@@ -171,4 +171,7 @@ Pull requests should include:
 - independent code review and, for quant changes, numerical review.
 
 Do not commit proprietary market data, licensed datasets, credentials, large
-generated labels, or model checkpoints.
+generated labels, or training checkpoints. An exported network file under 1 MB
+may be committed (see
+[docs/american-neural-architecture-freeze-v2.4.md](docs/american-neural-architecture-freeze-v2.4.md),
+section 18).

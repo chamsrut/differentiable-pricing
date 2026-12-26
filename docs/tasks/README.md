@@ -21,10 +21,10 @@ Exactly one forward-looking task is active.
 
 | Task | Spec | State |
 |---|---|---|
-| 9I — Architecture v2.3 transition, Phase 0 | [active/task-9i-architecture-v2-3-phase-0.md](active/task-9i-architecture-v2-3-phase-0.md) | `Active` — two parallel exploratory workstreams; opens no final partition and trains no new attempt |
+| 10A — fair C++ baselines and a reproducible data generator | [active/task-10a-fair-baselines-and-generator.md](active/task-10a-fair-baselines-and-generator.md) | `Active` — not started; step 1 of the roadmap; trains no network and opens no final partition |
 
 Its normative parent is
-[../american-neural-architecture-freeze-v2.3.md](../american-neural-architecture-freeze-v2.3.md).
+[../american-neural-architecture-freeze-v2.4.md](../american-neural-architecture-freeze-v2.4.md).
 
 ## Completed
 
@@ -48,6 +48,14 @@ work to pick up.
 | 9C-C2b2 — deterministic parallel/resumable generation | [active/task-9c-c2b2-parallel-resumable-generation.md](active/task-9c-c2b2-parallel-resumable-generation.md) | The XSP/SPY phase requires dataset-scale PDE generation (DEC-029) |
 | 9F — private object storage and vendor ingestion | [active/task-9f-remote-data-access-plan.md](active/task-9f-remote-data-access-plan.md) | A recorded decision that the project needs machine-to-machine access to its own archive |
 
+## Superseded
+
+Replaced by a later decision before any work was recorded.
+
+| Task | Spec | Replaced by |
+|---|---|---|
+| 9I — Architecture v2.3 transition, Phase 0 | [active/task-9i-architecture-v2-3-phase-0.md](active/task-9i-architecture-v2-3-phase-0.md) | Roadmap v2.4 and task 10A (DEC-050) |
+
 ## Archived exploratory line
 
 **Task 9H — adaptive American price-model development** is not on this branch.
@@ -55,8 +63,8 @@ Its specification, attempt ledger, interim research brief, and decision entries
 `DEC-041`–`DEC-048` live only on the unmerged branch
 `experiment/task-9h-american-pricer-development`, archived at tag
 `task-9h-v1-exploratory-pre-v2.3` (commit `3950ed0`). Nothing it produced is a
-project result; it is exploratory input to the v2 design. Task 9I carries
-forward only the Greek/head diagnostics named in its own spec.
+project result. The current roadmap does not carry its diagnostics or its
+network forward (DEC-050).
 
 Decision IDs `DEC-039`–`DEC-048` are reserved by that archived line and are
 therefore intentionally absent from this branch's linear decision history.

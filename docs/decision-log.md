@@ -1452,3 +1452,73 @@ snapshot, which remains authoritative for the numbers.
   [project-state.md](project-state.md),
   [documentation-map.md](documentation-map.md),
   DEC-001, DEC-028, DEC-031, DEC-033, DEC-034, DEC-036, DEC-038
+
+### DEC-050 — Adopt roadmap v2.4: speed at equal error, cash dividends, real quotes
+
+- **Status:** Active. **Supersedes** DEC-049's choice of v2.3 as the normative
+  parent and of task 9I as the next task. The rest of DEC-049 stands: the reserved
+  decision IDs, the preserved task 9H evidence, and the rule that E2c cannot be
+  the confirmation model.
+- **Context:** v2.3 would first have studied the Greeks of the existing network
+  (E2c) and ported it to C++. Exploratory timings compared methods at equal
+  accuracy instead. A vectorized 16-step tree was more accurate than E2c and far
+  faster than a C++ port of it would be. The repository's tree was about ten times
+  slower than a vectorized one with identical prices. A 1,024-step tree, which
+  labelled the old dataset, was only as accurate as the network needs to be. None
+  of these numbers is a project result.
+- **Decision:** Adopt
+  [american-neural-architecture-freeze-v2.4.md](american-neural-architecture-freeze-v2.4.md)
+  as the normative parent of the American neural-pricer roadmap. It sets the
+  targets (RMSE of at most 3e-5 of spot, aiming for 1e-5, at no more than 3 µs per
+  price), requires fair baselines, labels ten times more accurate than the target,
+  and a reference ten times more accurate than the labels, and fixes five steps:
+  baselines and generator, small network with a go/no-go, cash dividends, real SPY
+  and XSP quotes, volatility surface.
+- **Approval:** The project owner agreed to replace v2.3 with a roadmap built on
+  the accuracy target and cash dividends, and to the order of the five steps. The
+  text itself has had only preliminary review, in the session that wrote it.
+- **Consequences:**
+  - Task 9I is superseded in place, before any work on it was recorded. Its Greek
+    diagnostics and its C++ port of E2c are not carried out.
+  - The next task is
+    [10A](tasks/active/task-10a-fair-baselines-and-generator.md).
+  - The phase order of DEC-028 is unchanged. Hypothesis H2 (transfer from the
+    European network) is not tested by this roadmap and stays open.
+  - The safeguards of v2.3 are kept: one run for every partition, a neutral final
+    set opened once by a human, a recorded attempt budget, a deterministic network
+    file, and Greek claims limited by the reference. Section 19 of v2.4 maps every
+    v2.3 section.
+  - No threshold of a finished protocol changes, no final partition was opened,
+    and no frozen result was touched. The five checksum-locked contracts are
+    unchanged, and v2.4 wins where they differ about the American neural design.
+- **Authoritative links:**
+  [american-neural-architecture-freeze-v2.4.md](american-neural-architecture-freeze-v2.4.md),
+  [tasks/active/task-10a-fair-baselines-and-generator.md](tasks/active/task-10a-fair-baselines-and-generator.md),
+  [project-state.md](project-state.md), DEC-028, DEC-031, DEC-049
+
+### DEC-051 — Work moves to GitHub Codespaces, and agents may launch approved long runs
+
+- **Status:** Active. **Supersedes** DEC-013.
+- **Context:** DEC-013 let only a human start a long numerical run. The project
+  owner wants to work in GitHub Codespaces, with a terminal and results saved to
+  GitHub as they appear, and asked for that rule to be relaxed because it was
+  written for older tools.
+- **Decision:** GitHub Codespaces is the main place for development and long
+  runs, set up by `.devcontainer/`. An agent may launch a long run once the project
+  owner has approved it or the task step that contains it. The conditions are in
+  [../AGENTS.md](../AGENTS.md), "Long numerical runs": committed configuration and
+  seed, recorded commit and CPU, visible progress, and the ability to resume.
+- **What does not change:** No hook or CI job launches or schedules a long run, or
+  treats its completion as a gate, and a finished run does not certify its own
+  result. No agent opens a final partition, and a final evaluation is typed by a
+  human. Snapshots are frozen only by their script after a human has reviewed the
+  raw report. The market archive is used only where the project owner has put it,
+  and it stays out of Git with everything derived from it.
+- **Consequences:** Finished studies keep the terms they ran under. Task 9G's
+  `final-evaluate` stays forbidden (DEC-038), and the task 9C-C3 stages are never
+  rerun (DEC-025). The checksum-locked
+  [pde-numerical-contract.md](pde-numerical-contract.md) and older task specs still
+  cite the old section title. A deferred task that resumes follows the new rule.
+- **Authoritative links:** [../AGENTS.md](../AGENTS.md),
+  [agent-system.md](agent-system.md), [project-state.md](project-state.md),
+  DEC-013, DEC-025, DEC-038

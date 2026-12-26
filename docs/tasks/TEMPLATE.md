@@ -56,11 +56,13 @@ can check mechanically against the frozen output. State what happens on
 failure (does the task stop, or is there a next candidate to test) as
 explicitly as what happens on success.
 
-## Manual-run protocol
+## Run protocol
 
-Exactly how this task's numerical work is invoked. Per `AGENTS.md`, long
-numerical runs are manual terminal jobs — never CI-, hook-, or
-agent-triggered. State the commands, their order, and any preconditions.
+Exactly how this task's numerical work is invoked: the commands, their order,
+any preconditions, the expected time and cores, and how a stopped run resumes.
+Say which runs the user has approved. Per `AGENTS.md`, "Long numerical runs",
+an agent may launch approved runs; hooks and CI never do, and a final
+evaluation is typed by a human.
 
 ## Artifact policy
 
