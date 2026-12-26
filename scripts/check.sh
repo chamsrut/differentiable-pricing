@@ -45,6 +45,9 @@ python3 scripts/freeze_pde_label_policy_v2_results.py --check
 # no pricing, training, latency measurement or IV inversion, and never opens a
 # dataset partition, so it passes with artifacts/ absent.
 python3 scripts/freeze_american_neural_pilot_results.py --check
+# Task 10A: the error-against-time measurements, the dataset manifest, and the chart. It applies the
+# acceptance gates again to the committed numbers and reads no dataset file.
+python3 scripts/freeze_american_baselines_results.py --check
 
 if command -v ruff >/dev/null 2>&1; then
     ruff check python scripts .claude/hooks

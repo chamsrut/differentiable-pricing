@@ -92,7 +92,7 @@ nothing else (DEC-033, DEC-034, DEC-035);
 [american-crr-dataset-admission.md](american-crr-dataset-admission.md). It is
 **not** regenerable from committed source, because the generator is on the
 unmerged branch `feat/american-dataset-v1`. The current roadmap does not use it
-and builds a new generator instead (task 10A).
+and has a new, committed generator instead (task 10A).
 
 **Task 9G — the one American neural experiment that has run — failed.** Its
 locked `run-to-validation` was invoked once by the human operator. Every entry
@@ -113,10 +113,21 @@ unmerged branch `experiment/task-9h-american-pricer-development`, archived at
 tag `task-9h-v1-exploratory-pre-v2.3` (commit `3950ed0`). Its roadmap is
 superseded (DEC-049, DEC-050); its evidence is preserved as exploratory history.
 
-**Not built:** no accepted, versioned American training dataset; no accepted
-American neural surrogate; no reproducible American generator on this branch;
-no deterministic C++-loadable model artifact; no native C++ inference path; no
-SPY dataset or surrogate. C++ deployment today is `SmoothMlp` inference only.
+**Roadmap step 1 — finished and frozen, not yet accepted independently (DEC-053).**
+`cpp/fast/` holds a fast C++ version of every classical method, and one benchmark
+compares them at equal error. On random contracts, at an RMSE of 1e-5 of spot, ALO
+needs 1.2 µs per price and an interpolation table 0.34 µs. This repository's own tree
+needs 3,012 µs for 1.04e-5. Close to the exercise boundary, ALO needs 3.0 µs and no
+table is that accurate. A committed generator wrote 2,600,000 labelled contracts with a continuous
+dividend yield, and their prices have an RMSE of 1.3e-7 at worst. Frozen:
+[results/american_baselines_results_v1.json](results/american_baselines_results_v1.json),
+[results/american_dataset_v2_manifest.json](results/american_dataset_v2_manifest.json),
+[figures/american_baselines_error_time.svg](figures/american_baselines_error_time.svg).
+
+**Not built:** no independently accepted American training dataset; no accepted
+American neural surrogate; no deterministic C++-loadable model artifact; no native
+C++ inference path; no SPY dataset or surrogate. C++ deployment today is `SmoothMlp`
+inference only.
 
 ---
 
@@ -168,9 +179,10 @@ SPY dataset or surrogate. C++ deployment today is `SmoothMlp` inference only.
   workflow divides by Vega, and Gamma gets one only if a future declared
   workflow makes Gamma-near-zero operationally relevant. Gamma is assessed on
   accuracy, sign/convexity behaviour, and crossover curvature (freeze v2.4, section 12).
-- **No latency claim.** No native inference path exists, so no measured speedup
-  exists. Memory-bandwidth and FLOP arithmetic are plausibility checks, never
-  latency results (freeze v2.4, section 11).
+- **No latency claim for a network.** The times of the classical pricers are measured
+  (DEC-053), but no native inference path exists, so no measured speedup exists.
+  Memory-bandwidth and FLOP arithmetic are plausibility checks, never latency
+  results (freeze v2.4, section 11).
 - **In-envelope interpolation only.** No boundary, extrapolation/OOD, or
   scenario-shock partition has been built or evaluated.
 - **No calibrated curve or volatility surface exists.** The real-market track
@@ -198,37 +210,27 @@ authoritative for them.
 
 ## Exact next task
 
-**Task 10A — fair C++ baselines and a reproducible data generator** —
-[tasks/active/task-10a-fair-baselines-and-generator.md](tasks/active/task-10a-fair-baselines-and-generator.md)
-(DEC-050). It is step 1 of the roadmap. Its code is finished and tested:
+**Independent acceptance of step 1.** Task 10A is finished and frozen
+([tasks/active/task-10a-fair-baselines-and-generator.md](tasks/active/task-10a-fair-baselines-and-generator.md),
+DEC-053). A fresh top-level session now reads its evidence cold and accepts or rejects
+the label method. No network is trained on the dataset before that.
 
-- `cpp/fast/` holds the baselines: a vectorized tree, a smoothed tree with
-  extrapolation, ALO, a direct-solve PDE, analytic approximations, and an
-  interpolation table.
-- `scripts/generate_american_dataset.py` generates the dataset. CI makes a small
-  one again and compares it byte for byte.
+**Then the specification of step 2**, the small network in C++ with its go/no-go. The
+project owner approves it before any training. It has to:
 
-What is left, in order:
+- state a time limit tighter than the roadmap's 3 µs, because on random contracts ALO
+  needs only 1.2 µs at an RMSE of 1e-5;
+- fix the values that section 20 of the roadmap leaves to step 2;
+- settle the points under "Notes for later steps" and "For step 2" in the task 10A
+  spec.
 
-1. Run `scripts/run_american_baselines.py` on a quiet machine: about 25 minutes on
-   four cores. The project owner approved this run, the next one, and the open
-   values in the spec (DEC-052).
-2. Generate the full dataset once: about two minutes on four cores.
-3. After the project owner has reviewed the report, freeze it with
-   `scripts/freeze_american_baselines_results.py`, and add its `--check` to CI and
-   `scripts/check.sh`.
+**If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
+completion report of task 10A has the command that rebuilds it in about four minutes
+and compares every file with the frozen manifest.
 
 **A trap.** Many source files, including the root `CMakeLists.txt`,
 `pyproject.toml`, the pricing engines, and the Python bindings, are locked by
 checksum, so new C++ goes in `cpp/fast/`.
-
-**What exploratory runs already show.** ALO needs about 1.2 µs for one price at an
-RMSE of 1e-5, and an interpolation table needs 0.3 µs. The roadmap expected about
-10 µs and allows the network 3 µs, so the time target has to be tightened before
-step 2 starts.
-
-After it comes step 2, the small network with its go/no-go, which needs its own
-specification and approval before any training.
 
 Everything else under `tasks/active/` is completed, deferred, on hold, or
 superseded. The lifecycle grouping is [tasks/README.md](tasks/README.md); specs are marked in
@@ -266,8 +268,9 @@ place and never relocated so that decision-log links keep resolving.
   meaningful result.
 - **Frozen evidence is never hand-edited.** Each snapshot family has one
   designated generator/validator script;
-  `scripts/freeze_pde_label_policy_v2_results.py --check` and
-  `scripts/freeze_american_neural_pilot_results.py --check` run offline in
+  `scripts/freeze_pde_label_policy_v2_results.py --check`,
+  `scripts/freeze_american_neural_pilot_results.py --check`, and
+  `scripts/freeze_american_baselines_results.py --check` run offline in
   `scripts/check.sh` and CI, reading only tracked files.
 - **Five contracts are content-digest-pinned** by task 9G's frozen protocol
   (`configs/american_neural_pilot_protocol_v1.toml`, enforced in

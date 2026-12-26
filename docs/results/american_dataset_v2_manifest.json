@@ -1,0 +1,639 @@
+{
+  "name": "american-option-v2",
+  "columns": [
+    "type",
+    "spot",
+    "strike",
+    "maturity",
+    "rate",
+    "dividend_yield",
+    "volatility",
+    "price",
+    "delta",
+    "vega",
+    "stratum"
+  ],
+  "files": {
+    "train/part-0000.npy": {
+      "rows": 100000,
+      "sha256": "63a98e5490522b8914376039ea1220eb64b77fae41e808a7dc648fa021442f4b"
+    },
+    "train/part-0001.npy": {
+      "rows": 100000,
+      "sha256": "f8a321596062acb02ba678f525c5f5ff7ca2bd23ab6debcb13457bb4ea7957d9"
+    },
+    "train/part-0002.npy": {
+      "rows": 100000,
+      "sha256": "e6dfc8b228491b89d0479939c8b508ea529e5b182ff012bab151157f184b1b65"
+    },
+    "train/part-0003.npy": {
+      "rows": 100000,
+      "sha256": "dcacbd9da657ef5a232f9071f71571a2291e6624f77ddd2037d64e8bcbda8f4c"
+    },
+    "train/part-0004.npy": {
+      "rows": 100000,
+      "sha256": "c337553d79c5e47f4d0b50c7d4ada0f868753e84239f98c8e9db53c813e2d056"
+    },
+    "train/part-0005.npy": {
+      "rows": 100000,
+      "sha256": "282fcc6af09a43b9252dfa62f12cc7188e377f33f11e7e7d421cc11e4712431c"
+    },
+    "train/part-0006.npy": {
+      "rows": 100000,
+      "sha256": "aebb7045bc7573b3c03c32c3d1ff49b5a50d1311786023b1d03c30130121a11e"
+    },
+    "train/part-0007.npy": {
+      "rows": 100000,
+      "sha256": "c9e8683d5e648984e6a5329c49ab8765184674c20067c5cf77ace81e4ebe4c15"
+    },
+    "train/part-0008.npy": {
+      "rows": 100000,
+      "sha256": "1698cd30fb2d5bf6667577f6664679772abb6298c71dde7891b4f5cf9cd860df"
+    },
+    "train/part-0009.npy": {
+      "rows": 100000,
+      "sha256": "4af2d9843c44404647e8b69190afe856901bd92b04525c883f6ea4fdd912d95e"
+    },
+    "train/part-0010.npy": {
+      "rows": 100000,
+      "sha256": "75cfd978487e34f4b8a12ef44eca7aea46caf7dc70eafc53980dcaa7032de32a"
+    },
+    "train/part-0011.npy": {
+      "rows": 100000,
+      "sha256": "692908f0e3cb0628bba81d689890ce2ecef0c16e2a33aad734affcb8837b7ed9"
+    },
+    "train/part-0012.npy": {
+      "rows": 100000,
+      "sha256": "15e03f05eb55247d801a353fe817a4d14c12a37991ba59c9ff22a6871d1cd060"
+    },
+    "train/part-0013.npy": {
+      "rows": 100000,
+      "sha256": "7f1a8e233361957312d6be72a4fc39f270d07204f4f23f853a9fea3f09d87d8d"
+    },
+    "train/part-0014.npy": {
+      "rows": 100000,
+      "sha256": "c7cf2fbd55fe33a852aa1b30771a3f0e3bbdc6a6e7ce01b5e1b396036f702c84"
+    },
+    "train/part-0015.npy": {
+      "rows": 100000,
+      "sha256": "459e1c3be4d60d32fec5d813a281b086b06ba50a2ce2ae944ee75a807af1c2da"
+    },
+    "train/part-0016.npy": {
+      "rows": 100000,
+      "sha256": "ee4b78cef1f922b77768c21ecdaacd6d6fbddb378f41c69fe0a039fe6a98b9cf"
+    },
+    "train/part-0017.npy": {
+      "rows": 100000,
+      "sha256": "8a92ae4bfa616a693b4ca2d38f875ee141e6c82141504d58006ea8b1cac69736"
+    },
+    "train/part-0018.npy": {
+      "rows": 100000,
+      "sha256": "a66c45adac64ee3a2f3b821577322f7267e2323afba8803df7580f467bd01173"
+    },
+    "train/part-0019.npy": {
+      "rows": 100000,
+      "sha256": "22a21bea9bc8113bea350a17ed3dd330a679325d1d118ecbe3ecf220057f0256"
+    },
+    "validation/part-0000.npy": {
+      "rows": 100000,
+      "sha256": "c2ae26ac626a9c1337f560ad22309cd4b2379902505af63b39b95845ef07340d"
+    },
+    "holdout_1/part-0000.npy": {
+      "rows": 100000,
+      "sha256": "5de94c87d1b3567a256528042f5a47c19e99fac1ddb511012976f935880dc647"
+    },
+    "holdout_2/part-0000.npy": {
+      "rows": 100000,
+      "sha256": "c37231148ee1b45db384928311aac48a5812c4664b0b4bf41036912ecab69825"
+    },
+    "final/part-0000.npy": {
+      "rows": 100000,
+      "sha256": "97e636e0e94a3e59ae4b0269d3f50bfb609ae0aa6a720812666b6e45a4196d36"
+    },
+    "final/part-0001.npy": {
+      "rows": 100000,
+      "sha256": "417ee0cf219292aca3062e269b352f5c1b797348575a61cf1c53b692c20e1326"
+    },
+    "stress/part-0000.npy": {
+      "rows": 100000,
+      "sha256": "bd604e313ee571261c6a7dc47386ff0b991ea4cfdcf3430705becd60497992a4"
+    }
+  },
+  "config": {
+    "name": "american-option-v2",
+    "full": {
+      "seed": 20261226,
+      "rows_per_part": 100000,
+      "rows": {
+        "train": 2000000,
+        "validation": 100000,
+        "holdout_1": 100000,
+        "holdout_2": 100000,
+        "final": 200000,
+        "stress": 100000
+      }
+    },
+    "small": {
+      "seed": 20261227,
+      "rows_per_part": 1000,
+      "rows": {
+        "train": 3000,
+        "stress": 1000
+      }
+    },
+    "alo": {
+      "nodes": 16,
+      "iterations": 10,
+      "boundary_points": 16,
+      "price_points": 96
+    },
+    "label_limits": {
+      "price_rmse": 1e-06,
+      "delta_rmse": 0.0001,
+      "vega_rmse": 0.0001,
+      "delta_largest": 0.001,
+      "vega_largest": 0.001
+    },
+    "sampling": {
+      "largest_deviation": 5.0
+    },
+    "strata": [
+      {
+        "name": "core",
+        "weight": 0.16,
+        "type": "both",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          -0.35,
+          0.35
+        ],
+        "maturity": [
+          0.25,
+          2.0
+        ],
+        "rate": [
+          -0.01,
+          0.08
+        ],
+        "dividend_yield": [
+          0.0,
+          0.05
+        ],
+        "volatility": [
+          0.15,
+          0.5
+        ]
+      },
+      {
+        "name": "last_week",
+        "weight": 0.06,
+        "type": "both",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          -0.7,
+          0.7
+        ],
+        "maturity": [
+          0.0027397260273972603,
+          0.019178082191780823
+        ],
+        "rate": [
+          -0.01,
+          0.08
+        ],
+        "dividend_yield": [
+          0.0,
+          0.05
+        ],
+        "volatility": [
+          0.05,
+          1.0
+        ]
+      },
+      {
+        "name": "short_maturity",
+        "weight": 0.1,
+        "type": "both",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          -0.7,
+          0.7
+        ],
+        "maturity": [
+          0.019178082191780823,
+          0.25
+        ],
+        "rate": [
+          -0.01,
+          0.08
+        ],
+        "dividend_yield": [
+          0.0,
+          0.05
+        ],
+        "volatility": [
+          0.1,
+          0.8
+        ]
+      },
+      {
+        "name": "long_maturity",
+        "weight": 0.09,
+        "type": "both",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          -0.45,
+          0.45
+        ],
+        "maturity": [
+          2.0,
+          3.0
+        ],
+        "rate": [
+          -0.01,
+          0.08
+        ],
+        "dividend_yield": [
+          0.0,
+          0.05
+        ],
+        "volatility": [
+          0.1,
+          0.5
+        ]
+      },
+      {
+        "name": "low_volatility",
+        "weight": 0.14,
+        "type": "both",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          -0.35,
+          0.35
+        ],
+        "maturity": [
+          0.019178082191780823,
+          3.0
+        ],
+        "rate": [
+          -0.01,
+          0.08
+        ],
+        "dividend_yield": [
+          0.0,
+          0.05
+        ],
+        "volatility": [
+          0.05,
+          0.15
+        ]
+      },
+      {
+        "name": "high_volatility",
+        "weight": 0.06,
+        "type": "both",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          -0.6,
+          0.6
+        ],
+        "maturity": [
+          0.25,
+          3.0
+        ],
+        "rate": [
+          -0.01,
+          0.08
+        ],
+        "dividend_yield": [
+          0.0,
+          0.05
+        ],
+        "volatility": [
+          0.5,
+          0.8
+        ]
+      },
+      {
+        "name": "deep_moneyness_positive",
+        "weight": 0.05,
+        "type": "both",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          0.35,
+          0.7
+        ],
+        "maturity": [
+          0.5,
+          3.0
+        ],
+        "rate": [
+          -0.01,
+          0.08
+        ],
+        "dividend_yield": [
+          0.0,
+          0.05
+        ],
+        "volatility": [
+          0.2,
+          0.6
+        ]
+      },
+      {
+        "name": "deep_moneyness_negative",
+        "weight": 0.05,
+        "type": "both",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          -0.7,
+          -0.35
+        ],
+        "maturity": [
+          0.5,
+          3.0
+        ],
+        "rate": [
+          -0.01,
+          0.08
+        ],
+        "dividend_yield": [
+          0.0,
+          0.05
+        ],
+        "volatility": [
+          0.2,
+          0.6
+        ]
+      },
+      {
+        "name": "negative_rate",
+        "weight": 0.08,
+        "type": "both",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          -0.3,
+          0.3
+        ],
+        "maturity": [
+          0.25,
+          2.0
+        ],
+        "rate": [
+          -0.02,
+          0.0
+        ],
+        "dividend_yield": [
+          0.0,
+          0.05
+        ],
+        "volatility": [
+          0.15,
+          0.5
+        ]
+      },
+      {
+        "name": "high_dividend",
+        "weight": 0.1,
+        "type": "both",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          -0.3,
+          0.3
+        ],
+        "maturity": [
+          0.25,
+          2.0
+        ],
+        "rate": [
+          0.0,
+          0.08
+        ],
+        "dividend_yield": [
+          0.05,
+          0.12
+        ],
+        "volatility": [
+          0.15,
+          0.5
+        ]
+      },
+      {
+        "name": "high_rate_low_dividend",
+        "weight": 0.07,
+        "type": "both",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          -0.3,
+          0.3
+        ],
+        "maturity": [
+          0.25,
+          2.0
+        ],
+        "rate": [
+          0.08,
+          0.12
+        ],
+        "dividend_yield": [
+          0.0,
+          0.02
+        ],
+        "volatility": [
+          0.15,
+          0.5
+        ]
+      },
+      {
+        "name": "non_dividend_call_control",
+        "weight": 0.04,
+        "type": "call",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          -0.3,
+          0.3
+        ],
+        "maturity": [
+          0.25,
+          2.0
+        ],
+        "rate": [
+          0.0,
+          0.08
+        ],
+        "dividend_yield": [
+          0.0,
+          0.0
+        ],
+        "volatility": [
+          0.15,
+          0.5
+        ]
+      }
+    ],
+    "stress_strata": [
+      {
+        "name": "market_crash",
+        "weight": 0.25,
+        "type": "both",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          -0.7,
+          0.7
+        ],
+        "maturity": [
+          0.019178082191780823,
+          1.0
+        ],
+        "rate": [
+          0.0,
+          0.06
+        ],
+        "dividend_yield": [
+          0.0,
+          0.05
+        ],
+        "volatility": [
+          0.8,
+          1.5
+        ]
+      },
+      {
+        "name": "high_rates",
+        "weight": 0.25,
+        "type": "both",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          -0.5,
+          0.5
+        ],
+        "maturity": [
+          0.25,
+          3.0
+        ],
+        "rate": [
+          0.12,
+          0.2
+        ],
+        "dividend_yield": [
+          0.0,
+          0.05
+        ],
+        "volatility": [
+          0.1,
+          0.5
+        ]
+      },
+      {
+        "name": "expensive_to_borrow",
+        "weight": 0.25,
+        "type": "both",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          -0.7,
+          0.7
+        ],
+        "maturity": [
+          0.019178082191780823,
+          1.0
+        ],
+        "rate": [
+          0.0,
+          0.06
+        ],
+        "dividend_yield": [
+          0.12,
+          0.5
+        ],
+        "volatility": [
+          0.3,
+          1.0
+        ]
+      },
+      {
+        "name": "calm_and_long_dated",
+        "weight": 0.25,
+        "type": "both",
+        "spot": [
+          50.0,
+          150.0
+        ],
+        "log_moneyness": [
+          -0.4,
+          0.4
+        ],
+        "maturity": [
+          3.0,
+          5.0
+        ],
+        "rate": [
+          0.0,
+          0.06
+        ],
+        "dividend_yield": [
+          0.0,
+          0.05
+        ],
+        "volatility": [
+          0.03,
+          0.1
+        ]
+      }
+    ]
+  },
+  "made_by": {
+    "commit": "c8a38c3e805b2dc8c4188a9d63026602c740594c",
+    "config_sha256": "9460c14c4c3bdcf7f0e6fe1445581c9e6d4e3902ac369ad75caed4a09a5687ee",
+    "program_sha256": "9cfecc4ceb7bbfcc27e2967048599b8427c0ce16f8a4f60305bc4ee459beafa1",
+    "build": "GCC 13.3.0, -O3 -DNDEBUG -march=x86-64-v3 -ffp-contract=off",
+    "command": "python3 scripts/generate_american_dataset.py --output data/american-option-v2",
+    "cpus": [
+      "Intel(R) Xeon(R) Processor @ 2.80GHz"
+    ]
+  }
+}

@@ -96,6 +96,11 @@ jobs:
         # pricing, training, latency measurement, IV inversion or partition
         # access happens. Nothing else in this workflow invokes it.
         run: python3 scripts/freeze_american_neural_pilot_results.py --check
+      - name: Frozen task 10A baselines and dataset manifest are valid and current
+        # The same check as in scripts/check.sh. It applies the acceptance gates again to the
+        # committed numbers and draws the chart again. It measures nothing and reads no dataset
+        # file.
+        run: python3 scripts/freeze_american_baselines_results.py --check
 
   ml:
     name: Neural baseline / CPU

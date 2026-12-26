@@ -232,6 +232,29 @@ The work has five steps, in this order:
 4. Real SPY and XSP quotes.
 5. The volatility surface.
 
+### Step 1 result: what the network has to beat
+
+![Error against median time per price for every American pricer, with the Andersen–Lake–Offengenden method and the interpolation table far to the left of this repository's own tree and PDE](docs/figures/american_baselines_error_time.svg)
+
+| Method | RMSE / spot | Time per price |
+|---|---:|---:|
+| This repository's tree, 1,024 steps | 1.0e-5 | 3,012 µs |
+| The same tree, vectorized | 1.0e-5 | 108 µs |
+| Smoothed tree with extrapolation, 512 steps | 4.9e-6 | 29.1 µs |
+| Andersen–Lake–Offengenden (ALO) | 9.0e-6 | 1.21 µs |
+| Interpolation table, 20 MB | 8.3e-6 | 0.34 µs |
+
+These are 1,000 random contracts with a continuous dividend yield, priced one at a
+time on one core. At this error ALO is about 2,500 times faster than this
+repository's own tree, so beating that tree would prove nothing. Close to the exercise
+boundary ALO needs about 3 µs for the same error, and the table does not reach it. ALO
+also labels the 2.6 million contracts of the new dataset, with an RMSE of 1.3e-7 at
+worst. The large gain for a network is expected with cash dividends, where these
+shortcuts do not directly apply. All numbers:
+[docs/results/american_baselines_results_v1.json](docs/results/american_baselines_results_v1.json).
+
+### What the roadmap claims about complexity
+
 The complexity claim the roadmap permits, and no more: standard CRR backward
 induction is $O(N^2)$ time per option; a frozen network with $P$ parameters has
 fixed $O(P)$ inference work, which is $O(1)$ with respect to lattice depth $N$.
@@ -252,7 +275,7 @@ Its error is fixed too, so it cannot be lowered by spending more time per price.
 | Local continuous-yield CRR dataset | Conditionally admitted, **mapping-only**; not regenerable from committed source |
 | American neural-pricer feasibility pilot (task 9G) | **Complete — negative.** `validation_gates_failed` / `failure_to_learn`; final partition unconsumed |
 | Adaptive development loop (task 9H) | Archived exploratory; not a project result |
-| Roadmap step 1: fair C++ baselines and a data generator (task 10A) | **Next** — not started |
+| Roadmap step 1: fair C++ baselines and a data generator (task 10A) | **Finished and frozen** — the training labels await independent acceptance |
 | Roadmap steps 2–5: small network, cash dividends, real quotes, volatility surface | Not started |
 | Deterministic artifact export, native C++ inference | Not implemented |
 | Swaption stages 3–4 | Not started |
@@ -280,14 +303,14 @@ those snapshots alone.
   shuffle. A real claim needs at least five seeds and several label budgets.
 - **The local CRR dataset is not reproducible from committed source.** Its
   generator lives on an unmerged branch, and its label policy has no frozen
-  evidence on any branch. The current roadmap does not use it and starts by
-  building a reproducible generator.
+  evidence on any branch. The current roadmap does not use it. Its own generator is
+  committed, and CI rebuilds a small dataset byte for byte.
 - **Cross-engine agreement on the dataset is thin.** The 21-row PDE check is
   mapping-consistency evidence only — not a dataset-scale cross-check of
   250,000 labels, and not converged American-price truth.
-- **No latency claim.** No native inference path exists yet, so no measured
-  speedup exists. FLOP and memory-bandwidth arithmetic are plausibility checks,
-  never latency results.
+- **No latency claim for a network.** The classical pricers are timed, but no
+  network runs in C++ yet, so no measured speedup exists. FLOP and
+  memory-bandwidth arithmetic are plausibility checks, never latency results.
 - **In-envelope interpolation only.** No boundary, extrapolation/OOD, or
   scenario-shock partition has been built or evaluated.
 - **No calibrated curve or volatility surface exists.** The real-market track
@@ -420,9 +443,10 @@ designated script for that family — never by hand:
 python scripts/freeze_american_lsm_results.py --check   # offline, tracked files only
 python scripts/freeze_pde_label_policy_v2_results.py --check
 python scripts/freeze_american_neural_pilot_results.py --check
+python scripts/freeze_american_baselines_results.py --check
 ```
 
-All three `--check` invocations run in `scripts/check.sh` and in CI. They read
+All four `--check` invocations run in `scripts/check.sh` and in CI. They read
 only tracked files and rerun no pricing, training, latency measurement, or IV
 inversion.
 

@@ -1551,3 +1551,39 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10a-fair-baselines-and-generator.md](tasks/active/task-10a-fair-baselines-and-generator.md),
   [project-state.md](project-state.md), DEC-050, DEC-051
+
+### DEC-053 — Freeze the results of task 10A
+
+- **Status:** Active
+- **Context:** The final runs of DEC-052 finished at commit `c8a38c3`, and every gate
+  passed. They had been started twice before. The first start was stopped because a
+  review led to a flaw in one label check, which was fixed and joined by two stricter
+  checks. The second stopped by itself, because a coarse tree cannot price one of the
+  stress contracts. Neither had reached the dataset, and no setting or limit changed.
+- **Decision:** Freeze
+  [the measurements](results/american_baselines_results_v1.json),
+  [the dataset manifest](results/american_dataset_v2_manifest.json), and
+  [the chart](figures/american_baselines_error_time.svg).
+- **Approval:** The project owner reviewed the report and approved freezing it. This
+  does not accept the label method. That takes a fresh top-level session, and no
+  network is trained on the dataset before it.
+- **What the results show:**
+  - On random contracts, at an RMSE of 1e-5 of spot, ALO needs 1.2 µs for one price and
+    an interpolation table 0.34 µs. The project's own tree needs 3,012 µs for 1.04e-5.
+  - Close to the exercise boundary, ALO needs 3.0 µs for that error and no table reaches
+    it. Price, delta, and vega together take ALO 3.5 µs.
+  - Strikes that share a maturity and a volatility share an exercise boundary. In one
+    batch, ALO prices such a chain at 0.2 µs per strike.
+  - The label prices have an RMSE of 1.3e-7 at worst, against the reference, the
+    deepest tree, the finest grid, and theory. The limit is 1e-6.
+- **Consequences:**
+  - The 3 µs limit of roadmap v2.4 is too loose for prices of random contracts, because
+    the network has to beat ALO there. The specification of step 2 states a tighter one,
+    and the project owner approves it before any training.
+  - With a continuous dividend yield a network can gain little. The large gain is still
+    expected with cash dividends, as section 13 of the roadmap says.
+  - The configuration, the frozen files, and the final set are no longer touched. If
+    the data is lost, the generator rebuilds it and compares it with the manifest.
+- **Authoritative links:**
+  [tasks/active/task-10a-fair-baselines-and-generator.md](tasks/active/task-10a-fair-baselines-and-generator.md),
+  [project-state.md](project-state.md), DEC-050, DEC-052

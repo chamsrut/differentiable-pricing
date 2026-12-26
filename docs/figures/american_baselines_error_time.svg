@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 640" role="img">
+<title>Error and time per price of every American pricer</title>
+<style>text { font-family: Inter, ui-sans-serif, system-ui, sans-serif; }</style>
+<rect width="1000" height="640" rx="18" fill="#ffffff"/>
+<text x="36" y="42" font-size="23" font-weight="700" fill="#172033">Error and time per price, one American option at a time</text>
+<text x="36.0" y="68.0" font-size="14" text-anchor="start" fill="#536078">1,000 random contracts, one core of an Intel(R) Xeon(R) Processor @ 2.80GHz. Lower left is better.</text>
+<circle cx="41" cy="91" r="5" fill="#f47230"/>
+<text x="53.0" y="96.0" font-size="13" text-anchor="start" fill="#536078">The project's own engines</text>
+<circle cx="257" cy="91" r="5" fill="#257de0"/>
+<text x="269.0" y="96.0" font-size="13" text-anchor="start" fill="#536078">New baselines</text>
+<line x1="127.8" y1="118.0" x2="127.8" y2="560.0" stroke="#dce2ea"/>
+<text x="127.8" y="582.0" font-size="12" text-anchor="middle" fill="#536078">0.1 µs</text>
+<line x1="246.7" y1="118.0" x2="246.7" y2="560.0" stroke="#dce2ea"/>
+<text x="246.7" y="582.0" font-size="12" text-anchor="middle" fill="#536078">1 µs</text>
+<line x1="365.6" y1="118.0" x2="365.6" y2="560.0" stroke="#dce2ea"/>
+<text x="365.6" y="582.0" font-size="12" text-anchor="middle" fill="#536078">10 µs</text>
+<line x1="484.5" y1="118.0" x2="484.5" y2="560.0" stroke="#dce2ea"/>
+<text x="484.5" y="582.0" font-size="12" text-anchor="middle" fill="#536078">100 µs</text>
+<line x1="603.3" y1="118.0" x2="603.3" y2="560.0" stroke="#dce2ea"/>
+<text x="603.3" y="582.0" font-size="12" text-anchor="middle" fill="#536078">1 ms</text>
+<line x1="722.2" y1="118.0" x2="722.2" y2="560.0" stroke="#dce2ea"/>
+<text x="722.2" y="582.0" font-size="12" text-anchor="middle" fill="#536078">10 ms</text>
+<line x1="841.1" y1="118.0" x2="841.1" y2="560.0" stroke="#dce2ea"/>
+<text x="841.1" y="582.0" font-size="12" text-anchor="middle" fill="#536078">0.1 s</text>
+<line x1="960.0" y1="118.0" x2="960.0" y2="560.0" stroke="#dce2ea"/>
+<text x="960.0" y="582.0" font-size="12" text-anchor="middle" fill="#536078">1 s</text>
+<line x1="92.0" y1="560.0" x2="960.0" y2="560.0" stroke="#dce2ea"/>
+<text x="82" y="564.0" font-size="12" text-anchor="end" fill="#536078">10<tspan dy="-5" font-size="9">-9</tspan></text>
+<line x1="92.0" y1="499.5" x2="960.0" y2="499.5" stroke="#dce2ea"/>
+<text x="82" y="503.5" font-size="12" text-anchor="end" fill="#536078">10<tspan dy="-5" font-size="9">-8</tspan></text>
+<line x1="92.0" y1="438.9" x2="960.0" y2="438.9" stroke="#dce2ea"/>
+<text x="82" y="442.9" font-size="12" text-anchor="end" fill="#536078">10<tspan dy="-5" font-size="9">-7</tspan></text>
+<line x1="92.0" y1="378.4" x2="960.0" y2="378.4" stroke="#dce2ea"/>
+<text x="82" y="382.4" font-size="12" text-anchor="end" fill="#536078">10<tspan dy="-5" font-size="9">-6</tspan></text>
+<line x1="92.0" y1="317.8" x2="960.0" y2="317.8" stroke="#dce2ea"/>
+<text x="82" y="321.8" font-size="12" text-anchor="end" fill="#536078">10<tspan dy="-5" font-size="9">-5</tspan></text>
+<line x1="92.0" y1="257.3" x2="960.0" y2="257.3" stroke="#dce2ea"/>
+<text x="82" y="261.3" font-size="12" text-anchor="end" fill="#536078">10<tspan dy="-5" font-size="9">-4</tspan></text>
+<line x1="92.0" y1="196.8" x2="960.0" y2="196.8" stroke="#dce2ea"/>
+<text x="82" y="200.8" font-size="12" text-anchor="end" fill="#536078">10<tspan dy="-5" font-size="9">-3</tspan></text>
+<line x1="92.0" y1="136.2" x2="960.0" y2="136.2" stroke="#dce2ea"/>
+<text x="82" y="140.2" font-size="12" text-anchor="end" fill="#536078">10<tspan dy="-5" font-size="9">-2</tspan></text>
+<text x="526.0" y="610.0" font-size="13" text-anchor="middle" fill="#536078">Median time per price</text>
+<text transform="translate(28 339) rotate(-90)" font-size="13" text-anchor="middle" fill="#536078">RMSE as a fraction of the discounted spot</text>
+<polyline points="381.4,245.1 520.2,280.5 589.0,299.1 660.3,316.8" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="381.4" cy="245.1" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="520.2" cy="280.5" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="589.0" cy="299.1" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="660.3" cy="316.8" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<polyline points="547.4,189.0 607.5,219.8 762.1,250.0 862.5,289.6" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="547.4" cy="189.0" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="607.5" cy="219.8" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="762.1" cy="250.0" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<circle cx="862.5" cy="289.6" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<polyline points="235.9,210.3 292.7,245.1 382.2,280.5 488.3,316.8 597.9,353.1" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="235.9" cy="210.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="292.7" cy="245.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="382.2" cy="280.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="488.3" cy="316.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="597.9" cy="353.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<polyline points="278.1,252.8 305.2,273.8 336.3,296.2 374.7,311.8 420.7,336.8 471.2,366.1 524.2,372.4" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="278.1" cy="252.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="305.2" cy="273.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="336.3" cy="296.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="374.7" cy="311.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="420.7" cy="336.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="471.2" cy="366.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="524.2" cy="372.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<polyline points="362.9,236.6 422.3,289.9 486.9,327.6 555.0,377.3 625.3,406.4" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="362.9" cy="236.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="422.3" cy="289.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="486.9" cy="327.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="555.0" cy="377.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="625.3" cy="406.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<polyline points="245.0,240.1 253.2,290.1 256.4,320.7 282.3,342.5 303.0,365.8 319.5,399.1 336.0,419.8 404.2,483.4 432.5,514.9" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="245.0" cy="240.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="253.2" cy="290.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="256.4" cy="320.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="282.3" cy="342.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="303.0" cy="365.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="319.5" cy="399.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="336.0" cy="419.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="404.2" cy="483.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="432.5" cy="514.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<polyline points="176.0,253.5 178.0,270.3 180.4,303.5 190.4,322.6" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="176.0" cy="253.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="178.0" cy="270.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="180.4" cy="303.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="190.4" cy="322.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="123.6" cy="141.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="195.3" cy="187.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="197.6" cy="219.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="672.3" y="321.8" font-size="13" text-anchor="start" fill="#172033">Project's tree</text>
+<text x="874.5" y="294.6" font-size="13" text-anchor="start" fill="#172033">Project's PDE</text>
+<text x="609.9" y="358.1" font-size="13" text-anchor="start" fill="#172033">Same tree, vectorized</text>
+<text x="528.2" y="393.4" font-size="13" text-anchor="end" fill="#172033">Tree with extrapolation</text>
+<text x="637.3" y="411.4" font-size="13" text-anchor="start" fill="#172033">PDE, direct solve</text>
+<text x="444.5" y="519.9" font-size="13" text-anchor="start" fill="#172033">ALO</text>
+<text x="184.4" y="344.6" font-size="13" text-anchor="middle" fill="#172033">Table</text>
+<text x="135.6" y="146.2" font-size="13" text-anchor="start" fill="#172033">European price</text>
+<text x="207.3" y="189.2" font-size="13" text-anchor="start" fill="#172033">Bjerksund-Stensland</text>
+<text x="209.6" y="227.2" font-size="13" text-anchor="start" fill="#172033">QD+</text>
+</svg>

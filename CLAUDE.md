@@ -129,12 +129,13 @@ triage subagent: [docs/agent-system.md](docs/agent-system.md).
   `docs/tasks/active/` holds completed, deferred, and on-hold specs too,
   because specs are marked in place and never relocated.
 - **Frozen-result checks:** `./scripts/check.sh` and CI both run
-  `python scripts/freeze_pde_label_policy_v2_results.py --check` and
-  `python scripts/freeze_american_neural_pilot_results.py --check`. Both are
+  `python scripts/freeze_pde_label_policy_v2_results.py --check`,
+  `python scripts/freeze_american_neural_pilot_results.py --check`, and
+  `python scripts/freeze_american_baselines_results.py --check`. All are
   offline: they read only tracked files and rerun no pricing, training,
-  latency measurement, or IV inversion. The task 9C-C3 and task 9G snapshots
+  latency measurement, or IV inversion. The task 9C-C3, 9G, and 10A snapshots
   they enforce are frozen evidence — never regenerate, reformat, or hand-edit
-  either to make a check pass.
+  one to make a check pass.
 
 ## Required workflow
 

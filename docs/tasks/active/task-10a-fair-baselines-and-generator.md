@@ -2,10 +2,10 @@
 
 ## Status
 
-`Active`. The pricers (`cpp/fast/`), the benchmark, the label comparison, and the
-dataset generator exist and are tested. Gates 1, 2, and 8 pass, and gate 7 passes
-in CI. The project owner approved the open values below and the final runs
-(DEC-052). Nothing is frozen until the project owner has reviewed their report.
+`Active`. The work is done, every gate passed, and the project owner reviewed the
+results before they were frozen (DEC-053). They are in the
+[completion report](#completion-report) below. One thing is left: a fresh top-level
+session has to accept the label method before any network is trained on the dataset.
 
 This is step 1 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -255,11 +255,92 @@ the label method needs a fresh top-level session, as described in
 
 ## Completion report
 
-Record the error-against-time table, the chosen label and reference methods with
-their measured errors, the dataset manifest digest, and which gates passed or
-failed. Update [../../project-state.md](../../project-state.md) and
-[../README.md](../README.md), and add an entry to
-[../../decision-log.md](../../decision-log.md).
+The final runs were made on 26 December 2026 at commit `c8a38c3`, on one cloud
+machine with an Intel Xeon at 2.80 GHz and GCC 13.3. Frozen (DEC-053):
+
+- [every measurement](../../results/american_baselines_results_v1.json)
+- [the dataset manifest](../../results/american_dataset_v2_manifest.json)
+- [the error-against-time chart](../../figures/american_baselines_error_time.svg)
+
+**Answer 1: the fastest classical method at each error.** Microseconds per price, for
+1,000 random contracts priced one at a time on one core. A column is an RMSE of at
+most that size. A dash means that no tested setting is that accurate.
+
+| Method | 1e-3 | 1e-4 | 1e-5 | 1e-6 |
+|---|---:|---:|---:|---:|
+| Interpolation table | 0.25 | 0.26 | 0.34 | – |
+| ALO | 0.97 | 1.13 | 1.21 | 4.09 |
+| Smoothed tree with extrapolation | 1.84 | 3.11 | 29.1 | – |
+| Vectorized tree | 0.81 | 13.8 | 901 | – |
+| Direct-solve PDE | 9.50 | 30.0 | 105 | 1,531 |
+| The project's tree | 13.6 | 200 | – | – |
+| The project's PDE | 1,084 | 151,400 | – | – |
+
+- At 1,024 steps the project's tree and its vectorized copy just miss 1e-5. Both have
+  an RMSE of 1.04e-5, in 3,012 and 108 µs. So the project's tree is 28 times slower
+  than it needs to be, not ten times as estimated above. At 64 steps it is 5.6 times
+  slower.
+- Close to the exercise boundary ALO, the table, and the smoothed tree are less
+  accurate. On the near-boundary list, ALO needs its 3.0 µs setting for an RMSE of
+  1e-5. No table gets there: the largest has 2.4e-5.
+- Delta and vega are less accurate than the price. At its 1.21 µs setting, ALO has an
+  RMSE of 2.6e-4 in delta and 3.8e-4 in vega, and all three numbers together take
+  3.5 µs. The largest table has 1.0e-3 and 1.3e-3, in 1.3 µs.
+- On the chain, 256 strikes share one maturity and volatility, and so one exercise
+  boundary. Priced as one batch, they cost ALO 0.20 µs each at 1e-5 and 0.25 µs at
+  1e-7. The table needs 0.13 µs at 1e-5.
+
+**Answer 2: the labels.** ALO at the approved setting meets every limit. These are the
+worst results over the four lists, and over the same contracts moved to the exercise
+boundary, against the reference, the 131,072-step tree (prices only), the finest grid,
+and theory:
+
+| Label | Largest RMSE | Limit | Largest error | Limit |
+|---|---:|---:|---:|---:|
+| Price | 1.3e-7 | 1e-6 | 1.7e-6 | reported only |
+| Delta | 1.3e-5 | 1e-4 | 1.0e-4 | 1e-3 |
+| Vega | 4.9e-5 | 1e-4 | 3.4e-4 | 1e-3 |
+
+The reference changes by an RMSE of at most 6e-10 when its settings are refined. It
+agrees with the 131,072-step tree to 2.4e-8 on every list. At the boundary, which gate
+3 does not cover, the two differ by up to 1.01e-7, on the stress list.
+
+The comparison with theory cannot show a price that is too low, because the pricer
+never returns less than the exercise value. Delta and vega have no such floor, and the
+reference, the tree, and the grid would show it.
+
+**Dataset.** 2,600,000 contracts in 26 files, generated in 205 seconds on four cores.
+The SHA-256 of the manifest is
+`91b5cf6fd36f813ecf1aa31c9fe2eaa4a070c716644362bfb29142e4bc44e883`. The data is not in
+Git. This command rebuilds it and compares every file with the frozen manifest:
+
+```bash
+python3 scripts/generate_american_dataset.py --output data/american-option-v2 \
+    --expect docs/results/american_dataset_v2_manifest.json
+```
+
+**Gates.** All nine passed at commit `c8a38c3`. The rebuild of gate 7 ran in CI and
+inside the Codespaces image, but not yet in a live codespace.
+
+**Limits of the measured times:**
+
+- The speed of the vectorized and the smoothed tree depends on where their compiled
+  loop lands in the program. From 256 steps on, the same code ran up to 17% slower in
+  the final program than in the one before it. No ranking changes. A test program
+  confirmed the cause: starting the same loop 16 bytes later made it about 12% faster.
+- The slowest methods were timed on few contracts: the project's two largest PDE grids
+  on five, and its 1,024-step tree on nine. The time of that PDE also depends strongly
+  on the contracts: its largest grid takes 151 ms on the random list and 11 ms on the
+  chain.
+- The table has a declared domain. It skipped 5 of the 200 contracts of the
+  near-boundary list and 2 of the stress list.
+
+**For step 2.** On random contracts ALO needs 1.2 µs for a price with an RMSE of 1e-5,
+and the network has to beat that. So the next specification has to state a limit
+tighter than the roadmap's 3 µs. It should also compare prices near the exercise
+boundary, and prices together with delta and vega, where ALO needs 3.0 and 3.5 µs.
+Finally, it should fix the position of the trees' loops, and time every baseline again
+in the same program as the network.
 
 ## Notes for later steps
 
