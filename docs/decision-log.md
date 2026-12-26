@@ -1587,3 +1587,53 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10a-fair-baselines-and-generator.md](tasks/active/task-10a-fair-baselines-and-generator.md),
   [project-state.md](project-state.md), DEC-050, DEC-052
+
+### DEC-054 — A fresh session accepts the label method of task 10A
+
+- **Status:** Active
+- **Context:** Task 10A left one point open. Before any network is trained on its dataset,
+  a fresh top-level session had to accept or reject the label method (DEC-053). That
+  session reviewed commit `f7726e7`.
+- **Verdict:** Accept. "A network may be trained on labels made by this method at its
+  approved setting, within the ranges in the configuration."
+- **Evidence:** The reviewer wrote a separate finite-difference solver and compared it
+  with the labels on about 1,700 contracts from its own seeds. The errors are fractions of
+  spot, except for delta:
+
+  | Test | Price, RMSE | Price, largest | Delta, largest | Vega, largest |
+  |---|---:|---:|---:|---:|
+  | 500 random contracts | 5e-9 | 5e-8 | 6e-7 | 6e-5 |
+  | 248 next to the exercise boundary | 1.1e-7 | 1.0e-6 | 3e-5 | 9e-5 |
+  | The worst 34 of 500,000 generated ones | 1.6e-7 | 4.5e-7 | 1e-4 | 1e-4 |
+
+  QuantLib agreed on 24 contracts. Three files of the dataset, rebuilt on another CPU
+  model, match the frozen manifest. None of them belongs to the final set.
+- **Findings, and what happens to each.** None blocks training.
+  1. The limits for delta and vega labels are loose, although the labels are far better.
+     Task 10B bases the network's limits on the measured errors, and its own check of the
+     vega labels uses a tighter limit.
+  2. The gate that compares the tree with the reference leaves out the contracts next to
+     the exercise boundary. There they differ by 1.01e-7 on the stress list, just over the
+     limit of 1e-7. The gap halves when the tree's steps double, so the error is the
+     tree's. Task 10B repeats this check with a deeper tree.
+  3. **One rule was relaxed after a run had stopped.** On the near-boundary and stress
+     lists, a coarse tree may now skip a contract that it cannot price. This affects one
+     stress contract and no label. DEC-053 and the task spec said only that no setting or
+     limit had changed.
+  4. The check of vega next to the boundary on the stress list is weak: 48 contracts, only
+     averages, and a grid whose own error is about half the limit. The reviewer's solver
+     covered this gap. Task 10B repeats the check with more contracts and a grid that is
+     shown to converge.
+  5. A vega label can be slightly negative: one of 100,000 was -2e-11. The training code
+     sets negative vegas to zero, and its loss uses neither the logarithm of vega nor
+     relative errors in it.
+- **Not covered:** the final set, a full rebuild, the other 22 files, the measured speeds,
+  contracts outside the ranges, negative dividend yields, cash dividends, and whether a
+  network learns well from these labels.
+- **Consequences:** Task 10A is complete. This accepts the labels, not a network. No
+  network is trained before the project owner has approved the settings of
+  [task 10B](tasks/active/task-10b-network-inside-the-formula.md).
+- **Authoritative links:**
+  [tasks/active/task-10a-fair-baselines-and-generator.md](tasks/active/task-10a-fair-baselines-and-generator.md),
+  [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
+  [project-state.md](project-state.md), DEC-052, DEC-053

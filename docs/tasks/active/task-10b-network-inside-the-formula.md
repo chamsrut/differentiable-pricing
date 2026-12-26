@@ -1,0 +1,427 @@
+# Task 10B: A small network inside ALO's formula
+
+## Status
+
+`Active`. The design is written, and the [open values](#open-values) are proposals.
+The project owner approves them before any network is trained. Nothing has been trained
+so far.
+
+This is step 2 of
+[../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
+(DEC-050).
+
+## Objective
+
+Answer one question about American options with a continuous dividend yield: **can a
+small network, served in C++, price them faster than the best classical method at the
+same error?** The method to beat is ALO.
+
+- **Go:** a network passes every gate below, including the final set, which nobody has
+  opened before.
+- **No-go:** the declared attempts run out first, or the chosen network fails on the
+  second holdout or on the final set.
+
+Both are valid results, and both are reported.
+
+## Motivation
+
+In step 1, ALO needed 1.2 µs for an error of 1e-5 (DEC-053). That leaves a network
+little room. But ALO takes longer when it has to be more accurate, while a network's time
+is fixed. So the comparison moves to an error of about 1e-6.
+
+A small network that learns the price directly is unlikely to be that accurate. It would
+have to learn four inputs and the kink of the price at the exercise boundary. This task
+gives the network a much smaller job instead, and attempt 4 tests whether that was
+necessary.
+
+## Authoritative inputs
+
+- [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md),
+  sections 3 to 12, 16, and 17. It wins over this file.
+- [task-10a-fair-baselines-and-generator.md](task-10a-fair-baselines-and-generator.md),
+  its frozen results, and `configs/american_dataset_v2.toml`.
+- DEC-053 and DEC-054 in [../../decision-log.md](../../decision-log.md).
+- [../../../AGENTS.md](../../../AGENTS.md), "Long numerical runs".
+
+## The design
+
+ALO writes the price of an American put as the European price plus an integral. The only
+unknown in that integral is the exercise boundary: the spot price below which it is best
+to exercise, at every moment until expiry. ALO spends most of its time finding it. Here
+the network helps to find it, and the exact formula does the rest.
+
+1. **First guess.** The QD+ approximation, which ALO also starts from, gives the boundary
+   at 16 moments between now and expiry.
+2. **Network.** It corrects the guess. Its inputs are built from three numbers: $rT$,
+   $qT$, and $\sigma\sqrt{T}$. It returns seven numbers, which describe a smooth
+   correction over the life of the option. The correction is zero at expiry, where the
+   boundary is known.
+3. **Formula.** Fifteen of the moments go into the integral. The last one, now, decides
+   whether to exercise at once.
+4. **Known error.** At the boundary the option is worth exactly its exercise value, and
+   the slope of its price is known too. So the pricer can measure its own error there.
+   Close to the boundary it subtracts that error, less and less with the distance. Without
+   this step the price would jump slightly where the pricer switches to exercise.
+
+Calls are priced as puts with spot and strike, and rate and yield, swapped. Delta is the
+exact slope of this price, including step 4. Vega comes from two more prices, with the
+volatility multiplied by 1.01 and by 0.99.
+
+Why a small network may be enough:
+
+- The spot and the strike are not inputs. The formula handles them exactly, including the
+  kink at the boundary.
+- What is left to learn is a small, smooth correction that depends on three numbers.
+- Seven numbers describe it well. Chosen to get the price right, they leave an error of
+  about 1e-8.
+- Strikes with the same maturity and volatility need the network only once.
+
+Attempt 3 tries a faster version without the first guess. The network then returns the
+boundary itself, with only its value at expiry built in. That saves more than 0.2 µs, but
+it is much harder to learn.
+
+### Exact form
+
+This is the put after the swap, with $v=\sigma\sqrt{T}$, $a=rT/v$, $b=qT/v$, and
+$m=\max(-b,0)$.
+
+| Part | Form |
+|---|---|
+| Moments | A share $\sin^2\theta$ of the life has passed. The moments are the 15 Gauss–Legendre points of $\theta$ between 0 and $\pi/2$, and now ($\theta=0$). $u=\cos\theta$ is 1 now and 0 at expiry |
+| Boundary | $K e^{-v g(u)}$ with $g(u)=g_0(u)+u\sum_{k=0}^{6}c_k T_k(2u-1)$. Here $g_0$ is the first guess, $c_k$ are the outputs of the network, and $T_k$ are Chebyshev polynomials |
+| Inputs | $\ln(0.01+a+m)$, $\ln(0.01+a)$, $\ln(0.02+v)$, and $\mathrm{asinh}(x)$ with $x=(b-a)/((a+m+0.001)v)$ cut to between -200 and 30. Each is scaled to between -1 and 1 over the training data |
+| Activation | $x/\sqrt{1+x^2}$, which is smooth and cheap |
+| Known error | $(1-h)^2\left((1+2h)E_0+hE_1\right)$ for $h<1$, where $h$ is the distance from the boundary in quarters of a standard deviation, $E_0$ the error of the price at the boundary, and $E_1$ the error of its slope there, per quarter of a standard deviation |
+| Attempt 3 | $g_0(u)=\frac{1}{2}\left(g_T+\sqrt{g_T^2+u^2}\right)$, where $g_T=\ln(\max(q/r,1))/v$, at most 30, is the value at expiry |
+| Attempt 4 | The European price plus $K(1-e^{-rT})+S\max(e^{-qT}-1,0)$ times the output of a plain network. The factor is an upper bound for the value of early exercise. The inputs are $\ln(S/K)/v$, $\ln(0.01+a)$, $\mathrm{asinh}(10(a-b))$, and $\ln(0.02+v)$ |
+
+### Exploratory measurements
+
+These come from throwaway code and from random contracts with their own seeds. No
+partition was read, and no network was trained. They are hints, not results.
+
+One program timed all rows in turn, on one core of the CPU model used in step 1, one price
+at a time. The errors cover 17,723 random contracts and 4,595 close to the exercise
+boundary. All of them can be exercised early. Calls with a negative rate are left out,
+because the small table does not cover them. The four numbers behind ALO are its nodes,
+iterations, boundary points, and price points. The improved ALO runs its iterations in
+single precision and subtracts its known error too.
+
+| Pricer | RMSE | RMSE near the boundary | Time |
+|---|---:|---:|---:|
+| ALO as in step 1, 5/3/8/16 | 1.2e-6 | 3.3e-6 | 2.73 µs |
+| Improved ALO, 5/2/8/15 | 1.5e-6 | 2.9e-6 | 1.02 µs |
+| Improved ALO, 5/3/8/15 | 1.0e-6 | 1.4e-6 | 1.27 µs |
+| Improved ALO, 7/5/8/15 | 1.9e-7 | 5.7e-7 | 1.83 µs |
+| This design, with a 0.8 MB table instead of the network | 2.1e-7 | 6.9e-7 | 0.67 µs |
+| This design, with a polynomial of 1,470 coefficients instead | 9.1e-7 | 3.1e-6 | 1.01 µs |
+| This design, network with 2 layers of 32 | not trained | not trained | 0.63 µs |
+| This design, network with 2 layers of 64 | not trained | not trained | 0.69 µs |
+| Network without the first guess, 2 layers of 64 | not trained | not trained | 0.42 µs |
+
+- **The design works.** With a table in the network's place, it is 2.7 times as fast as
+  the improved ALO at the same error.
+- **A small network can be accurate enough.** The polynomial has as many coefficients as
+  the smallest network here has weights, and on these contracts it meets every accuracy
+  limit below.
+- **ALO can be more than twice as fast as in step 1.** This improved ALO is the one to
+  beat. The frozen results of step 1 stay as they are.
+- **The first guess matters.** Used alone, it gives an RMSE of 1.4e-4. A 9 MB table that
+  had to supply the boundary without it was no better.
+
+### What to expect
+
+- **Beating ALO is likely:** by about two times at an error of 1e-6, by one and a half
+  times at 3e-6, and by almost three times if the network gets as accurate as the table.
+  It will not be ten times. At 3e-6, the larger network would just miss the speed limit
+  below, so in practice it has to be more accurate than that.
+- **Beating the table inside the same design is a long shot.** The smallest network is
+  only about 5% faster than the table, so it would have to be just as accurate. Attempt 3
+  would be clearly faster, but it is hard to learn. If the table wins, the report says so
+  (roadmap, section 4). A table grows with every added input, so the best case for a
+  network is cash dividends, in step 3.
+
+## In scope
+
+1. **The pricer in C++**, in `cpp/fast/`: the four steps above and a loader for the model
+   file. It returns price, delta, and vega. Like the other code there, it also runs on
+   machines without 512-bit vectors.
+2. **Its rivals:** the improved ALO, and the same design with a table instead of the
+   network. The other methods of step 1 are timed again in the same program.
+3. **The training code** in Python, with a data loader that refuses the final set.
+4. **The attempts** listed below, each recorded in Git.
+5. **Weight edits** of the best trained network (roadmap, section 16).
+6. **The model file** (roadmap, section 10): a manifest, raw weights, and test vectors.
+7. **Shape checks** on a dense grid.
+8. **The benchmark report and chart.** They include the memory each method needs, the
+   break-even count, and the complexity statement of roadmap section 17 with the measured
+   slopes.
+9. **The program for the final evaluation.** The project owner runs it, once.
+10. **Two label checks that the independent review found thin** (DEC-054), described
+    [below](#label-checks).
+
+## Out of scope
+
+- Cash dividends (step 3), market data (step 4), and the inversion and volatility surface
+  (step 5).
+- Networks with more than about 10,000 weights.
+- Any change to an existing engine, contract, dataset, or frozen result.
+
+## Predeclared conventions
+
+### Open values
+
+All of these are proposals. Errors are divided by $S\,e^{-qT}$ as in step 1, and delta by
+$e^{-qT}$.
+
+| Largest error allowed | All contracts | Near the boundary |
+|---|---:|---:|
+| Price, RMSE | 3e-6, aim for 1e-6 | 1e-5, aim for 3e-6 |
+| Price, 99th percentile | 1.5e-5 | 5e-5 |
+| Price, single worst | 1e-4 | 1e-4 |
+| Delta, RMSE | 1e-4 | 3e-4 |
+| Vega, RMSE | 2e-4 | 5e-4 |
+
+| Value | Proposal |
+|---|---|
+| Time for one price, on one core | At most 1 µs, aim for 0.6 µs |
+| Speed against ALO | At least 1.5 times as fast as the fastest ALO setting that is at least as accurate |
+| Number format | First guess and network in single precision, formula in double. ALO may do the same |
+| Batch | The limits hold for one price at a time. Batches of 256 are reported beside it |
+| Number of attempts | 12: eight training runs and four weight edits |
+| Time per attempt | At most 3 hours on four cores |
+| Early stop | After attempts 1 and 2, if neither has a price RMSE of 1e-5 or better on `validation` |
+| Material shape violation | More than 1e-6 of spot, defined [below](#material-shape-violations) |
+
+**Near the boundary** means the first 20,000 contracts of the same partition that can be
+exercised early. Each is moved to a random distance of 0 to 0.5 standard deviations from
+the exercise boundary, on the side where the option is held. Contracts that would leave
+the log-moneyness of the dataset are skipped. The new labels come from the label method.
+
+Where the values come from:
+
+- **The volatility surface of step 5 needs them.** For a one-week option with a volatility
+  of 20% and a delta of 0.1, the roadmap's 3e-5 is 0.12 volatility points, and 3e-6 is
+  0.01. On SPY at \$750, 3e-6 is 0.2 cents, and 1e-4 is 7.5 cents.
+- **They were set before any network existed.** The report also says whether the network
+  meets the roadmap's own, looser limits of 3e-5 and 3 µs.
+- **The limits for delta and vega** leave some room above what the formula itself reaches
+  with an accurate boundary: 4e-5 and 5e-5, and near the boundary 1.8e-4 and 2.5e-4.
+- **The labels are at least ten times more accurate.** Inside the trained range, their
+  worst RMSE against the reference was 9.4e-8 for the price, 5.3e-6 for delta, and 1.0e-5
+  for vega.
+- **The early stop is generous.** The polynomial above is more than ten times better, so a
+  network that misses it points to a mistake.
+- **The time limits** hold on the CPU model of step 1.
+
+### Material shape violations
+
+The pricer returns the largest of its own value, the European price, and the exercise
+value, so it cannot fall below the other two. The remaining rules of roadmap section 12
+are checked along lines through random contracts, drawn from the strata of the training
+data with a seed of their own:
+
+- 10,000 lines in the spot, each with 401 points across the declared moneyness and 201
+  more within 0.1 standard deviations of the boundary;
+- 20,000 lines in the volatility, each with 101 points from 5% to 80%.
+
+Every point is compared with the whole line, not only with its neighbours, so that a slow
+drift cannot hide. A violation is the amount by which a price moves the wrong way with the
+spot, lies above the straight line between two others, falls as volatility rises, or
+exceeds its upper bound. **A violation of more than 1e-6 of spot is material, and none is
+allowed.** The price must also rise with every step in volatility at which the label's
+vega is above 0.001 at both ends.
+
+The exploratory code ran almost the same scan with seven million points. With the table,
+the polynomial, or ALO in the network's place, it found nothing above 4e-7 and no step
+without a rise. Without step 4 of the design, it found jumps of up to 5e-5.
+
+Tests of the derivatives, and of the slopes on both sides of the exercise boundary, are
+reported separately.
+
+### Attempts
+
+An attempt is one training run, or one weight edit together with its comparison.
+
+| No. | Design | Weights | Purpose |
+|---|---|---:|---|
+| 1 | First guess and network, 2 layers of 32 | 1,447 | The fastest version of the main design |
+| 2 | First guess and network, 2 layers of 64 | 4,935 | More accuracy for a little more time |
+| 3 | Network without the first guess, 2 layers of 64 | 4,935 | Can it learn the whole boundary? |
+| 4 | Plain network, 3 layers of 64 | 8,705 | Control: learns the value of early exercise directly, with the spot as an input |
+| 5, 6 | The best design so far, with two other seeds | | Was the result luck? |
+| 7, 8 | Reserve | | The reason is recorded before the run |
+| 9–12 | Weight edits | | Solve the last layer exactly, remove neurons, and two in reserve |
+
+- **Record.** Each attempt gets an entry in an append-only file in Git when it starts and
+  when it ends, with its configuration, seed, commit, training rows, and result. A crashed
+  attempt still counts. If the machine is lost, the same attempt may start again with the
+  same configuration and seed, and the record says so.
+- **Choice.** Only `validation` decides. Among the networks that pass gates 3 to 5, the
+  fastest wins. If two are within 10% in time, the more accurate one wins.
+- **Holdouts.** `holdout_1` is for checks along the way, and every use is logged.
+  `holdout_2` is opened once, for the chosen network, as the last check before the final
+  set.
+- **Weight edits.** Each is compared with ordinary fine-tuning that gets the same data and
+  time. Both are scored on 100,000 fresh contracts with a seed of their own. An edited
+  network may be chosen like any other.
+- **Tests of the code** use at most 10,000 random contracts of their own and take minutes
+  at most. They are not attempts, and no choice may rest on them.
+
+### Training
+
+The same for every attempt, in a configuration that is committed before the first one:
+
+- **Data:** `train` only. Contracts that can never be exercised early are left out,
+  because their price is the European one. Negative vega labels are set to zero (DEC-054).
+- **Goal:** the mean of the squared errors in price, delta, and vega, each divided by its
+  limit for all contracts, and measured after the whole pricer. Added to it, with equal
+  weight, are the squares of $E_0$ and of the error in delta at the boundary, divided by
+  the limits near the boundary. No label is needed for these two. Attempt 4 has no
+  boundary, so it uses that of the label method here.
+- **Method:** Adam first, then second-order steps (Levenberg–Marquardt), which are
+  affordable only because the network is small. Double precision throughout.
+- **Selection:** the training step with the lowest price RMSE on `validation`.
+
+The network is not trained to copy the exact boundary. It only has to get the price right,
+which is much easier.
+
+### Errors
+
+- All errors are those of the C++ pricer, so they include its rounding.
+- On `validation` and the holdouts, they are measured against the labels. On the final set
+  they are measured against the reference, and the three differences of roadmap section 6
+  are reported.
+- The errors cover all contracts. They are also reported for only those that can be
+  exercised early, because the others cost the network no error at all.
+- The report gives everything that roadmap section 3 lists: mean absolute error, RMSE,
+  95th and 99th percentiles, maximum, and bias, overall and by type, maturity, moneyness,
+  volatility, and exercise region.
+
+### Fair timing
+
+- All methods run in one program with the same compiler flags, in turn, pinned to one
+  core, over at least five rounds after a warm-up. The report gives the median, the 95th
+  percentile, and the spread between rounds.
+- An ALO setting counts as at least as accurate if its price RMSE on the same list is no
+  higher than the network's. When delta and vega are timed too, their RMSEs must be no
+  higher either.
+- ALO gets every improvement that the network's pricer has: the code of the first guess,
+  single precision, and the known error. The benchmark searches ALO's four settings for
+  the fastest one at each error.
+- The table inside the same design uses cubic interpolation in three inputs. It has one
+  grid for each sign of the yield, filled with the boundary of the label method. Four
+  sizes are tried, from 30 × 15 × 12 to 80 × 40 × 32. It is as good as the network if it
+  meets the same limits and needs at most 10% more time.
+- Every method faster than 10 µs prices at least 100,000 different contracts in random
+  order, so that a large table has to be read from slower memory.
+- The compiled loops of the trees start at multiples of 64 bytes, which removes the
+  variation seen in step 1.
+- The report covers one price, batches of 256 random contracts, and chains of 256 strikes,
+  each with and without delta and vega.
+
+### Outside the trained range
+
+- Every strike is allowed, because the strike is not an input of the network.
+- The pricer uses the network if some stratum of the training data contains a contract
+  with the same three inputs. Otherwise it uses ALO and says so. The report gives the
+  share and the cost of these cases on the stress list.
+- A put with a positive rate and a slightly negative yield is the mirror image of a call
+  with a negative rate. The data contains those down to a rate of -2%, so the network
+  sees such cases in training.
+- Contracts with two exercise boundaries are refused, as in ALO.
+
+### Label checks
+
+Both run before the first attempt, next to the exercise boundary, on the lists of step 1.
+
+| Check | Setting | Largest RMSE allowed |
+|---|---|---|
+| Price: tree against reference | All four lists, 262,144 steps, twice as many as before | 1e-7, as in step 1 |
+| Vega: labels against grid | All 191 contracts of the stress list, instead of 48, with 12,800 and 25,600 points | 5e-5 against the finer grid, a tenth of the network's limit. The two grids differ by at most half of that |
+
+## Acceptance gates
+
+1. **Formula.** With the boundary of the label method in place of the network, the price
+   has an RMSE of at most 3e-7 against the reference, and 1e-6 near the boundary. This is
+   checked before any training.
+2. **Model file.** On the test vectors, C++ and Python differ by at most 5e-7 in the
+   price, 1e-5 in delta, and 1e-4 in vega. The loader refuses a file that was changed.
+3. **Accuracy.** On `validation`, the network meets every error limit.
+4. **Speed.** It needs at most 1 µs for a price. It is at least 1.5 times as fast as ALO,
+   and faster than every other baseline of step 1 at equal or lower error, except the
+   interpolation tables. This holds on random contracts and near the boundary, for the
+   price alone and with delta and vega.
+5. **Shape.** It has no material shape violation.
+6. **Second holdout.** On `holdout_2`, opened once after gates 3 to 5 have passed, the
+   chosen network meets every error limit.
+7. **Final set.** It meets the error limits for all contracts, in one evaluation that the
+   project owner starts. Errors near the boundary are reported.
+8. **Code.** `./scripts/check.sh` and CI pass, and no locked file has changed.
+
+If gate 1, 2, or 8 fails, fix the cause. If no attempt passes gates 3 to 5, or the chosen
+network fails gate 6, the result is a no-go, and the final set stays closed. Never loosen
+a gate after seeing a result.
+
+If a table inside the same design is as good as the network, a go is still a go, but the
+report says so first.
+
+## Run protocol
+
+The project owner's approval of this plan covers these runs, which an agent may launch:
+
+| Run | Expected time |
+|---|---|
+| The two label checks | About 20 minutes on four cores |
+| 12 attempts, one after another | 1 to 3 hours for a training run, and at most 36 hours for all 12, on four cores |
+| The benchmark | About 15 minutes on one core, with nothing else running |
+
+1. The order is: label checks; the C++ pricer with gates 1 and 2; attempts 1 and 2; the
+   early stop; the other attempts; speed and shape of every network that meets the error
+   limits; the choice; `holdout_2`; reviews; the final evaluation.
+2. A training run saves its state under `artifacts/` every few minutes and continues from
+   there when restarted.
+3. If the dataset is gone, the command in the completion report of task 10A rebuilds it
+   and compares it with the frozen manifest.
+
+**The final evaluation** is one command,
+`python3 scripts/evaluate_american_network.py --final`, which the project owner types in a
+Codespaces terminal.
+
+- It refuses to start unless gates 1 to 6 are recorded as passed for exactly this model
+  file, or if it was started before.
+- Before it opens the final set, it records its start in the file of attempts and pushes
+  that to GitHub, so that a lost machine cannot hide a first run.
+- It reads the final files once and compares them with the frozen manifest while reading.
+- It prices every final contract with the network, the label method, the reference, and
+  every baseline, in about half an hour on four cores. This repository's own PDE engine
+  runs at 200 × 100 points, because its finest setting would take two hours. For the two
+  original engines, only prices are compared.
+- Speed is judged in gate 4, not here. Afterwards nothing is tuned under this claim.
+
+## Artifact policy
+
+- **Committed:** code, configurations, the record of attempts, the chosen model file if it
+  is under 1 MB, and a compact report with its chart. A script freezes the report after
+  the project owner has reviewed it.
+- **Never committed:** datasets, saved training states, and raw logs. They stay under the
+  ignored `artifacts/` and `data/` trees.
+
+## Review requirements
+
+`code-reviewer` for the C++ and the training code, and `numerical-reviewer` for the
+method, the gates, and the comparison. Both are preliminary. Accepting the result needs a
+fresh top-level session, as described in [../../agent-system.md](../../agent-system.md).
+
+## Stop conditions
+
+- One of the two label checks fails.
+- Gate 1 fails, and the cause cannot be found.
+- The early stop after attempts 1 and 2 applies.
+- A locked file would have to change.
+- Any code other than the final evaluation would need to read the final set.
+
+## Completion report
+
+None yet. It will hold the result of every attempt, the gates, the answer to the
+objective, and what remains open for step 3.

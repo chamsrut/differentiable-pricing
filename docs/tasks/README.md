@@ -21,7 +21,7 @@ Exactly one forward-looking task is active.
 
 | Task | Spec | State |
 |---|---|---|
-| 10A — fair C++ baselines and a reproducible data generator | [active/task-10a-fair-baselines-and-generator.md](active/task-10a-fair-baselines-and-generator.md) | `Active` — finished and frozen (DEC-053); waits for a fresh top-level session to accept the label method; step 1 of the roadmap; trained no network and opened no final partition |
+| 10B — a small network inside ALO's formula | [active/task-10b-network-inside-the-formula.md](active/task-10b-network-inside-the-formula.md) | `Active` — the plan waits for the project owner's approval; step 2 of the roadmap; no network has been trained |
 
 Its normative parent is
 [../american-neural-architecture-freeze-v2.4.md](../american-neural-architecture-freeze-v2.4.md).
@@ -37,6 +37,7 @@ and is never revised.
 | 9D — local data-holdings catalogue and integrity audit | [active/task-9d-data-holdings-audit.md](active/task-9d-data-holdings-audit.md) | `Completed` — catalogue published, admitted nothing (DEC-031) |
 | 9E — CRR dataset admission | [active/task-9e-crr-dataset-admission.md](active/task-9e-crr-dataset-admission.md) | Closed **conditional and partial**: mapping-only admission approved (DEC-035); the cross-check and semantic-coverage gates were not discharged and the near-duplicate gate cannot be satisfied retroactively for this dataset version (DEC-034). Terminal for this dataset version; authorizes no training |
 | 9G — American neural-pricer feasibility pilot | [active/task-9g-american-neural-pricer-pilot.md](active/task-9g-american-neural-pricer-pilot.md) | `validation_gates_failed` / `failure_to_learn` — frozen negative result (DEC-038); final partition unconsumed; `final-evaluate` forbidden under that protocol |
+| 10A — fair C++ baselines and a reproducible data generator | [active/task-10a-fair-baselines-and-generator.md](active/task-10a-fair-baselines-and-generator.md) | `Completed` — baselines and dataset manifest frozen (DEC-053); label method accepted by a fresh top-level session (DEC-054); step 1 of the roadmap |
 
 ## Deferred / on hold
 

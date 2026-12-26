@@ -275,8 +275,9 @@ Its error is fixed too, so it cannot be lowered by spending more time per price.
 | Local continuous-yield CRR dataset | Conditionally admitted, **mapping-only**; not regenerable from committed source |
 | American neural-pricer feasibility pilot (task 9G) | **Complete — negative.** `validation_gates_failed` / `failure_to_learn`; final partition unconsumed |
 | Adaptive development loop (task 9H) | Archived exploratory; not a project result |
-| Roadmap step 1: fair C++ baselines and a data generator (task 10A) | **Finished and frozen** — the training labels await independent acceptance |
-| Roadmap steps 2–5: small network, cash dividends, real quotes, volatility surface | Not started |
+| Roadmap step 1: fair C++ baselines and a data generator (task 10A) | **Complete** — results frozen, training labels accepted independently |
+| Roadmap step 2: a small network inside ALO's formula (task 10B) | Planned — no network trained yet |
+| Roadmap steps 3–5: cash dividends, real quotes, volatility surface | Not started |
 | Deterministic artifact export, native C++ inference | Not implemented |
 | Swaption stages 3–4 | Not started |
 

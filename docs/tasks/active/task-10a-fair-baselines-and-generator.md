@@ -2,10 +2,11 @@
 
 ## Status
 
-`Active`. The work is done, every gate passed, and the project owner reviewed the
-results before they were frozen (DEC-053). They are in the
-[completion report](#completion-report) below. One thing is left: a fresh top-level
-session has to accept the label method before any network is trained on the dataset.
+`Completed`, with a positive outcome. Every gate passed, and the project owner reviewed
+the results before they were frozen (DEC-053). They are in the
+[completion report](#completion-report) below. A fresh top-level session then accepted the
+label method (DEC-054). The next step is
+[task 10B](task-10b-network-inside-the-formula.md).
 
 This is step 1 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -205,7 +206,8 @@ The comparison with theory and the minimum number of contracts were added after 
 approval, because of a review. They make the gates stricter. The first final run was
 stopped for them. The second one stopped by itself at its last measurement, because
 a 16-step tree cannot price one of the stress contracts. Neither had started the
-dataset, and no setting or limit changed.
+dataset, and no setting or limit changed. After the second stop, such a tree was allowed
+to skip that contract. This relaxed a rule of gate 4 (DEC-054).
 
 If gate 5 fails for every method, stop and discuss the network target. If any
 other gate fails, fix the cause. Never loosen a gate after seeing a result.

@@ -113,21 +113,28 @@ unmerged branch `experiment/task-9h-american-pricer-development`, archived at
 tag `task-9h-v1-exploratory-pre-v2.3` (commit `3950ed0`). Its roadmap is
 superseded (DEC-049, DEC-050); its evidence is preserved as exploratory history.
 
-**Roadmap step 1 — finished and frozen, not yet accepted independently (DEC-053).**
+**Roadmap step 1 — complete (DEC-053, DEC-054).**
 `cpp/fast/` holds a fast C++ version of every classical method, and one benchmark
 compares them at equal error. On random contracts, at an RMSE of 1e-5 of spot, ALO
 needs 1.2 µs per price and an interpolation table 0.34 µs. This repository's own tree
 needs 3,012 µs for 1.04e-5. Close to the exercise boundary, ALO needs 3.0 µs and no
 table is that accurate. A committed generator wrote 2,600,000 labelled contracts with a continuous
-dividend yield, and their prices have an RMSE of 1.3e-7 at worst. Frozen:
+dividend yield, and their prices have an RMSE of 1.3e-7 at worst. A fresh top-level
+session checked the labels with its own solver and accepted the method. Frozen:
 [results/american_baselines_results_v1.json](results/american_baselines_results_v1.json),
 [results/american_dataset_v2_manifest.json](results/american_dataset_v2_manifest.json),
 [figures/american_baselines_error_time.svg](figures/american_baselines_error_time.svg).
 
-**Not built:** no independently accepted American training dataset; no accepted
-American neural surrogate; no deterministic C++-loadable model artifact; no native
-C++ inference path; no SPY dataset or surrogate. C++ deployment today is `SmoothMlp`
-inference only.
+**Roadmap step 2 — planned, nothing trained.**
+[Task 10B](tasks/active/task-10b-network-inside-the-formula.md) puts a small network
+inside ALO's formula: it corrects a first guess of the exercise boundary, and the exact
+formula does the rest. In exploratory runs with a small table in the network's place, this
+was 2.7 times as fast as the best ALO at the same error. A trained network will probably
+be about twice as fast as ALO at an error of 1e-6. Beating the table is a long shot.
+
+**Not built:** no accepted American neural surrogate; no deterministic C++-loadable model
+artifact; no native C++ inference path; no SPY dataset or surrogate. C++ deployment today
+is `SmoothMlp` inference only.
 
 ---
 
@@ -210,19 +217,15 @@ authoritative for them.
 
 ## Exact next task
 
-**Independent acceptance of step 1.** Task 10A is finished and frozen
-([tasks/active/task-10a-fair-baselines-and-generator.md](tasks/active/task-10a-fair-baselines-and-generator.md),
-DEC-053). A fresh top-level session now reads its evidence cold and accepts or rejects
-the label method. No network is trained on the dataset before that.
+**The project owner's approval of the step 2 plan.**
+[Task 10B](tasks/active/task-10b-network-inside-the-formula.md) is written. Its error
+limits, speed limits, number of attempts, and early stop are proposals. No network is
+trained before the project owner approves them, and the approval is recorded in the
+decision log.
 
-**Then the specification of step 2**, the small network in C++ with its go/no-go. The
-project owner approves it before any training. It has to:
-
-- state a time limit tighter than the roadmap's 3 µs, because on random contracts ALO
-  needs only 1.2 µs at an RMSE of 1e-5;
-- fix the values that section 20 of the roadmap leaves to step 2;
-- settle the points under "Notes for later steps" and "For step 2" in the task 10A
-  spec.
+**Then the work follows its run protocol:** the two label checks that the independent
+review found thin (DEC-054), the pricer in C++ with its rivals, and attempts 1 and 2. If
+neither of those is accurate enough, the task stops and reports.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes
@@ -254,6 +257,7 @@ place and never relocated so that decision-log links keep resolving.
 | Task 9E: CRR dataset admission | Closed conditional and partial — mapping-only; cross-check, semantic-coverage, and near-duplicate gates not discharged | [american-crr-dataset-admission.md](american-crr-dataset-admission.md) (DEC-034, DEC-035) |
 | Task 9G: American neural-pricer feasibility pilot | **Negative** — `validation_gates_failed` / `failure_to_learn`; final partition unconsumed | [results/american_neural_pilot_results_v1.json](results/american_neural_pilot_results_v1.json) (DEC-038) |
 | Task 9H: adaptive American price-model development | Archived exploratory; roadmap superseded; not a project result | branch `experiment/task-9h-american-pricer-development`, tag `task-9h-v1-exploratory-pre-v2.3` (DEC-049) |
+| Task 10A: fair C++ baselines and a reproducible data generator | Complete; label method accepted by a fresh top-level session | [results/american_baselines_results_v1.json](results/american_baselines_results_v1.json), [results/american_dataset_v2_manifest.json](results/american_dataset_v2_manifest.json) (DEC-053, DEC-054) |
 
 ---
 
