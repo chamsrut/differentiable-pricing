@@ -210,11 +210,11 @@ authoritative for them.
 
 What is left, in order:
 
-1. The project owner approves the open values. The proposals are in the spec.
-2. Run `scripts/run_american_baselines.py` on a quiet machine: about 25 minutes on
-   four cores.
-3. Generate the full dataset once: about two minutes on four cores.
-4. After the project owner has reviewed the report, freeze it with
+1. Run `scripts/run_american_baselines.py` on a quiet machine: about 25 minutes on
+   four cores. The project owner approved this run, the next one, and the open
+   values in the spec (DEC-052).
+2. Generate the full dataset once: about two minutes on four cores.
+3. After the project owner has reviewed the report, freeze it with
    `scripts/freeze_american_baselines_results.py`, and add its `--check` to CI and
    `scripts/check.sh`.
 

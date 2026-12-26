@@ -4,8 +4,8 @@
 
 `Active`. The pricers (`cpp/fast/`), the benchmark, the label comparison, and the
 dataset generator exist and are tested. Gates 1, 2, and 8 pass, and gate 7 passes
-in CI. The open values below have proposals that wait for the project owner's
-approval. Until then the final measurements and the full dataset are not run.
+in CI. The project owner approved the open values below and the final runs
+(DEC-052). Nothing is frozen until the project owner has reviewed their report.
 
 This is step 1 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -129,7 +129,7 @@ maturity and volatility.
 **Open values.** Propose each one, get the project owner's approval, and commit
 it before the run that depends on it:
 
-| Value | Note | Proposal, not yet approved |
+| Value | Note | Approved (DEC-052) |
 |---|---|---|
 | Label method and final reference method | Decided from the measurements below | Labels: ALO at 16 nodes, 10 iterations, and 16 and 96 quadrature points. Reference: ALO at 24, 24, 32, and 256. The tree that confirms it in gate 3 has 131,072 steps |
 | How delta and vega labels are computed, and their error limits | Fix the limits before the label comparison. Bumping a tree gives a noisy vega | Delta from the derivative of the ALO formula, vega from two more ALO prices. On the scale above, an RMSE of at most 1e-4 and a largest error of at most 1e-3 each |
@@ -174,7 +174,7 @@ finest grid stayed with the reference. The limit itself has not moved.
    generator finishes without looking for that file.
 9. `./scripts/check.sh` and CI pass, and no locked file has changed.
 
-**How gates 3 to 6 are measured.** These details are proposed together with the
+**How gates 3 to 6 are measured.** These details were approved together with the
 open values. `scripts/freeze_american_baselines_results.py` applies them.
 
 - The gates hold on all four contract lists. The labels are also checked on the
@@ -199,8 +199,7 @@ other gate fails, fix the cause. Never loosen a gate after seeing a result.
 
 ## Run protocol
 
-**No run is approved yet.** Once the project owner approves this step in the
-current conversation, an agent may launch:
+The project owner approved these runs (DEC-052). An agent may launch:
 
 1. The benchmark: minutes on one core. Nothing else should be running.
 2. The label comparison: minutes.

@@ -1,7 +1,7 @@
 # American options with a continuous dividend yield: contracts and labels (task 10A).
 #
-# PROPOSED. The project owner has not approved the open values yet: the row counts, the label
-# setting and its error limits, and the strata.
+# The project owner approved the row counts, the label setting, its error limits, and the strata
+# before the final runs (DEC-052).
 #
 # scripts/generate_american_dataset.py writes every partition in one run. A contract depends only on
 # the seed, its partition, and its row number, so adding rows to one partition changes no other.

@@ -1522,3 +1522,32 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:** [../AGENTS.md](../AGENTS.md),
   [agent-system.md](agent-system.md), [project-state.md](project-state.md),
   DEC-013, DEC-025, DEC-038
+
+### DEC-052 — Settings of task 10A, approved before its final runs
+
+- **Status:** Active
+- **Context:** Task 10A left its label method, its reference, the limits for delta
+  and vega, the row counts, and the ranges open. They were to be proposed from
+  exploratory measurements and approved before the final runs.
+- **Decision:**
+  - Labels come from ALO at 16 nodes, 10 iterations, and 16 and 96 quadrature
+    points. The reference is ALO at 24, 24, 32, and 256. An extrapolated tree with
+    131,072 steps confirms it.
+  - Delta and vega labels have an RMSE of at most 1e-4 and a largest error of at
+    most 1e-3, on the scale defined in the task spec.
+  - The dataset has 2,000,000 training contracts, 200,000 in the final set, and
+    100,000 each for validation, two holdouts, and stress. Its ranges are those of
+    `configs/american_dataset_v2.toml`.
+  - Gates 3 to 6 are measured as the task spec describes.
+- **Approval:** The project owner approved these settings and the final runs. The
+  limits for delta and vega and the depth of the tree were chosen after
+  exploratory runs had already shown the errors, and the project owner was told so
+  for the limits.
+- **Consequences:**
+  - The configuration no longer changes, because the frozen results hold its
+    digest. A failed gate is not loosened.
+  - The final set is written once and stays closed until the one final evaluation.
+  - Nothing is frozen before the project owner has reviewed the report.
+- **Authoritative links:**
+  [tasks/active/task-10a-fair-baselines-and-generator.md](tasks/active/task-10a-fair-baselines-and-generator.md),
+  [project-state.md](project-state.md), DEC-050, DEC-051
