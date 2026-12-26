@@ -93,8 +93,10 @@ foreach(program benchmark compare_labels)
 endforeach()
 dp_fast_record_flags(dp_benchmark ${DP_FAST_NATIVE_FLAGS})
 
-# Run both on a few contracts, to see that they work.
+# Run both on a few contracts, to see that they work. The last contract, from the stress list, needs
+# more steps than the coarsest trees have.
 file(STRINGS data/random.csv lines LIMIT_COUNT 9)
+list(APPEND lines "put,94.17,95.41,4.507145,0.059507,0.0033,0.030664,1.24")
 list(JOIN lines "\n" text)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/few.csv "${text}\n")
 add_test(NAME dp_benchmark_runs

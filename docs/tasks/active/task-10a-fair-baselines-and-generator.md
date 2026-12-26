@@ -189,7 +189,9 @@ open values. `scripts/freeze_american_baselines_results.py` applies them.
   median over the rounds and their range. The slowest methods are timed on five
   contracts, and the report says on how many each one was. A method that needs more
   than 50 µs per price may lack the batch of 256. All such methods price one
-  contract after another anyway.
+  contract after another anyway. On the near-boundary and stress lists a method may
+  skip a contract that it cannot price, such as a tree with too few steps for it.
+  The report says how many contracts each method priced.
 - Gate 6: the second method is the finest grid. It checks the mean delta and vega
   over 2% of a standard deviation of the spot, and 2% of the volatility, to either
   side. Such a mean follows exactly from two prices. A derivative guessed from two
@@ -201,7 +203,9 @@ open values. `scripts/freeze_american_baselines_results.py` applies them.
 
 The comparison with theory and the minimum number of contracts were added after the
 approval, because of a review. They make the gates stricter. The first final run was
-stopped for them, before the dataset had been started.
+stopped for them. The second one stopped by itself at its last measurement, because
+a 16-step tree cannot price one of the stress contracts. Neither had started the
+dataset, and no setting or limit changed.
 
 If gate 5 fails for every method, stop and discuss the network target. If any
 other gate fails, fix the cause. Never loosen a gate after seeing a result.

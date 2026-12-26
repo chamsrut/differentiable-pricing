@@ -118,6 +118,19 @@ constexpr Bumps small_bumps{0.001, 0.001};
     };
 }
 
+// A tree refuses a contract when it has too few steps for it, because a probability is then outside
+// (0, 1). The price at a lower volatility, behind the vega, needs the most steps.
+[[nodiscard]] std::function<bool(const Contract&)> enough_steps(const int steps,
+                                                                const int fewest_steps) {
+    const double lowest = 1.0 - lattice_bumps(static_cast<std::size_t>(steps)).volatility;
+    return [=](const Contract& contract) {
+        const auto& input = contract.input;
+        return std::abs(input.rate - input.dividend_yield) *
+                   std::sqrt(input.maturity / fewest_steps) <
+               lowest * input.volatility;
+    };
+}
+
 // The project's own engines, unchanged. They return a price only, so delta and vega are bumped like
 // for every other such method.
 [[nodiscard]] double existing_tree(const Contract& contract, const int steps) {
@@ -163,7 +176,8 @@ constexpr Bumps small_bumps{0.001, 0.001};
         const Prices prices =
             each([steps](const Contract& contract) { return existing_tree(contract, steps); });
         add({"Existing tree", std::to_string(steps), prices,
-             bumped(prices, lattice_bumps(static_cast<std::size_t>(steps))), true});
+             bumped(prices, lattice_bumps(static_cast<std::size_t>(steps))), true,
+             enough_steps(steps, steps)});
     }
     for (const std::size_t space : {50U, 100U, 200U, 400U}) {
         const Prices prices =
@@ -178,7 +192,7 @@ constexpr Bumps small_bumps{0.001, 0.001};
              each_with_greeks([steps](const Contract& contract) {
                  return dp::fast::averaged_tree_greeks(contract, steps);
              }),
-             true});
+             true, enough_steps(steps, steps)});
     }
     for (const int steps : {32, 64, 128, 256, 512, 1024, 2048}) {
         add({"Extrapolated tree", std::to_string(steps), each([steps](const Contract& contract) {
@@ -187,7 +201,7 @@ constexpr Bumps small_bumps{0.001, 0.001};
              each_with_greeks([steps](const Contract& contract) {
                  return dp::fast::extrapolated_tree_greeks(contract, steps);
              }),
-             true});
+             true, enough_steps(steps, steps / 2)});
     }
     for (const dp::fast::PdeSettings settings :
          {dp::fast::PdeSettings{50, 16}, {100, 32}, {200, 64}, {400, 128}, {800, 256}}) {
