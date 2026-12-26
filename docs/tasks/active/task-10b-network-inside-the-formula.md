@@ -2,9 +2,8 @@
 
 ## Status
 
-`Active`. The design is written, and the [open values](#open-values) are proposals.
-The project owner approves them before any network is trained. Nothing has been trained
-so far.
+`Active`. The project owner approved the design and the [open values](#open-values) before
+any network was trained (DEC-055). They no longer change.
 
 This is step 2 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -171,8 +170,8 @@ single precision and subtracts its known error too.
 
 ### Open values
 
-All of these are proposals. Errors are divided by $S\,e^{-qT}$ as in step 1, and delta by
-$e^{-qT}$.
+The project owner approved all of these (DEC-055). Errors are divided by $S\,e^{-qT}$ as in
+step 1, and delta by $e^{-qT}$.
 
 | Largest error allowed | All contracts | Near the boundary |
 |---|---:|---:|
@@ -182,7 +181,7 @@ $e^{-qT}$.
 | Delta, RMSE | 1e-4 | 3e-4 |
 | Vega, RMSE | 2e-4 | 5e-4 |
 
-| Value | Proposal |
+| Value | Setting |
 |---|---|
 | Time for one price, on one core | At most 1 µs, aim for 0.6 µs |
 | Speed against ALO | At least 1.5 times as fast as the fastest ALO setting that is at least as accurate |
@@ -368,7 +367,7 @@ report says so first.
 
 ## Run protocol
 
-The project owner's approval of this plan covers these runs, which an agent may launch:
+The project owner approved these runs with the plan (DEC-055), so an agent may launch them:
 
 | Run | Expected time |
 |---|---|

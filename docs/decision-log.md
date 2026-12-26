@@ -1637,3 +1637,28 @@ snapshot, which remains authoritative for the numbers.
   [tasks/active/task-10a-fair-baselines-and-generator.md](tasks/active/task-10a-fair-baselines-and-generator.md),
   [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
   [project-state.md](project-state.md), DEC-052, DEC-053
+
+### DEC-055 — Settings of task 10B, approved before any network is trained
+
+- **Status:** Active
+- **Context:** Task 10B proposed its error limits, speed limits, number of attempts, and
+  early stop from exploratory measurements with stand-ins for the network. No network had
+  been trained.
+- **Decision:** The project owner approved the plan as written in commit `feda990`:
+  - The price has an RMSE of at most 3e-6 of spot, and 1e-5 near the exercise boundary.
+    Delta and vega, the 99th percentile, and the worst case have their own limits.
+  - The network needs at most 1 µs for a price, and it is at least 1.5 times as fast as
+    the fastest ALO setting that is at least as accurate. That ALO gets the same speedups
+    as the network's pricer.
+  - A shape violation above 1e-6 of spot is material, and none is allowed.
+  - There are 12 attempts: eight training runs and four weight edits, each of at most
+    three hours on four cores. The task stops after two attempts if neither has a price
+    RMSE of 1e-5 or better on `validation`.
+  - The project owner starts the final evaluation, once.
+- **Approval:** It covers the runs in the plan's run protocol, on the machine of this
+  session, and pushing the code and the results to the working branch.
+- **Consequences:** The settings no longer change. A failed gate is not loosened, and a
+  no-go is a valid result.
+- **Authoritative links:**
+  [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
+  [project-state.md](project-state.md), DEC-050, DEC-053, DEC-054

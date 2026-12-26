@@ -125,7 +125,7 @@ session checked the labels with its own solver and accepted the method. Frozen:
 [results/american_dataset_v2_manifest.json](results/american_dataset_v2_manifest.json),
 [figures/american_baselines_error_time.svg](figures/american_baselines_error_time.svg).
 
-**Roadmap step 2 — planned, nothing trained.**
+**Roadmap step 2 — in progress, no result yet (DEC-055).**
 [Task 10B](tasks/active/task-10b-network-inside-the-formula.md) puts a small network
 inside ALO's formula: it corrects a first guess of the exercise boundary, and the exact
 formula does the rest. In exploratory runs with a small table in the network's place, this
@@ -217,15 +217,11 @@ authoritative for them.
 
 ## Exact next task
 
-**The project owner's approval of the step 2 plan.**
-[Task 10B](tasks/active/task-10b-network-inside-the-formula.md) is written. Its error
-limits, speed limits, number of attempts, and early stop are proposals. No network is
-trained before the project owner approves them, and the approval is recorded in the
-decision log.
-
-**Then the work follows its run protocol:** the two label checks that the independent
-review found thin (DEC-054), the pricer in C++ with its rivals, and attempts 1 and 2. If
-neither of those is accurate enough, the task stops and reports.
+**Task 10B, in the order of its run protocol.** The project owner approved
+[its settings](tasks/active/task-10b-network-inside-the-formula.md) before any network was
+trained (DEC-055), so they no longer change. First come the two label checks that the
+independent review found thin (DEC-054). Then come the pricer in C++ with its rivals, and
+attempts 1 and 2. If neither of those is accurate enough, the task stops and reports.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes
