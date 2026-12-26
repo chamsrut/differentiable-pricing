@@ -422,5 +422,28 @@ fresh top-level session, as described in [../../agent-system.md](../../agent-sys
 
 ## Completion report
 
-None yet. It will hold the result of every attempt, the gates, the answer to the
+Not finished. It will hold the result of every attempt, the gates, the answer to the
 objective, and what remains open for step 3.
+
+**Label checks: both passed**, on commit `97136fc` with an Intel Xeon at 2.80 GHz. The
+command was `python3 scripts/check_american_labels.py`.
+
+| Check | RMSE | Largest allowed |
+|---|---:|---:|
+| Tree with 262,144 steps against the reference: 868 random contracts | 2.8e-8 | 1e-7 |
+| The same: 200 contracts near the boundary | 3.5e-8 | 1e-7 |
+| The same: a chain of 256 strikes | 1.6e-9 | 1e-7 |
+| The same: 191 stress contracts | 5.5e-8 | 1e-7 |
+| Vega at the boundary: labels against the grid with 25,600 points | 1.7e-6 | 5e-5 |
+| Vega at the boundary: that grid against the one with 12,800 points | 8.6e-6 | 2.5e-5 |
+
+**How to repeat the rest.** Every command adds its result to
+[the record](../../american-network-attempts.jsonl), and limits and seeds come from
+`configs/american_network_v1.toml`.
+
+| Step | Command |
+|---|---|
+| Gate 1 | `python3 scripts/measure_american_network.py formula` |
+| Attempts 1 to 4 | `python3 scripts/train_american_network.py ATTEMPT` |
+| Gates 2 and 3 of an attempt | `python3 scripts/measure_american_network.py accuracy ATTEMPT` |
+| Gate 5 of an attempt | `python3 scripts/measure_american_network.py shape ATTEMPT` |
