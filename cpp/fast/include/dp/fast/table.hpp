@@ -24,11 +24,13 @@ struct Axis {
 class PriceTable {
    public:
     // Axes in the order above, for the put. Calls use the same table by symmetry, with r and q
-    // swapped. Inputs outside the axes are extrapolated and unreliable, and so are yields far below
-    // zero, where the prices behind the table are themselves less accurate.
+    // swapped.
     explicit PriceTable(const std::array<Axis, 4>& axes);
 
+    // Throws std::invalid_argument for a contract outside the axes, unless it is never exercised
+    // early.
     void price(std::span<const Contract> contracts, double* prices) const;
+    [[nodiscard]] bool covers(const Contract& contract) const;
     [[nodiscard]] std::size_t bytes() const { return premiums_.size() * sizeof(double); }
 
    private:

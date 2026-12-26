@@ -1,11 +1,11 @@
-// Measures the error and the time of every American pricer on one list of contracts.
+// Measures the error or the time of every American pricer on one list of contracts.
 //
-//     dp_benchmark contracts.csv            errors and times
-//     dp_benchmark contracts.csv --errors   errors only
+//     dp_benchmark contracts.csv --errors   on all cores, against ALO at its most accurate setting
+//     dp_benchmark contracts.csv --times    on one core, so nothing else should be running
 //
-// Everything runs in this process, on one core, on the same contracts. Each line of output is one
-// JSON object: first the machine, then one per method and setting. Errors are against ALO at its
-// most accurate setting.
+// Each line of output is one JSON object: first the machine, then one per method and setting. Every
+// method has its error measured on every contract of the list, except that the table leaves out
+// contracts outside its axes.
 
 #include <sched.h>
 
@@ -17,6 +17,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,7 @@
 #include "dp/fast/trees.hpp"
 #include "dp/finite_difference_pde.hpp"
 #include "errors.hpp"
+#include "parallel.hpp"
 
 namespace {
 
@@ -43,7 +45,8 @@ struct Method {
     std::string setting;
     Prices prices;
     WithGreeks greeks;
-    std::size_t stride{1};  // Slow methods run on every stride-th contract only.
+    bool one_by_one{false};  // prices contracts separately, so several threads can share the work
+    std::function<bool(const Contract&)> covers{[](const Contract&) { return true; }};
     double setup_seconds{0.0};
     std::size_t bytes{0};
 };
@@ -68,10 +71,27 @@ template <class Function>
     };
 }
 
-// Delta and vega from four more prices, for methods that only return a price. The changes are 5% of
-// a standard deviation in log-spot and 1% of the volatility.
-[[nodiscard]] WithGreeks bumped(const Prices& prices) {
-    return [prices](const std::span<const Contract> contracts, Greeks* const results) {
+// Sizes of the changes behind a delta and a vega: standard deviations of log-spot, and a fraction
+// of the volatility.
+struct Bumps {
+    double spot;
+    double volatility;
+};
+
+// For smooth prices. These changes cause errors of about 1e-7.
+constexpr Bumps small_bumps{0.001, 0.001};
+
+// For prices from a tree or a grid with this many steps, whose errors jump when an input moves the
+// contract across a node. The changes are about as wide as the distance between two nodes, which
+// was close to the best at every size tried.
+[[nodiscard]] Bumps lattice_bumps(const std::size_t steps) {
+    const double root = std::sqrt(static_cast<double>(steps));
+    return {1.0 / root, 0.5 / root};
+}
+
+// Delta and vega from four more prices, for methods that only return a price.
+[[nodiscard]] WithGreeks bumped(const Prices& prices, const Bumps bumps) {
+    return [prices, bumps](const std::span<const Contract> contracts, Greeks* const results) {
         constexpr std::size_t copies = 5;
         thread_local std::vector<Contract> moved;
         thread_local std::vector<double> values;
@@ -79,13 +99,13 @@ template <class Function>
         values.resize(copies * contracts.size());
         for (const Contract& contract : contracts) {
             const double spot =
-                0.05 * contract.input.volatility * std::sqrt(contract.input.maturity);
+                bumps.spot * contract.input.volatility * std::sqrt(contract.input.maturity);
             moved.insert(moved.end(), copies, contract);
             Contract* const copy = moved.data() + moved.size() - copies;
             copy[1].input.spot *= 1.0 + spot;
             copy[2].input.spot *= 1.0 - spot;
-            copy[3].input.volatility *= 1.01;
-            copy[4].input.volatility *= 0.99;
+            copy[3].input.volatility *= 1.0 + bumps.volatility;
+            copy[4].input.volatility *= 1.0 - bumps.volatility;
         }
         prices(moved, values.data());
         for (std::size_t index = 0; index < contracts.size(); ++index) {
@@ -98,8 +118,8 @@ template <class Function>
     };
 }
 
-// The project's own engines, unchanged and with the settings the project accepted for them. They
-// return a price only, so delta and vega are bumped like for every other such method.
+// The project's own engines, unchanged. They return a price only, so delta and vega are bumped like
+// for every other such method.
 [[nodiscard]] double existing_tree(const Contract& contract, const int steps) {
     const auto price = [&](const int count) {
         return dp::crr_price_only({contract.type, dp::ExerciseStyle::american, contract.input,
@@ -109,8 +129,12 @@ template <class Function>
     return 0.5 * (price(steps) + price(steps + 1));
 }
 
+// The project solves up to four times the strike. That is too close for a volatile option with a
+// long maturity, where it caused most of the error, so the grid reaches at least two standard
+// deviations.
 [[nodiscard]] double existing_pde(const Contract& contract, const std::size_t space) {
     const auto& [spot, strike, maturity, rate, yield, volatility] = contract.input;
+    const double top = strike * std::max(4.0, std::exp(2.0 * volatility * std::sqrt(maturity)));
     const dp::PdeContract request{contract.type,
                                   dp::ExerciseStyle::american,
                                   spot,
@@ -123,8 +147,7 @@ template <class Function>
                                   dp::CashDividendSchedule::declared_none(),
                                   dp::SettlementConvention::physical,
                                   100.0};
-    return dp::finite_difference_price(request,
-                                       {space, space / 2U, 4.0 * strike, 2, 1e-11, 1.2, 200'000})
+    return dp::finite_difference_price(request, {space, space / 2U, top, 2, 1e-11, 1.2, 200'000})
         .price;
 }
 
@@ -134,38 +157,28 @@ template <class Function>
 
 [[nodiscard]] std::vector<Method> all_methods() {
     std::vector<Method> methods;
-    const auto add = [&](Method method) {
-        if (!method.greeks) {
-            method.greeks = bumped(method.prices);
-        }
-        methods.push_back(std::move(method));
-    };
+    const auto add = [&](Method method) { methods.push_back(std::move(method)); };
 
-    for (const auto& [steps, stride] : {std::pair{64, 1U}, {256, 4U}, {512, 10U}, {1024, 20U}}) {
-        const Prices prices = each(
-            [steps = steps](const Contract& contract) { return existing_tree(contract, steps); });
-        add({"Existing tree", std::to_string(steps), prices, {}, stride});
+    for (const int steps : {64, 256, 512, 1024}) {
+        const Prices prices =
+            each([steps](const Contract& contract) { return existing_tree(contract, steps); });
+        add({"Existing tree", std::to_string(steps), prices,
+             bumped(prices, lattice_bumps(static_cast<std::size_t>(steps))), true});
     }
-    for (const auto& [space, stride] :
-         {std::pair{50U, 10U}, {100U, 10U}, {200U, 40U}, {400U, 100U}}) {
-        const Prices prices = each(
-            [space = space](const Contract& contract) { return existing_pde(contract, space); });
-        add({"Existing PDE",
-             std::to_string(space) + "x" + std::to_string(space / 2U),
-             prices,
-             {},
-             stride});
+    for (const std::size_t space : {50U, 100U, 200U, 400U}) {
+        const Prices prices =
+            each([space](const Contract& contract) { return existing_pde(contract, space); });
+        add({"Existing PDE", std::to_string(space) + "x" + std::to_string(space / 2U), prices,
+             bumped(prices, lattice_bumps(space)), true});
     }
-    for (const auto& [steps, stride] :
-         {std::pair{16, 1U}, {64, 1U}, {256, 1U}, {1024, 1U}, {4096, 4U}}) {
-        add({"Vectorized tree", std::to_string(steps),
-             each([steps = steps](const Contract& contract) {
+    for (const int steps : {16, 64, 256, 1024, 4096}) {
+        add({"Vectorized tree", std::to_string(steps), each([steps](const Contract& contract) {
                  return dp::fast::averaged_tree(contract, steps);
              }),
-             each_with_greeks([steps = steps](const Contract& contract) {
+             each_with_greeks([steps](const Contract& contract) {
                  return dp::fast::averaged_tree_greeks(contract, steps);
              }),
-             stride});
+             true});
     }
     for (const int steps : {32, 64, 128, 256, 512, 1024, 2048}) {
         add({"Extrapolated tree", std::to_string(steps), each([steps](const Contract& contract) {
@@ -173,7 +186,8 @@ template <class Function>
              }),
              each_with_greeks([steps](const Contract& contract) {
                  return dp::fast::extrapolated_tree_greeks(contract, steps);
-             })});
+             }),
+             true});
     }
     for (const dp::fast::PdeSettings settings :
          {dp::fast::PdeSettings{50, 16}, {100, 32}, {200, 64}, {400, 128}, {800, 256}}) {
@@ -185,7 +199,7 @@ template <class Function>
              each_with_greeks([settings](const Contract& contract) {
                  return dp::fast::pde_greeks(contract, settings);
              }),
-             settings.space > 400 ? 4U : 1U});
+             true});
     }
     for (const dp::fast::AloSettings& settings : {dp::fast::AloSettings{2, 1, 8, 8},
                                                   {3, 1, 8, 8},
@@ -195,7 +209,7 @@ template <class Function>
                                                   {7, 4, 8, 16},
                                                   {8, 5, 8, 24},
                                                   {12, 8, 16, 32},
-                                                  {16, 10, 16, 48}}) {
+                                                  {16, 10, 16, 96}}) {
         const auto start = std::chrono::steady_clock::now();
         const auto pricer = std::make_shared<dp::fast::AloPricer>(settings);
         add({"ALO",
@@ -208,27 +222,36 @@ template <class Function>
              [pricer](const std::span<const Contract> contracts, Greeks* const results) {
                  pricer->greeks(contracts, results);
              },
-             1U, seconds_since(start)});
+             false, [](const Contract&) { return true; }, seconds_since(start)});
     }
-    add({"European floor", "-", dp::fast::european_floor, {}});
-    add({"Bjerksund-Stensland", "-", dp::fast::bjerksund_stensland, {}});
-    add({"QD+", "-", dp::fast::qd_plus, {}});
+    for (const auto& [name, prices] : {std::pair{"European floor", &dp::fast::european_floor},
+                                       {"Bjerksund-Stensland", &dp::fast::bjerksund_stensland},
+                                       {"QD+", &dp::fast::qd_plus}}) {
+        add({name, "-", prices, bumped(prices, small_bumps)});
+    }
+    // The axes cover the strata of configs/american_dataset_v2.toml.
     for (const auto& points : {std::array{31, 10, 20, 8}, std::array{41, 12, 24, 12},
                                std::array{61, 16, 32, 16}, std::array{81, 28, 56, 20}}) {
         const auto start = std::chrono::steady_clock::now();
         const auto table = std::make_shared<dp::fast::PriceTable>(std::array{
-            dp::fast::Axis{-5.0, 5.0, points[0]}, dp::fast::Axis{0.0, 2.3, points[1]},
-            dp::fast::Axis{-2.3, 2.3, points[2]}, dp::fast::Axis{0.004, 1.15, points[3]}});
+            dp::fast::Axis{-5.2, 5.2, points[0]}, dp::fast::Axis{0.0, 2.8, points[1]},
+            dp::fast::Axis{-2.8, 2.8, points[2]}, dp::fast::Axis{0.0025, 1.4, points[3]}});
+        const double seconds = seconds_since(start);
+        const Prices prices = [table](const std::span<const Contract> contracts,
+                                      double* const values) { table->price(contracts, values); };
         add({"Interpolation table",
              std::to_string(points[0]) + "x" + std::to_string(points[1]) + "x" +
                  std::to_string(points[2]) + "x" + std::to_string(points[3]),
-             [table](const std::span<const Contract> contracts, double* const prices) {
-                 table->price(contracts, prices);
+             prices, bumped(prices, small_bumps), false,
+             [table](const Contract& contract) {
+                 // With room for the changes behind the Greeks.
+                 Contract low = contract;
+                 Contract high = contract;
+                 low.input.volatility *= 0.99;
+                 high.input.volatility *= 1.01;
+                 return table->covers(low) && table->covers(high);
              },
-             {},
-             1U,
-             seconds_since(start),
-             table->bytes()});
+             seconds, table->bytes()});
     }
     return methods;
 }
@@ -239,7 +262,7 @@ struct Time {
     double median;   // of the medians of all runs, per price, in nanoseconds
     double lowest;   // median of any run
     double highest;  // median of any run
-    double p95;      // over all calls of all runs
+    double p95;      // over all calls of all runs, so for batches it is a batch's average
     int runs;
 };
 
@@ -280,10 +303,12 @@ constexpr double enough_seconds = 0.15;
 
 // How many contracts can be timed in the fewest runs without taking much longer than that. Slow
 // methods are still timed on five.
+constexpr std::size_t fewest_contracts = 5;
 [[nodiscard]] std::size_t affordable(const double seconds_per_price, const std::size_t available) {
     const double count = enough_seconds / (fewest_runs * seconds_per_price);
-    return static_cast<std::size_t>(std::clamp(count, std::min(5.0, static_cast<double>(available)),
-                                               static_cast<double>(available)));
+    return static_cast<std::size_t>(
+        std::clamp(count, static_cast<double>(std::min(fewest_contracts, available)),
+                   static_cast<double>(available)));
 }
 
 // Times `call(index)` for every index, after an untimed pass, again and again.
@@ -313,50 +338,70 @@ constexpr double enough_seconds = 0.15;
     return time;
 }
 
+constexpr std::size_t batch_size = 256;
+
 struct Times {
+    std::size_t contracts;  // timed one by one
     Time one;
-    Time batch;
-    std::size_t batch_size;
+    std::optional<Time> batch;  // none for a method that is too slow
 };
 
-// Times one price at a time and batches of 256. The contracts are spread over the whole list. A
-// method too slow for a batch prices one contract at a time anyway, so its time is the same.
-template <class Result>
-[[nodiscard]] Times time_method(
-    const std::vector<Contract>& contracts, const double seconds_per_price,
-    const std::function<void(std::span<const Contract>, Result*)>& method) {
-    constexpr std::size_t batch = 256;
-    const std::size_t count = affordable(seconds_per_price, contracts.size());
+// `count` contracts spread over the whole list.
+[[nodiscard]] std::vector<Contract> spread(const std::vector<Contract>& contracts,
+                                           const std::size_t count) {
     std::vector<Contract> chosen;
     for (std::size_t index = 0; index < count; ++index) {
         chosen.push_back(contracts[index * contracts.size() / count]);
     }
-    std::vector<Result> results(std::max(count, batch));
-    const Time one = measure(
-        count, 1U, [&](const std::size_t index) { method({&chosen[index], 1U}, &results[index]); });
-    if (count < batch && count < contracts.size()) {
-        return {one, one, 1U};
+    return chosen;
+}
+
+template <class Result>
+[[nodiscard]] Times time_method(
+    const std::vector<Contract>& contracts,
+    const std::function<void(std::span<const Contract>, Result*)>& method) {
+    std::vector<Result> results(std::max(contracts.size(), batch_size));
+
+    // A first look, to see how many contracts can be timed. The median ignores an interruption.
+    std::vector<Contract> chosen = spread(contracts, std::min(fewest_contracts, contracts.size()));
+    std::vector<double> seconds;
+    for (std::size_t index = 0; index < chosen.size(); ++index) {
+        const auto start = std::chrono::steady_clock::now();
+        method({&chosen[index], 1U}, &results[index]);
+        seconds.push_back(seconds_since(start));
     }
-    // A list that is too short for one batch starts again from the front.
-    for (std::size_t index = 0; chosen.size() < batch; ++index) {
-        chosen.push_back(chosen[index]);
+    const std::size_t count = affordable(quantile(seconds, 0.5), contracts.size());
+
+    chosen = spread(contracts, count);
+    Times times{
+        count,
+        measure(count, 1U,
+                [&](const std::size_t index) { method({&chosen[index], 1U}, &results[index]); }),
+        std::nullopt};
+    if (count == contracts.size() || count >= batch_size) {
+        // A list that is too short for one batch starts again from the front.
+        for (std::size_t index = 0; chosen.size() < batch_size; ++index) {
+            chosen.push_back(chosen[index]);
+        }
+        times.batch = measure(chosen.size() / batch_size, batch_size, [&](const std::size_t index) {
+            method({&chosen[index * batch_size], batch_size}, results.data());
+        });
     }
-    return {one,
-            measure(chosen.size() / batch, batch,
-                    [&](const std::size_t index) {
-                        method({&chosen[index * batch], batch}, results.data());
-                    }),
-            batch};
+    return times;
 }
 
 // --- Report --------------------------------------------------------------------------------------
 
-[[nodiscard]] std::string to_json(const char* const name, const Time& time) {
+[[nodiscard]] std::string to_json(const char* const name, const std::optional<Time>& time) {
     char text[200];
+    if (!time) {
+        std::snprintf(text, sizeof(text), "\"%s\": null", name);
+        return text;
+    }
     std::snprintf(text, sizeof(text),
                   "\"%s\": {\"median\": %.5g, \"lowest\": %.5g, \"highest\": %.5g, \"p95\": %.5g, "
                   "\"runs\": %d}",
-                  name, time.median, time.lowest, time.highest, time.p95, time.runs);
+                  name, time->median, time->lowest, time->highest, time->p95, time->runs);
     return text;
 }
 
@@ -370,55 +415,66 @@ template <class Result>
     return "unknown";
 }
 
-void run(const std::string& path, const bool with_times) {
-    // Stay on one core, and treat denormal numbers as zero for every method.
-    cpu_set_t cores;
-    CPU_ZERO(&cores);
-    CPU_SET(static_cast<std::size_t>(sched_getcpu()), &cores);
-    if (sched_setaffinity(0, sizeof(cores), &cores) != 0) {
-        throw std::runtime_error("cannot stay on one core");
-    }
-    const dp::fast::FlushDenormals flush;
-
-    const std::vector<Contract> contracts = dp::fast::read_contracts(path).contracts;
-    std::vector<Greeks> reference(contracts.size());
-    dp::fast::AloPricer(dp::fast::alo_reference).greeks(contracts, reference.data());
-    std::printf(
-        "{\"contracts\": %zu, \"cpu\": \"%s\", \"compiler\": \"GCC %s\", \"flags\": \"%s\"}\n",
-        contracts.size(), cpu_model().c_str(), __VERSION__, DP_FAST_FLAGS);
-
-    for (const Method& method : all_methods()) {
-        std::vector<Contract> priced;
-        std::vector<Greeks> expected;
-        for (std::size_t index = 0; index < contracts.size(); index += method.stride) {
+void report_errors(const Method& method, const std::vector<Contract>& contracts,
+                   const std::vector<Greeks>& reference) {
+    std::vector<Contract> priced;
+    std::vector<Greeks> expected;
+    for (std::size_t index = 0; index < contracts.size(); ++index) {
+        if (method.covers(contracts[index])) {
             priced.push_back(contracts[index]);
             expected.push_back(reference[index]);
         }
-        std::vector<double> prices(priced.size());
-        std::vector<Greeks> greeks(priced.size());
-        const auto count = static_cast<double>(priced.size());
-        auto start = std::chrono::steady_clock::now();
-        method.prices(priced, prices.data());
-        const double price_seconds = seconds_since(start) / count;
-        start = std::chrono::steady_clock::now();
+    }
+    std::vector<Greeks> greeks(priced.size());
+    if (method.one_by_one) {
+        on_all_cores(priced.size(), [&](const std::size_t index) {
+            method.greeks({&priced[index], 1U}, &greeks[index]);
+        });
+    } else {
         method.greeks(priced, greeks.data());
-        const double greeks_seconds = seconds_since(start) / count;
-        for (std::size_t index = 0; index < priced.size(); ++index) {
-            greeks[index].price = prices[index];
-        }
-        std::printf("{\"method\": \"%s\", \"setting\": \"%s\", \"priced\": %zu, %s",
-                    method.name.c_str(), method.setting.c_str(), priced.size(),
-                    error_summaries(priced, greeks, expected).c_str());
+    }
+    std::printf("\"priced\": %zu, %s", priced.size(),
+                error_summaries(priced, greeks, expected).c_str());
+}
 
-        if (with_times) {
-            const Times price = time_method<double>(priced, price_seconds, method.prices);
-            const Times both = time_method<Greeks>(priced, greeks_seconds, method.greeks);
-            std::printf(", %s, %s, %s, %s", to_json("one_price_ns", price.one).c_str(),
-                        to_json("one_with_greeks_ns", both.one).c_str(),
-                        to_json("batch_price_ns", price.batch).c_str(),
-                        to_json("batch_with_greeks_ns", both.batch).c_str());
-            std::printf(", \"batch\": %zu, \"setup_seconds\": %.4g, \"bytes\": %zu",
-                        price.batch_size, method.setup_seconds, method.bytes);
+void report_times(const Method& method, const std::vector<Contract>& contracts) {
+    const Times price = time_method<double>(contracts, method.prices);
+    const Times both = time_method<Greeks>(contracts, method.greeks);
+    std::printf("\"timed\": %zu, \"timed_with_greeks\": %zu, %s, %s, %s, %s", price.contracts,
+                both.contracts, to_json("one_price_ns", price.one).c_str(),
+                to_json("one_with_greeks_ns", both.one).c_str(),
+                to_json("batch_price_ns", price.batch).c_str(),
+                to_json("batch_with_greeks_ns", both.batch).c_str());
+    std::printf(", \"setup_seconds\": %.4g, \"bytes\": %zu", method.setup_seconds, method.bytes);
+}
+
+void run(const std::string& path, const bool times) {
+    // Treat denormal numbers as zero for every method.
+    const dp::fast::FlushDenormals flush;
+    const std::vector<Contract> contracts = dp::fast::read_contracts(path).contracts;
+    std::printf(
+        "{\"contracts\": %zu, \"batch\": %zu, \"cpu\": \"%s\", \"compiler\": \"GCC %s\", "
+        "\"flags\": \"%s\"}\n",
+        contracts.size(), batch_size, cpu_model().c_str(), __VERSION__, DP_FAST_FLAGS);
+
+    std::vector<Greeks> reference(contracts.size());
+    if (times) {
+        cpu_set_t cores;
+        CPU_ZERO(&cores);
+        CPU_SET(static_cast<std::size_t>(sched_getcpu()), &cores);
+        if (sched_setaffinity(0, sizeof(cores), &cores) != 0) {
+            throw std::runtime_error("cannot stay on one core");
+        }
+    } else {
+        dp::fast::AloPricer(dp::fast::alo_reference).greeks(contracts, reference.data());
+    }
+    for (const Method& method : all_methods()) {
+        std::printf("{\"method\": \"%s\", \"setting\": \"%s\", ", method.name.c_str(),
+                    method.setting.c_str());
+        if (times) {
+            report_times(method, contracts);
+        } else {
+            report_errors(method, contracts, reference);
         }
         std::printf("}\n");
         std::fflush(stdout);
@@ -428,13 +484,13 @@ void run(const std::string& path, const bool with_times) {
 }  // namespace
 
 int main(const int count, const char* const* const arguments) {
-    const bool errors_only = count == 3 && std::string(arguments[2]) == "--errors";
-    if (count != 2 && !errors_only) {
-        std::cerr << "usage: dp_benchmark contracts.csv [--errors]\n";
+    const std::string mode = count == 3 ? arguments[2] : "";
+    if (mode != "--errors" && mode != "--times") {
+        std::cerr << "usage: dp_benchmark contracts.csv --errors|--times\n";
         return 2;
     }
     try {
-        run(arguments[1], !errors_only);
+        run(arguments[1], mode == "--times");
     } catch (const std::exception& error) {
         std::cerr << "dp_benchmark: " << error.what() << '\n';
         return 1;

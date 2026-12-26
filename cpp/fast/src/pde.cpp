@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "dp/fast/math.hpp"
+#include "validate.hpp"
 
 namespace dp::fast {
 namespace {
@@ -14,11 +15,17 @@ namespace {
 // below 1e-6, and the value set there is itself nearly exact.
 constexpr double band = 5.0;
 
-// Relative change of volatility behind the vega, multiplied by the number of intervals. Prices
-// carry a small error that depends on where the exercise boundary falls between two nodes. This
-// change moves the boundary by about one interval, and a smaller one would magnify that error.
-constexpr double volatility_step = 8.0;
+// Relative change of volatility behind the vega. Prices carry a small error that depends on where
+// the exercise boundary falls between two nodes, and a smaller change would magnify it. This one
+// was close to the best at every size tried, from 50 to 3,200 intervals.
+[[nodiscard]] double volatility_step(const int intervals) {
+    return std::max(6.0 / intervals, 0.005);
+}
+
 constexpr int smallest_segment = 4;  // time steps between two dividends
+
+// Beyond this many intervals, the volatility is too low for this method.
+constexpr double most_intervals = 1e6;
 
 // Nodes run from the edge where the option is worthless to the edge where it is exercised: upwards
 // in spot for a call (step > 0) and downwards for a put (step < 0).
@@ -46,6 +53,9 @@ struct Grid {
 
     // Central differences need drift * |step| <= variance, or prices can oscillate.
     const double intervals = std::max(static_cast<double>(space), 2.0 * half * drift / variance);
+    if (!(intervals < most_intervals)) {
+        throw std::invalid_argument("the volatility is too low for the PDE");
+    }
     const auto count = static_cast<std::size_t>(std::ceil(intervals));
     const double step = sign_of(contract) * 2.0 * half / static_cast<double>(count);
 
@@ -298,17 +308,14 @@ class TwoGrids {
 
 void validate(const Contract& contract, const PdeSettings& settings,
               const std::span<const dp::CashDividend> dividends) {
-    const auto& [spot, strike, maturity, rate, yield, volatility] = contract.input;
-    if (!(spot > 0.0 && strike > 0.0 && maturity > 0.0 && volatility > 0.0)) {
-        throw std::invalid_argument("spot, strike, maturity, and volatility must be positive");
-    }
+    validate(contract);
     if (settings.space < 16 || settings.time < 8) {
         throw std::invalid_argument("the PDE needs at least 16 intervals and 8 time steps");
     }
     double previous = 0.0;
     for (const dp::CashDividend& dividend : dividends) {
         if (!(dividend.amount > 0.0 && dividend.ex_time > previous &&
-              dividend.ex_time < maturity)) {
+              dividend.ex_time < contract.input.maturity)) {
             throw std::invalid_argument(
                 "dividends must be positive, sorted, and paid before expiry");
         }
@@ -328,7 +335,7 @@ Greeks pde_greeks(const Contract& contract, const PdeSettings& settings,
                   const std::span<const dp::CashDividend> dividends) {
     validate(contract, settings, dividends);
     const TwoGrids grids(contract, settings, dividends);
-    const double step = volatility_step / settings.space * contract.input.volatility;
+    const double step = volatility_step(settings.space) * contract.input.volatility;
     Contract up = contract;
     Contract down = contract;
     up.input.volatility += step;

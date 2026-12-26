@@ -82,6 +82,8 @@ if [[ "$(uname -sm)" == "Linux x86_64" ]]; then
     rm -rf build/fast/small
     python3 scripts/generate_american_dataset.py --small \
         --output build/fast/small --expect cpp/fast/data/small_dataset.json
+else
+    echo "skipped: the fast pricers and the dataset generator need Linux on x86-64"
 fi
 
 # The Python suite covers the pybind11 boundary and the dataset generator, so

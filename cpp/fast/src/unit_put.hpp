@@ -4,6 +4,7 @@
 
 #include "dp/fast/contract.hpp"
 #include "dp/fast/math.hpp"
+#include "validate.hpp"
 
 namespace dp::fast {
 
@@ -18,10 +19,8 @@ struct UnitPut {
 };
 
 [[nodiscard]] inline UnitPut unit_put(const Contract& contract) {
+    validate(contract);
     const auto& [spot, strike, maturity, rate, yield, volatility] = contract.input;
-    if (!(spot > 0.0 && strike > 0.0 && maturity > 0.0 && volatility > 0.0)) {
-        throw std::invalid_argument("spot, strike, maturity, and volatility must be positive");
-    }
     const UnitPut put = contract.type == dp::OptionType::put
                             ? UnitPut{spot / strike, maturity, rate, yield, volatility}
                             : UnitPut{strike / spot, maturity, yield, rate, volatility};

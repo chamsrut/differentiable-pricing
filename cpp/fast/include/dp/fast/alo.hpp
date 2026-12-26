@@ -26,17 +26,19 @@ struct AloSettings {
 };
 
 // Accurate to about 1e-10 of spot, and to 1e-8 in the hardest cases tried. Every other method is
-// measured against it.
-inline constexpr AloSettings alo_reference{24, 24, 32, 96};
+// measured against it. Close to the boundary, delta and vega need this many price points.
+inline constexpr AloSettings alo_reference{24, 24, 32, 256};
 
-// Keeps its tables and working memory, so use one object per thread. It also keeps the last
-// boundary, so that a chain of strikes with the same maturity and volatility solves it only once.
+// Keeps its tables and working memory, so use one object per thread. Within one call, a contract
+// reuses the boundary of the last contract of its type if only the spot and the strike differ, so a
+// chain of strikes solves the boundary once.
 class AloPricer {
    public:
     explicit AloPricer(const AloSettings& settings);
 
     void price(std::span<const Contract> contracts, double* prices);
     void greeks(std::span<const Contract> contracts, Greeks* results);
+    [[nodiscard]] int solved_boundaries() const { return solved_boundaries_; }  // in all calls
 
    private:
     // Quadrature points for a set of end times, each given as a fraction of the maturity.
@@ -50,7 +52,7 @@ class AloPricer {
     };
 
     struct Boundary {
-        double maturity{};  // zero until the first solve
+        double maturity{};  // zero until it is solved
         double rate{};
         double yield{};
         double volatility{};
@@ -69,11 +71,14 @@ class AloPricer {
         double delta;
     };
 
+    void forget_boundaries();
     [[nodiscard]] const Boundary& boundary(std::size_t slot, const Contract& contract,
                                            double volatility);
     void solve(Boundary& boundary);
     [[nodiscard]] Vd gap(const Quadrature& quadrature, std::size_t point) const;
-    [[nodiscard]] PriceAndDelta evaluate(const Boundary& boundary, double spot) const;
+    // The value of holding the unit put, and its slope. Both are smooth in every input, even a
+    // little inside the region where the option should be exercised.
+    [[nodiscard]] PriceAndDelta held(const Boundary& boundary, double spot) const;
 
     AloSettings settings_;
     std::size_t node_stride_;
@@ -81,6 +86,7 @@ class AloPricer {
     Quadrature equations_;
     Quadrature pricing_;
     std::array<Boundary, 6> boundaries_;  // put and call, at the volatility and bumped both ways
+    int solved_boundaries_{0};
 
     AlignedDoubles gaps_;     // ln(boundary at expiry / boundary) at each node
     AlignedDoubles squares_;  // their squares, which the polynomial interpolates

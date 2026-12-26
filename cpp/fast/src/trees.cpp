@@ -5,13 +5,15 @@
 #include <stdexcept>
 
 #include "dp/fast/math.hpp"
+#include "validate.hpp"
 
 namespace dp::fast {
 namespace {
 
-// Relative change of volatility behind a tree's vega. The price error of a tree varies with
-// volatility, and a smaller step would magnify that variation.
-constexpr double volatility_step = 0.02;
+// Relative change of volatility behind a tree's vega, multiplied by the square root of the number
+// of steps. The price error of a tree varies with volatility, and a smaller change would magnify
+// that variation. This one was close to the best at every depth tried, from 16 to 4,096 steps.
+constexpr double volatility_step = 0.5;
 
 struct PriceAndDelta {
     double price;
@@ -29,6 +31,7 @@ struct PriceAndDelta {
 }
 
 [[nodiscard]] PriceAndDelta solve(const Contract& contract, const int steps, const bool smoothed) {
+    validate(contract);
     const auto& [spot, strike, maturity, rate, yield, volatility] = contract.input;
     if (steps < 2) {
         throw std::invalid_argument("a tree needs at least two steps");
@@ -116,8 +119,9 @@ struct PriceAndDelta {
 }
 
 template <class Price>
-[[nodiscard]] Greeks with_vega(const Contract& contract, const PriceAndDelta centre, Price price) {
-    const double step = volatility_step * contract.input.volatility;
+[[nodiscard]] Greeks with_vega(const Contract& contract, const int steps,
+                               const PriceAndDelta centre, Price price) {
+    const double step = volatility_step / std::sqrt(steps) * contract.input.volatility;
     Contract up = contract;
     Contract down = contract;
     up.input.volatility += step;
@@ -139,7 +143,7 @@ Greeks averaged_tree_greeks(const Contract& contract, const int steps) {
     const PriceAndDelta even = solve(contract, steps, false);
     const PriceAndDelta odd = solve(contract, steps + 1, false);
     const PriceAndDelta centre{0.5 * (even.price + odd.price), 0.5 * (even.delta + odd.delta)};
-    return with_vega(contract, centre,
+    return with_vega(contract, steps, centre,
                      [&](const Contract& moved) { return averaged_tree(moved, steps); });
 }
 
@@ -155,7 +159,7 @@ Greeks extrapolated_tree_greeks(const Contract& contract, const int steps) {
     const PriceAndDelta fine = solve(contract, steps, true);
     const PriceAndDelta coarse = solve(contract, steps / 2, true);
     const PriceAndDelta centre{2.0 * fine.price - coarse.price, 2.0 * fine.delta - coarse.delta};
-    return with_vega(contract, centre,
+    return with_vega(contract, steps, centre,
                      [&](const Contract& moved) { return extrapolated_tree(moved, steps); });
 }
 

@@ -1,5 +1,8 @@
 #include <algorithm>
 #include <functional>
+#include <limits>
+#include <span>
+#include <tuple>
 #include <utility>
 
 #include "check.hpp"
@@ -19,6 +22,9 @@ using dp::OptionType;
 using dp::fast::AloPricer;
 using dp::fast::Contract;
 using dp::fast::Greeks;
+
+// The setting behind the training labels.
+constexpr dp::fast::AloSettings label_setting{16, 10, 16, 96};
 
 constexpr OptionType put = OptionType::put;
 constexpr OptionType call = OptionType::call;
@@ -83,8 +89,8 @@ using BatchPricer = std::function<void(std::span<const Contract>, double*)>;
 
 const dp::fast::PriceTable& table() {
     static const dp::fast::PriceTable result(
-        {dp::fast::Axis{-5.0, 5.0, 41}, dp::fast::Axis{0.0, 2.3, 12}, dp::fast::Axis{-2.3, 2.3, 24},
-         dp::fast::Axis{0.004, 1.15, 12}});
+        {dp::fast::Axis{-5.2, 5.2, 41}, dp::fast::Axis{0.0, 2.8, 12}, dp::fast::Axis{-2.8, 2.8, 24},
+         dp::fast::Axis{0.0025, 1.4, 12}});
     return result;
 }
 
@@ -102,15 +108,18 @@ std::vector<std::pair<std::string, BatchPricer>> batch_pricers() {
 
 void test_tree_matches_the_existing_engine() {
     for (const List& list : lists()) {
-        for (const int steps : {64, 255, 1024}) {
+        for (const auto& [steps, stride] :
+             {std::pair{16, 1U}, {17, 1U}, {64, 1U}, {255, 1U}, {1024, 1U}, {4096, 20U}}) {
+            std::vector<Contract> contracts;
             std::vector<dp::CrrPriceRequest> requests;
-            for (const Contract& contract : list.contracts) {
-                requests.push_back({contract.type, dp::ExerciseStyle::american, contract.input,
-                                    static_cast<std::size_t>(steps)});
+            for (std::size_t index = 0; index < list.contracts.size(); index += stride) {
+                contracts.push_back(list.contracts[index]);
+                requests.push_back({contracts.back().type, dp::ExerciseStyle::american,
+                                    contracts.back().input, static_cast<std::size_t>(steps)});
             }
             const auto expected = dp::crr_price_batch(requests, 4);
             for (std::size_t index = 0; index < requests.size(); ++index) {
-                const Contract& contract = list.contracts[index];
+                const Contract& contract = contracts[index];
                 expect_near(dp::fast::crr_tree(contract, steps), expected[index].price,
                             1e-12 * contract.input.spot,
                             std::to_string(steps) + " steps, " + describe(contract));
@@ -163,15 +172,11 @@ void test_no_early_exercise_means_the_european_price() {
         {call, {100, 60, 0.02, 0.0, 0.0, 0.3}},      // nothing earned or lost by waiting
         {put, {100, 130, 2.0, 0.0, 0.03, 0.25}},     // no interest on the strike
         {put, {100, 105, 0.5, -0.02, 0.01, 0.4}},    // a cost to holding the strike
-        {call, {80, 100, 3.0, -0.02, 0.0, 0.15}},    // cheaper to hold than to exercise
         {put, {100, 100, 0.003, -0.01, 0.05, 0.1}},  // the same, one day before expiry
     };
     for (const Contract& contract : contracts) {
         const auto expected = dp::black_scholes(contract.type, contract.input);
         const std::string label = describe(contract);
-        if (contract.type == call && contract.input.rate < 0.0) {
-            continue;  // checked below: here an early exercise can pay
-        }
         for (const auto& [name, price] : batch_pricers()) {
             double value = 0.0;
             price({&contract, 1U}, &value);
@@ -190,6 +195,9 @@ void test_deep_in_the_money_options_are_exercised() {
                                      Contract{put, {100, 104, 0.003, 0.06, 0.0, 0.1}}}) {
         const std::string label = describe(contract);
         for (const auto& [name, price] : batch_pricers()) {
+            if (name == "table" && !table().covers(contract)) {
+                continue;
+            }
             double value = 0.0;
             price({&contract, 1U}, &value);
             // The table interpolates between exercised and held prices, so it can end just above.
@@ -215,7 +223,11 @@ void test_a_batch_gives_the_same_prices_as_single_contracts() {
     const double tolerance = dp::fast::portable ? 0.0 : 1e-12;
     for (const auto& [name, price] : batch_pricers()) {
         for (const std::size_t list : {0U, 1U, 2U}) {
-            const auto& contracts = lists()[list].contracts;
+            std::vector<Contract> contracts = lists()[list].contracts;
+            if (name == "table") {
+                std::erase_if(contracts,
+                              [](const Contract& contract) { return !table().covers(contract); });
+            }
             // Sizes that are not whole vectors too.
             for (const std::size_t size : {std::size_t{3}, contracts.size() - 1U}) {
                 std::vector<double> together(size);
@@ -229,6 +241,88 @@ void test_a_batch_gives_the_same_prices_as_single_contracts() {
             }
         }
     }
+}
+
+// Delta and vega at small distances from the strike at which a coarse setting starts to exercise.
+// The value of holding does not quite meet the exercise value there. A vega from two prices on
+// opposite sides of that small jump would be far off.
+void test_greeks_next_to_the_boundary() {
+    AloPricer pricer(label_setting);
+    AloPricer reference(dp::fast::alo_reference);
+    const auto greeks = [](AloPricer& alo_pricer, const Contract& contract) {
+        Greeks result{};
+        alo_pricer.greeks({&contract, 1U}, &result);
+        return result;
+    };
+    int tested = 0;
+    for (const Contract& contract : subset(20)) {
+        const auto& [spot, strike, maturity, rate, yield, volatility] = contract.input;
+        const auto in_the_money_by = [&](const double log_moneyness) {
+            Contract moved = contract;
+            moved.input.strike =
+                spot * std::exp(contract.type == put ? log_moneyness : -log_moneyness);
+            return moved;
+        };
+        double low = 0.0;
+        double high = 4.0;
+        if ((contract.type == put ? rate : yield) <= 0.0 ||
+            greeks(pricer, in_the_money_by(high)).vega != 0.0) {
+            continue;
+        }
+        for (int step = 0; step < 50; ++step) {
+            const double middle = 0.5 * (low + high);
+            (greeks(pricer, in_the_money_by(middle)).vega == 0.0 ? high : low) = middle;
+        }
+        for (const double distance : {-1e-5, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2}) {
+            const Contract moved =
+                in_the_money_by(low - distance * volatility * std::sqrt(maturity));
+            const Greeks actual = greeks(pricer, moved);
+            const Greeks expected = greeks(reference, moved);
+            const std::string label = std::to_string(distance) + " away, " + describe(moved);
+            const double scale = unit(moved);
+            expect_near(actual.price, expected.price, 3e-6 * scale, "price " + label);
+            expect_near(actual.delta, expected.delta, 3e-4 * scale / spot, "delta " + label);
+            expect_near(actual.vega, expected.vega, 3e-4 * scale, "vega " + label);
+            ++tested;
+        }
+    }
+    expect_true(tested > 200, "enough contracts have a boundary");
+}
+
+// The benchmark takes price errors from the Greeks, so both functions must return the same price.
+void test_greeks_come_with_the_same_price() {
+    AloPricer pricer({8, 6, 8, 24});
+    for (const Contract& contract : subset(25)) {
+        const std::string label = describe(contract);
+        double price = 0.0;
+        Greeks greeks{};
+        pricer.price({&contract, 1U}, &price);
+        pricer.greeks({&contract, 1U}, &greeks);
+        expect_true(price == greeks.price, "ALO, " + label);
+        expect_true(dp::fast::averaged_tree(contract, 64) ==
+                        dp::fast::averaged_tree_greeks(contract, 64).price,
+                    "tree, " + label);
+        expect_true(dp::fast::extrapolated_tree(contract, 64) ==
+                        dp::fast::extrapolated_tree_greeks(contract, 64).price,
+                    "smoothed tree, " + label);
+        expect_true(dp::fast::pde(contract, {100, 32}).price ==
+                        dp::fast::pde_greeks(contract, {100, 32}).price,
+                    "grid, " + label);
+    }
+}
+
+// One call solves the boundary of a chain once per option type, and three times for the Greeks. The
+// next call must solve it again, or repeated timings of one chain would leave out the solution.
+void test_a_boundary_is_kept_within_one_call_only() {
+    const auto& chain = lists()[2].contracts;
+    std::vector<double> prices(chain.size());
+    std::vector<Greeks> greeks(chain.size());
+    AloPricer pricer({8, 6, 8, 24});
+    pricer.price(chain, prices.data());
+    pricer.price(chain, prices.data());
+    expect_true(pricer.solved_boundaries() == 4, "two boundaries per call");
+    pricer.greeks(chain, greeks.data());
+    expect_true(pricer.solved_boundaries() == 10, "six more for the Greeks");
 }
 
 void test_a_kept_boundary_changes_nothing() {
@@ -308,7 +402,7 @@ void test_unusual_inputs() {
         {put, {100, 100, 1.0, -0.01, 0.0, 0.2}},         // no early exercise
     };
     const auto exact = alo(contracts);
-    const auto label_quality = alo(contracts, {16, 10, 16, 48});
+    const auto label_quality = alo(contracts, label_setting);
     for (std::size_t index = 0; index < contracts.size(); ++index) {
         const Contract& contract = contracts[index];
         const std::string label = describe(contract);
@@ -379,15 +473,62 @@ void test_cash_dividends() {
 void test_bad_input_is_rejected() {
     using std::invalid_argument;
     const Contract good{put, {100, 100, 1.0, 0.05, 0.02, 0.2}};
-    const auto priced = [](const Contract& contract) { return alo({contract}); };
-    Contract bad = good;
-    bad.input.volatility = 0.0;
-    expect_throws<invalid_argument>([&] { return priced(bad); }, "zero volatility");
-    expect_throws<invalid_argument>([&] { return dp::fast::pde(bad, {200, 64}); },
-                                    "zero volatility, grid");
-    bad = good;
-    bad.input.spot = std::nan("");
-    expect_throws<invalid_argument>([&] { return priced(bad); }, "a spot that is not a number");
+    auto pricers = batch_pricers();
+    const auto one = [](auto price) {
+        return [price](const std::span<const Contract> contracts, double* const prices) {
+            prices[0] = price(contracts[0]);
+        };
+    };
+    pricers.emplace_back("tree", one([](const Contract& contract) {
+                             return dp::fast::averaged_tree(contract, 64);
+                         }));
+    pricers.emplace_back("smoothed tree", one([](const Contract& contract) {
+                             return dp::fast::extrapolated_tree(contract, 64);
+                         }));
+    pricers.emplace_back("grid", one([](const Contract& contract) {
+                             return dp::fast::pde(contract, {200, 64}).price;
+                         }));
+    using Input = dp::VanillaOptionInput;
+    constexpr double infinity = std::numeric_limits<double>::infinity();
+    for (const auto& [name, field, positive] : {std::tuple{"spot", &Input::spot, true},
+                                                {"strike", &Input::strike, true},
+                                                {"maturity", &Input::maturity, true},
+                                                {"rate", &Input::rate, false},
+                                                {"yield", &Input::dividend_yield, false},
+                                                {"volatility", &Input::volatility, true}}) {
+        std::vector<double> wrong{std::nan(""), infinity, -infinity};
+        if (positive) {
+            wrong.insert(wrong.end(), {0.0, -0.2});
+        }
+        for (const double value : wrong) {
+            Contract bad = good;
+            bad.input.*field = value;
+            for (const auto& [pricer, price] : pricers) {
+                double result = 0.0;
+                expect_throws<invalid_argument>(
+                    [&] { price({&bad, 1U}, &result); },
+                    pricer + ", " + name + " = " + std::to_string(value));
+            }
+        }
+    }
+    expect_throws<invalid_argument>(
+        [] { return dp::fast::pde({put, {100, 100, 1.0, 0.05, 0.0, 1e-5}}, {200, 64}); },
+        "a volatility that would need millions of grid points");
+
+    // The table must not extrapolate, not even for one contract among others.
+    const Contract wild{put, {100, 100, 4.0, 0.05, 0.02, 1.5}};
+    const std::vector<Contract> pair{good, wild};
+    expect_true(table().covers(good) && !table().covers(wild), "the table knows its axes");
+    for (const auto& contracts : {std::span(pair), std::span(pair).last(1)}) {
+        std::vector<double> prices(contracts.size());
+        expect_throws<invalid_argument>([&] { table().price(contracts, prices.data()); },
+                                        "a contract outside the axes of the table");
+    }
+    // A call without dividends is never exercised early, so it needs no table.
+    const std::vector<Contract> calls{{call, {100, 100, 4.0, 0.05, 0.0, 1.5}}, good};
+    std::vector<double> prices(calls.size());
+    expect_true(table().covers(calls[0]), "a call without dividends");
+    table().price(calls, prices.data());
 
     // A put with q < r < 0 has two exercise boundaries. So has its mirror image.
     const Contract two_boundaries{put, {100, 100, 1.0, -0.01, -0.02, 0.2}};
@@ -433,6 +574,9 @@ int main() {
         {"deep in the money", test_deep_in_the_money_options_are_exercised},
         {"batch and single", test_a_batch_gives_the_same_prices_as_single_contracts},
         {"kept boundary", test_a_kept_boundary_changes_nothing},
+        {"boundary within a call", test_a_boundary_is_kept_within_one_call_only},
+        {"next to the boundary", test_greeks_next_to_the_boundary},
+        {"price with Greeks", test_greeks_come_with_the_same_price},
         {"formulas and table", test_formulas_and_table_stay_close},
         {"symmetry", test_call_and_put_symmetry},
         {"unusual inputs", test_unusual_inputs},

@@ -12,13 +12,14 @@ constexpr int qd_plus_steps = 2;
 }  // namespace
 
 void european_floor(const std::span<const Contract> contracts, double* const prices) {
-    price_batch(contracts, prices, []<class V>(V, V, V, V, V, V, const V held) { return held; });
+    price_batch(contracts, prices,
+                []<class V>(V, V, V, V, V, V, const V held, auto) { return held; });
 }
 
 void qd_plus(const std::span<const Contract> contracts, double* const prices) {
     price_batch(contracts, prices,
                 []<class V>(const V log_spot, const V spot, const V maturity, const V rate,
-                            const V yield, const V volatility, const V held) {
+                            const V yield, const V volatility, const V held, auto) {
                     const QdPlus<V> approximation(rate, yield, volatility, maturity);
                     const V boundary = approximation.boundary(qd_plus_steps);
                     return spot > boundary ? held + approximation.premium(log_spot, boundary)
@@ -30,7 +31,7 @@ void bjerksund_stensland(const std::span<const Contract> contracts, double* cons
     price_batch(
         contracts, prices,
         []<class V>(const V log_spot, const V spot, const V maturity, const V rate, const V yield,
-                    const V volatility, V) {
+                    const V volatility, V, auto) {
             // The published formula is for a call. By symmetry this put is a call on a spot of
             // one with the strike `spot`, and its rate and yield are swapped.
             const V carry = yield - rate;

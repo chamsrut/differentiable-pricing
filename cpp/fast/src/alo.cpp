@@ -198,11 +198,8 @@ void AloPricer::solve(Boundary& boundary) {
     }
 }
 
-AloPricer::PriceAndDelta AloPricer::evaluate(const Boundary& boundary, const double spot) const {
+AloPricer::PriceAndDelta AloPricer::held(const Boundary& boundary, const double spot) const {
     const double log_spot = logarithm(spot);
-    if (log_spot <= boundary.log_boundary) {
-        return {1.0 - spot, -1.0};
-    }
     Vd value{};
     Vd slope{};
     for (std::size_t point = 0; point < pricing_.stride; point += lanes) {
@@ -216,10 +213,15 @@ AloPricer::PriceAndDelta AloPricer::evaluate(const Boundary& boundary, const dou
         slope +=
             (dividends * stock.pdf - interest * strike.pdf) * steepness - dividends * stock.cdf;
     }
-    const Greeks held =
+    const Greeks european_put =
         european({spot, boundary.maturity, boundary.rate, boundary.yield, boundary.volatility});
-    return {std::max(held.price + std::max(sum(value), 0.0), 1.0 - spot),
-            held.delta + sum(slope) / spot};
+    return {european_put.price + std::max(sum(value), 0.0), european_put.delta + sum(slope) / spot};
+}
+
+void AloPricer::forget_boundaries() {
+    for (Boundary& kept : boundaries_) {
+        kept.maturity = 0.0;
+    }
 }
 
 const AloPricer::Boundary& AloPricer::boundary(const std::size_t slot, const Contract& contract,
@@ -234,22 +236,32 @@ const AloPricer::Boundary& AloPricer::boundary(const std::size_t slot, const Con
         kept.yield = put.yield;
         kept.volatility = volatility;
         solve(kept);
+        ++solved_boundaries_;
     }
     return kept;
 }
 
 void AloPricer::price(const std::span<const Contract> contracts, double* const prices) {
+    forget_boundaries();
     for (std::size_t index = 0; index < contracts.size(); ++index) {
         const Contract& contract = contracts[index];
         const UnitPut put = unit_put(contract);
-        const double price = may_exercise_early(put)
-                                 ? evaluate(boundary(0, contract, put.volatility), put.spot).price
-                                 : european(put).price;
+        double price = 0.0;
+        if (!may_exercise_early(put)) {
+            price = european(put).price;
+        } else {
+            const Boundary& now = boundary(0, contract, put.volatility);
+            price = 1.0 - put.spot;
+            if (logarithm(put.spot) > now.log_boundary) {
+                price = std::max(held(now, put.spot).price, price);
+            }
+        }
         prices[index] = unit_value(contract) * price;
     }
 }
 
 void AloPricer::greeks(const std::span<const Contract> contracts, Greeks* const results) {
+    forget_boundaries();
     for (std::size_t index = 0; index < contracts.size(); ++index) {
         const Contract& contract = contracts[index];
         const UnitPut put = unit_put(contract);
@@ -257,11 +269,21 @@ void AloPricer::greeks(const std::span<const Contract> contracts, Greeks* const 
             results[index] = from_unit_put(contract, european(put));
             continue;
         }
+        const double exercised = 1.0 - put.spot;
+        const Boundary& now = boundary(0, contract, put.volatility);
+        if (logarithm(put.spot) <= now.log_boundary) {
+            results[index] = from_unit_put(contract, {exercised, -1.0, 0.0});
+            continue;
+        }
+        // Near the boundary, the option may be exercised at one of the changed volatilities. Its
+        // price then jumps slightly, and the small step would magnify that. The value of holding
+        // does not jump, so the vega uses it on both sides.
+        const auto [price, delta] = held(now, put.spot);
         const double step = volatility_step * put.volatility;
-        const auto [price, delta] = evaluate(boundary(0, contract, put.volatility), put.spot);
-        const double up = evaluate(boundary(1, contract, put.volatility + step), put.spot).price;
-        const double down = evaluate(boundary(2, contract, put.volatility - step), put.spot).price;
-        results[index] = from_unit_put(contract, {price, delta, (up - down) / (2.0 * step)});
+        const double up = held(boundary(1, contract, put.volatility + step), put.spot).price;
+        const double down = held(boundary(2, contract, put.volatility - step), put.spot).price;
+        results[index] = from_unit_put(
+            contract, {std::max(price, exercised), delta, (up - down) / (2.0 * step)});
     }
 }
 

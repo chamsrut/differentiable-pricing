@@ -33,15 +33,37 @@ template <class V>
     return axis.low + (axis.high - axis.low) * index / (axis.points - 1);
 }
 
+template <class V>
+[[nodiscard]] std::array<V, 4> coordinates(const V log_spot, const V maturity, const V rate,
+                                           const V yield, const V volatility) {
+    const V deviation = volatility * square_root(maturity);
+    const V per_deviation = 1.0 / deviation;
+    return {log_spot * per_deviation, compress(rate * maturity * per_deviation),
+            compress((rate - yield) * maturity * per_deviation), compress(deviation)};
+}
+
+// Counted in points from the start of the axis.
+[[nodiscard]] double position(const Axis& axis, const double value) {
+    return (value - axis.low) / (axis.high - axis.low) * (axis.points - 1);
+}
+
+// False also if the position is not a number. The ends may be missed by rounding.
+[[nodiscard]] bool is_inside(const Axis& axis, const double position) {
+    return position >= -1e-9 && position <= axis.points - 1 + 1e-9;
+}
+
 struct Stencil {
     std::size_t first;              // of four neighbouring points
     std::array<double, 4> weights;  // of the cubic through them
 };
 
 [[nodiscard]] Stencil stencil(const Axis& axis, const double value) {
-    const double position = (value - axis.low) / (axis.high - axis.low) * (axis.points - 1);
-    const double first = std::clamp(std::floor(position) - 1.0, 0.0, axis.points - 4.0);
-    const double a = position - first;
+    const double place = position(axis, value);
+    if (!is_inside(axis, place)) {
+        throw std::invalid_argument("a contract is outside the axes of the table");
+    }
+    const double first = std::clamp(std::floor(place) - 1.0, 0.0, axis.points - 4.0);
+    const double a = place - first;
     const double b = a - 1.0;
     const double c = a - 2.0;
     const double d = a - 3.0;
@@ -126,22 +148,32 @@ double PriceTable::premium(const std::array<double, 4>& point) const {
            total[3] * z.weights[3];
 }
 
+bool PriceTable::covers(const Contract& contract) const {
+    const UnitPut put = unit_put(contract);
+    const auto point =
+        coordinates(logarithm(put.spot), put.maturity, put.rate, put.yield, put.volatility);
+    bool inside = true;
+    for (std::size_t index = 0; index < axes_.size(); ++index) {
+        inside = inside && is_inside(axes_[index], position(axes_[index], point[index]));
+    }
+    return inside || !may_exercise_early(put);
+}
+
 void PriceTable::price(const std::span<const Contract> contracts, double* const prices) const {
     price_batch(contracts, prices,
                 [this]<class V>(const V log_spot, V, const V maturity, const V rate, const V yield,
-                                const V volatility, const V held) {
+                                const V volatility, const V held, const auto can_exercise) {
                     const V deviation = volatility * square_root(maturity);
-                    const V per_deviation = 1.0 / deviation;
-                    const std::array<V, 4> point{
-                        log_spot * per_deviation, compress(rate * maturity * per_deviation),
-                        compress((rate - yield) * maturity * per_deviation), compress(deviation)};
+                    const auto point = coordinates(log_spot, maturity, rate, yield, volatility);
                     if constexpr (width<V> == 1) {
                         return held + deviation * premium(point);
                     } else {
-                        V found;
+                        V found{};
                         for (int lane = 0; lane < width<V>; ++lane) {
-                            found[lane] = premium(
-                                {point[0][lane], point[1][lane], point[2][lane], point[3][lane]});
+                            if (can_exercise[lane]) {
+                                found[lane] = premium({point[0][lane], point[1][lane],
+                                                       point[2][lane], point[3][lane]});
+                            }
                         }
                         return held + deviation * found;
                     }

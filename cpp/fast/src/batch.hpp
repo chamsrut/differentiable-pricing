@@ -19,8 +19,9 @@ template <class V>
 }
 
 // Prices puts with a strike of one, a vector at a time. `early` is called only when at least one
-// of them may be exercised early, with the rates of the others replaced by harmless ones. Whatever
-// it returns, the price is at least the European one and the exercise value.
+// of them may be exercised early. Its last argument says which ones, and the rates of the others
+// are replaced by harmless ones. Whatever it returns, the price is at least the European one and
+// the exercise value.
 template <class Early>
 void price_batch(const std::span<const Contract> contracts, double* const prices,
                  const Early early) {
@@ -58,8 +59,8 @@ void price_batch(const std::span<const Contract> contracts, double* const prices
         if (any) {
             const V safe_rate = can_exercise ? rate : constant<V>(0.05);
             const V safe_yield = can_exercise ? yield : V{};
-            const V american =
-                early(log_spot, spot, maturity, safe_rate, safe_yield, volatility, held);
+            const V american = early(log_spot, spot, maturity, safe_rate, safe_yield, volatility,
+                                     held, can_exercise);
             result = can_exercise ? maximum(american, maximum(held, 1.0 - spot)) : held;
         }
         result = result * column(6);

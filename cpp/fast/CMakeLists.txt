@@ -48,6 +48,22 @@ dp_fast_library(dp_fast ${DP_FAST_NATIVE_FLAGS})
 dp_fast_library(dp_fast_portable ${DP_FAST_PORTABLE_FLAGS})
 target_compile_definitions(dp_fast_portable PUBLIC DP_FAST_PORTABLE)
 
+# With other flags, the portable build could give other results, so it must not compile.
+add_test(NAME dp_fast_portable_refuses_avx512
+         COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -DDP_FAST_PORTABLE -mavx512f -fsyntax-only
+                 -x c++ ${PROJECT_SOURCE_DIR}/include/dp/fast/simd.hpp)
+set_tests_properties(dp_fast_portable_refuses_avx512 PROPERTIES
+                     PASS_REGULAR_EXPRESSION "must not use AVX-512")
+
+# Reports name the flags that the compiler really got.
+string(TOUPPER "${CMAKE_BUILD_TYPE}" build_type)
+separate_arguments(DP_FAST_COMMON_FLAGS UNIX_COMMAND
+                   "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${build_type}}")
+function(dp_fast_record_flags program)
+    string(JOIN " " flags ${DP_FAST_COMMON_FLAGS} ${ARGN})
+    target_compile_definitions(${program} PRIVATE DP_FAST_FLAGS="${flags}")
+endfunction()
+
 foreach(library dp_fast dp_fast_portable)
     foreach(subject math pricers)
         set(name ${library}_test_${subject})
@@ -63,8 +79,7 @@ endforeach()
 add_executable(dp_generate apps/generate.cpp)
 target_link_libraries(dp_generate PRIVATE dp_fast_portable)
 target_compile_options(dp_generate PRIVATE ${DP_FAST_WARNINGS})
-string(JOIN " " flags -O3 ${DP_FAST_PORTABLE_FLAGS})
-target_compile_definitions(dp_generate PRIVATE DP_FAST_FLAGS="${flags}")
+dp_fast_record_flags(dp_generate ${DP_FAST_PORTABLE_FLAGS})
 add_executable(dp_fast_portable_test_sampling tests/test_sampling.cpp)
 target_link_libraries(dp_fast_portable_test_sampling PRIVATE dp_fast_portable)
 target_compile_options(dp_fast_portable_test_sampling PRIVATE ${DP_FAST_WARNINGS})
@@ -76,4 +91,13 @@ foreach(program benchmark compare_labels)
     target_link_libraries(dp_${program} PRIVATE dp_fast dp::core Threads::Threads)
     target_compile_options(dp_${program} PRIVATE ${DP_FAST_WARNINGS})
 endforeach()
-target_compile_definitions(dp_benchmark PRIVATE DP_FAST_FLAGS="-O3 ${DP_FAST_NATIVE_FLAGS}")
+dp_fast_record_flags(dp_benchmark ${DP_FAST_NATIVE_FLAGS})
+
+# Run both on a few contracts, to see that they work.
+file(STRINGS data/random.csv lines LIMIT_COUNT 9)
+list(JOIN lines "\n" text)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/few.csv "${text}\n")
+add_test(NAME dp_benchmark_runs
+         COMMAND dp_benchmark ${CMAKE_CURRENT_BINARY_DIR}/few.csv --errors)
+add_test(NAME dp_compare_labels_runs
+         COMMAND dp_compare_labels ${CMAKE_CURRENT_BINARY_DIR}/few.csv 16 10 16 96)

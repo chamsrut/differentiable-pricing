@@ -3,16 +3,19 @@
 //     dp_compare_labels contracts.csv nodes iterations boundary_points price_points
 //
 // The last four numbers are the ALO setting used for the labels. The reference is ALO at its most
-// accurate setting. It is compared with itself at a finer setting, with a lattice, and with a grid.
-// The last two share nothing with it but the model. The labels are then compared with all of them.
-// The lattice gives prices only: its vega is too noisy to judge anything. Each line of output is
-// one JSON object. Runs on every core; nothing here is timed.
+// accurate setting. It is compared with itself at a finer setting, with a tree, and with a grid.
+// The last two share nothing with it but the model. The labels are compared with the reference, the
+// tree, and the grid. The tree gives prices only: its vega is too noisy to judge anything.
+//
+// Everything is done twice: for the contracts of the list, and for the same contracts moved right
+// next to the exercise boundary. Each line of output is one JSON object. Runs on every core;
+// nothing here is timed.
 
-#include <atomic>
+#include <cmath>
+#include <cstdio>
 #include <exception>
 #include <iostream>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "dp/fast/alo.hpp"
@@ -20,55 +23,80 @@
 #include "dp/fast/pde.hpp"
 #include "dp/fast/trees.hpp"
 #include "errors.hpp"
+#include "parallel.hpp"
 
 namespace {
 
 using dp::fast::AloSettings;
 using dp::fast::Contract;
 using dp::fast::Greeks;
+using dp::fast::PdeSettings;
 
-constexpr AloSettings finer{32, 40, 48, 160};
+constexpr AloSettings finer{32, 40, 48, 512};
 
 // The grid is slow, so it prices every fourth contract, a subset fixed before the first run.
 constexpr std::size_t grid_stride = 4;
 
 template <class Price>
-[[nodiscard]] std::vector<Greeks> on_all_cores(const std::vector<Contract>& contracts,
-                                               const Price price) {
+[[nodiscard]] std::vector<Greeks> price_all(const std::vector<Contract>& contracts,
+                                            const Price price) {
     std::vector<Greeks> results(contracts.size());
-    std::atomic<std::size_t> next{0};
-    std::vector<std::thread> threads;
-    for (unsigned int count = std::max(1U, std::thread::hardware_concurrency()); count > 0U;
-         --count) {
-        threads.emplace_back([&] {
-            const dp::fast::FlushDenormals flush;
-            for (std::size_t index = next++; index < contracts.size(); index = next++) {
-                results[index] = price(contracts[index]);
-            }
-        });
-    }
-    for (std::thread& thread : threads) {
-        thread.join();
-    }
+    on_all_cores(contracts.size(),
+                 [&](const std::size_t index) { results[index] = price(contracts[index]); });
     return results;
+}
+
+[[nodiscard]] Greeks alo(dp::fast::AloPricer& pricer, const Contract& contract) {
+    Greeks result{};
+    pricer.greeks({&contract, 1U}, &result);
+    return result;
 }
 
 [[nodiscard]] std::vector<Greeks> alo(const std::vector<Contract>& contracts,
                                       const AloSettings& settings) {
-    return on_all_cores(contracts, [&](const Contract& contract) {
+    return price_all(contracts, [&](const Contract& contract) {
         thread_local dp::fast::AloPricer pricer(settings);
-        Greeks result{};
-        pricer.greeks({&contract, 1U}, &result);
-        return result;
+        return alo(pricer, contract);
     });
 }
 
-[[nodiscard]] std::vector<Greeks> every(const std::vector<Greeks>& all, const std::size_t stride) {
-    std::vector<Greeks> chosen;
-    for (std::size_t index = 0; index < all.size(); index += stride) {
-        chosen.push_back(all[index]);
+// The contracts that may be exercised early, with new strikes. They lie between 1e-6 and 0.1
+// standard deviations from the point where the label setting exercises them, on both sides. Labels
+// are least accurate there, and a random list almost never comes that close. A contract that is not
+// exercised even with a spot and strike a factor of e^4 apart is left out.
+[[nodiscard]] std::vector<Contract> at_the_boundary(const std::vector<Contract>& contracts,
+                                                    const AloSettings& settings) {
+    dp::fast::AloPricer pricer(settings);
+    std::vector<Contract> result;
+    for (const Contract& contract : contracts) {
+        const auto& [spot, strike, maturity, rate, yield, volatility] = contract.input;
+        const bool put = contract.type == dp::OptionType::put;
+        const auto in_the_money_by = [&](const double log_moneyness) {
+            Contract moved = contract;
+            moved.input.strike = spot * std::exp(put ? log_moneyness : -log_moneyness);
+            return moved;
+        };
+        // An exercised option has a vega of exactly zero.
+        const auto exercised = [&](const double log_moneyness) {
+            return alo(pricer, in_the_money_by(log_moneyness)).vega == 0.0;
+        };
+        double low = 0.0;
+        double high = 4.0;
+        if ((put ? rate : yield) <= 0.0 || !exercised(high)) {
+            continue;
+        }
+        for (int step = 0; step < 50; ++step) {
+            const double middle = 0.5 * (low + high);
+            (exercised(middle) ? high : low) = middle;
+        }
+        const std::size_t count = result.size();
+        const double distance = std::pow(10.0, -6.0 + 0.1 * static_cast<double>(count % 51U)) *
+                                volatility * std::sqrt(maturity);
+        // The side changes after every fourth contract, so the grid prices both sides too.
+        const bool held = count / grid_stride % 2U == 0U;
+        result.push_back(in_the_money_by(held ? low - distance : high + distance));
     }
-    return chosen;
+    return result;
 }
 
 void report(const std::string& name, const std::vector<Contract>& contracts,
@@ -79,34 +107,100 @@ void report(const std::string& name, const std::vector<Contract>& contracts,
     std::fflush(stdout);
 }
 
-void run(const std::string& path, const AloSettings& label_settings) {
-    const std::vector<Contract> contracts = dp::fast::read_contracts(path).contracts;
+// Deltas and vegas are compared with a grid as means over a small interval: 2% of a standard
+// deviation to either side of the spot, and 2% of the volatility to either side of it. The mean of
+// a derivative follows exactly from the prices at both ends. That holds next to the exercise
+// boundary too, where delta and vega have a kink, and a derivative guessed from two close prices is
+// wrong.
+constexpr double half_width = 0.02;
+
+struct Shift {
+    double spot;
+    double volatility;
+};
+
+[[nodiscard]] Shift largest_shift(const Contract& contract) {
+    const auto& input = contract.input;
+    return {half_width * input.volatility * std::sqrt(input.maturity) * input.spot,
+            half_width * input.volatility};
+}
+
+[[nodiscard]] Contract shifted(Contract contract, const Shift& shift) {
+    contract.input.spot += shift.spot;
+    contract.input.volatility += shift.volatility;
+    return contract;
+}
+
+// The price, and the mean delta and vega, from many deltas and vegas.
+[[nodiscard]] Greeks mean_greeks(const Contract& contract, dp::fast::AloPricer& pricer) {
+    constexpr int points = 64;
+    const Shift most = largest_shift(contract);
+    Greeks result{alo(pricer, contract).price, 0.0, 0.0};
+    for (int point = 0; point < points; ++point) {
+        const double part = (2.0 * point + 1.0) / points - 1.0;
+        result.delta += alo(pricer, shifted(contract, {part * most.spot, 0.0})).delta / points;
+        result.vega += alo(pricer, shifted(contract, {0.0, part * most.volatility})).vega / points;
+    }
+    return result;
+}
+
+// The same from five prices.
+[[nodiscard]] Greeks mean_greeks(const Contract& contract, const PdeSettings& grid) {
+    const auto price = [&](const Shift& shift) {
+        return dp::fast::pde(shifted(contract, shift), grid).price;
+    };
+    const auto [spot, volatility] = largest_shift(contract);
+    return {price({0.0, 0.0}), (price({spot, 0.0}) - price({-spot, 0.0})) / (2.0 * spot),
+            (price({0.0, volatility}) - price({0.0, -volatility})) / (2.0 * volatility)};
+}
+
+[[nodiscard]] std::vector<Greeks> mean_greeks(const std::vector<Contract>& contracts,
+                                              const AloSettings& settings) {
+    return price_all(contracts, [&](const Contract& contract) {
+        thread_local dp::fast::AloPricer pricer(settings);
+        return mean_greeks(contract, pricer);
+    });
+}
+
+// `place` ends the name of every line.
+void compare(const std::vector<Contract>& contracts, const AloSettings& label_settings,
+             const std::string& place) {
+    const auto reference = alo(contracts, dp::fast::alo_reference);
+    const auto labels = alo(contracts, label_settings);
+    report("finer ALO with reference" + place, contracts, alo(contracts, finer), reference);
+    report("labels with reference" + place, contracts, labels, reference);
+
+    for (const int steps : {32768, 65536, 131072}) {
+        const auto tree = price_all(contracts, [&](const Contract& contract) {
+            return Greeks{dp::fast::extrapolated_tree(contract, steps), 0.0, 0.0};
+        });
+        const std::string name = "tree " + std::to_string(steps);
+        report(name + " with reference" + place, contracts, tree, reference, false);
+        report("labels with " + name + place, contracts, labels, tree, false);
+    }
+
     std::vector<Contract> subset;
     for (std::size_t index = 0; index < contracts.size(); index += grid_stride) {
         subset.push_back(contracts[index]);
     }
-
-    const auto reference = alo(contracts, dp::fast::alo_reference);
-    const auto labels = alo(contracts, label_settings);
-    const auto subset_reference = every(reference, grid_stride);
-    const auto subset_labels = every(labels, grid_stride);
-    report("finer ALO with reference", contracts, alo(contracts, finer), reference);
-    report("labels with reference", contracts, labels, reference);
-    for (const int steps : {16384, 32768, 65536}) {
-        const auto tree = on_all_cores(contracts, [&](const Contract& contract) {
-            return Greeks{dp::fast::extrapolated_tree(contract, steps), 0.0, 0.0};
-        });
-        const std::string name = "tree " + std::to_string(steps);
-        report(name + " with reference", contracts, tree, reference, false);
-        report("labels with " + name, contracts, labels, tree, false);
-    }
-    for (const int space : {800, 1600, 3200}) {
-        const auto grid = on_all_cores(subset, [&](const Contract& contract) {
-            return dp::fast::pde_greeks(contract, {space, space / 3});
+    const auto mean_reference = mean_greeks(subset, dp::fast::alo_reference);
+    const auto mean_labels = mean_greeks(subset, label_settings);
+    for (const int space : {1600, 3200, 6400}) {
+        const auto grid = price_all(subset, [&](const Contract& contract) {
+            return mean_greeks(contract, PdeSettings{space, space / 3});
         });
         const std::string name = "grid " + std::to_string(space) + "x" + std::to_string(space / 3);
-        report(name + " with reference", subset, grid, subset_reference);
-        report("labels with " + name, subset, subset_labels, grid);
+        report(name + " with reference" + place, subset, grid, mean_reference);
+        report("labels with " + name + place, subset, mean_labels, grid);
+    }
+}
+
+void run(const std::string& path, const AloSettings& label_settings) {
+    const std::vector<Contract> contracts = dp::fast::read_contracts(path).contracts;
+    compare(contracts, label_settings, "");
+    const std::vector<Contract> moved = at_the_boundary(contracts, label_settings);
+    if (!moved.empty()) {
+        compare(moved, label_settings, " at the boundary");
     }
 }
 

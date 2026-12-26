@@ -14,13 +14,15 @@ namespace dp::fast {
 
 // True in the build whose results are identical on every machine. The generator requires it.
 #if defined(DP_FAST_PORTABLE)
+#if defined(__AVX512F__) || defined(__FAST_MATH__)
+#error "the portable build must not use AVX-512 or fast math: results would depend on the build"
+#endif
 inline constexpr bool portable = true;
 #else
 inline constexpr bool portable = false;
 #endif
 
-// Doubles handled by one instruction. The portable build never enables AVX-512, so it always uses
-// four, whatever the machine.
+// Doubles handled by one instruction: always four in the portable build.
 #if defined(__AVX512F__) && defined(__AVX512DQ__)
 #define DP_FAST_AVX512 1
 inline constexpr int lanes = 8;
