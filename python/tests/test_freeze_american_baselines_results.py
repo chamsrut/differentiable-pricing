@@ -35,7 +35,7 @@ def comparison(name: str, price: float, greeks: float = 1e-6) -> dict:
     errors = {"price_error": price, "delta_error": greeks, "vega_error": greeks}
     return {
         "compared": name,
-        "contracts": 10,
+        "contracts": 3 if "grid" in name else 10,
         **{key: {"rmse": value, "p99": value, "largest": value} for key, value in errors.items()},
     }
 
@@ -63,6 +63,7 @@ def report(freeze) -> dict:
             comparison(f"grid 6400x2133 with reference{place}", 1e-8),
             comparison(f"labels with grid 6400x2133{place}", 1e-8, 5e-5),
         ]
+    labels.append(comparison("labels with theory at the boundary", 1e-8, 1e-5))
     measured = {
         "commit": "0" * 40,
         "config_sha256": freeze.digest(freeze.CONFIG.read_bytes()),
@@ -90,6 +91,9 @@ def test_good_measurements_meet_every_gate(freeze):
         ("labels with tree 131072", "price", "rmse", 2e-6, "5"),
         ("labels with reference at the boundary", "price", "rmse", 2e-6, "5"),
         ("labels with tree 131072 at the boundary", "price", "rmse", 2e-6, "5"),
+        ("labels with theory at the boundary", "price", "rmse", 2e-6, "5"),
+        ("labels with theory at the boundary", "delta", "largest", 2e-3, "6"),
+        ("labels with theory at the boundary", "vega", "rmse", 2e-4, "6"),
         ("labels with reference", "vega", "largest", 2e-3, "6"),
         ("labels with grid 6400x2133", "delta", "rmse", 2e-4, "6"),
         ("labels with grid 6400x2133", "vega", "largest", 2e-3, "6"),
@@ -106,6 +110,27 @@ def test_each_label_gate_can_fail(freeze, compared, quantity, kind, value, gate)
             row[f"{quantity}_error"][kind] = value
     (failure,) = freeze.failed_gates(measured, LIMITS)
     assert failure.startswith(f"{gate}: ") and failure.endswith("(near_boundary)")
+
+
+@pytest.mark.parametrize(
+    "compared", ["labels with reference", "labels with grid 6400x2133 at the boundary"]
+)
+def test_missing_contracts_are_noticed(freeze, compared):
+    measured = report(freeze)
+    for row in measured["labels"]["random"]:
+        if row["compared"] == compared:
+            row["contracts"] -= 1
+    (failure,) = freeze.failed_gates(measured, LIMITS)
+    assert failure == f"3 to 6: contracts are missing in '{compared}' (random)"
+
+
+def test_most_contracts_must_be_checked_at_the_boundary(freeze):
+    measured = report(freeze)
+    for row in measured["labels"]["stress"]:
+        if row["compared"].endswith("at the boundary"):
+            row["contracts"] = 2 if "grid" in row["compared"] else 7
+    failures = freeze.failed_gates(measured, LIMITS)
+    assert failures == ["3 to 6: too few contracts at the boundary (stress)"]
 
 
 def test_grid_noise_far_below_the_limit_does_not_matter(freeze):

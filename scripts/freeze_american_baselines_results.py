@@ -28,6 +28,7 @@ CHART = ROOT / "docs/figures/american_baselines_error_time.svg"
 REFERENCE_LIMIT = 1e-7
 TREE = "tree 131072"
 GRIDS = ("grid 1600x533", "grid 3200x1066", "grid 6400x2133")
+BOUNDARY = " at the boundary"  # ends the name of a comparison made there
 # Gate 4: a method that takes longer than this per price, in nanoseconds, may lack a batch time.
 BATCHED_BELOW = 50_000
 LISTS = ("random", "near_boundary", "chain", "stress")
@@ -72,18 +73,31 @@ def label_problems(report: dict, name: str, limits: dict[str, float]) -> list[st
         return rows[compared][f"{quantity}_error"][kind]
 
     problems = []
+    # Options without an exercise boundary cannot be moved to it. No other contract may be missing.
+    listed = report["errors"][name][0]["contracts"]
+    moved = rows[f"labels with reference{BOUNDARY}"]["contracts"]
+    if moved < 0.75 * listed:
+        problems.append("3 to 6: too few contracts at the boundary")
+    for compared, row in rows.items():
+        expected = moved if compared.endswith(BOUNDARY) else listed
+        if "grid" in compared:
+            expected = math.ceil(expected / 4)
+        if row["contracts"] != expected:
+            problems.append(f"3 to 6: contracts are missing in '{compared}'")
+
     if error(f"{TREE} with reference") > REFERENCE_LIMIT:
         problems.append("3: the tree does not agree with the reference")
     grids = [error(f"{grid} with reference") for grid in GRIDS]
     if any(fine >= coarse and fine > REFERENCE_LIMIT for coarse, fine in pairwise(grids)):
         problems.append("3: a finer grid does not move towards the reference")
-    for place in ("", " at the boundary"):
+    for place in ("", BOUNDARY):
+        theory = ("theory",) if place else ()
         if error(f"finer ALO with reference{place}") > REFERENCE_LIMIT:
             problems.append(f"3: a finer setting changes the reference{place}")
-        for other in ("reference", TREE):
+        for other in ("reference", TREE, *theory):
             if error(f"labels with {other}{place}") > limits["price_rmse"]:
                 problems.append(f"5: label prices against the {other}{place}")
-        for other, quantity in product(("reference", GRIDS[-1]), ("delta", "vega")):
+        for other, quantity in product(("reference", GRIDS[-1], *theory), ("delta", "vega")):
             if any(
                 error(f"labels with {other}{place}", quantity, kind) > limits[f"{quantity}_{kind}"]
                 for kind in ("rmse", "largest")

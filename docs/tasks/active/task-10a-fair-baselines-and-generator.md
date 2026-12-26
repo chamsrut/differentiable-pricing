@@ -179,20 +179,29 @@ open values. `scripts/freeze_american_baselines_results.py` applies them.
 
 - The gates hold on all four contract lists. The labels are also checked on the
   same contracts moved right next to the exercise boundary, 1e-6 to 0.1 standard
-  deviations to either side of it, because their largest errors occur there.
+  deviations to either side of it, because their largest errors occur there. At
+  least three quarters of a list must have such a boundary.
 - Gate 3: the grids have 1,600, 3,200, and 6,400 intervals and price every fourth
   contract. Each must be closer to the reference than the one before, unless it is
   already within 1e-7.
 - Gate 4: every method is timed in five rounds that are spread over the whole run,
   because a shared machine can be slow for some seconds. The report gives the
-  median over the rounds and their range. A method that needs more than 50 µs per
-  price may lack the batch of 256. All such methods price one contract after
-  another anyway.
+  median over the rounds and their range. The slowest methods are timed on five
+  contracts, and the report says on how many each one was. A method that needs more
+  than 50 µs per price may lack the batch of 256. All such methods price one
+  contract after another anyway.
 - Gate 6: the second method is the finest grid. It checks the mean delta and vega
   over 2% of a standard deviation of the spot, and 2% of the volatility, to either
   side. Such a mean follows exactly from two prices. A derivative guessed from two
   close prices does not work next to the exercise boundary, where delta and vega
   have a kink.
+- Gates 5 and 6 also use theory. At the boundary an option is worth exactly its
+  exercise value, with a delta of 1 or -1 and a vega of zero. This tests single
+  points, which a mean cannot do.
+
+The comparison with theory and the minimum number of contracts were added after the
+approval, because of a review. They make the gates stricter. The first final run was
+stopped for them, before the dataset had been started.
 
 If gate 5 fails for every method, stop and discuss the network target. If any
 other gate fails, fix the cause. Never loosen a gate after seeing a result.

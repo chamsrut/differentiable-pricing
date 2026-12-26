@@ -52,6 +52,13 @@ template <class Price>
     return result;
 }
 
+// What exercising is worth.
+[[nodiscard]] Greeks exercise(const Contract& contract) {
+    const auto& input = contract.input;
+    return contract.type == dp::OptionType::put ? Greeks{input.strike - input.spot, -1.0, 0.0}
+                                                : Greeks{input.spot - input.strike, 1.0, 0.0};
+}
+
 [[nodiscard]] std::vector<Greeks> alo(const std::vector<Contract>& contracts,
                                       const AloSettings& settings) {
     return price_all(contracts, [&](const Contract& contract) {
@@ -60,12 +67,15 @@ template <class Price>
     });
 }
 
-// The contracts that may be exercised early, with new strikes. They lie between 1e-6 and 0.1
-// standard deviations from the point where the label setting exercises them, on both sides. Labels
-// are least accurate there, and a random list almost never comes that close. A contract that is not
-// exercised even with a spot and strike a factor of e^4 apart is left out.
+// The contracts that may be exercised early, with new strikes, so that they lie `distance(index)`
+// standard deviations from the point where the label setting exercises them. A positive distance is
+// on the side where the option is held. Labels are least accurate there, and a random list almost
+// never comes that close. A contract that is not exercised even with a spot and strike a factor of
+// e^4 apart is left out.
+template <class Distance>
 [[nodiscard]] std::vector<Contract> at_the_boundary(const std::vector<Contract>& contracts,
-                                                    const AloSettings& settings) {
+                                                    const AloSettings& settings,
+                                                    const Distance distance) {
     dp::fast::AloPricer pricer(settings);
     std::vector<Contract> result;
     for (const Contract& contract : contracts) {
@@ -76,9 +86,11 @@ template <class Price>
             moved.input.strike = spot * std::exp(put ? log_moneyness : -log_moneyness);
             return moved;
         };
-        // An exercised option has a vega of exactly zero.
+        // Only an exercised option has this delta. A vega of zero would prove nothing, because far
+        // in the money it is also zero for an option that is held.
         const auto exercised = [&](const double log_moneyness) {
-            return alo(pricer, in_the_money_by(log_moneyness)).vega == 0.0;
+            const Contract moved = in_the_money_by(log_moneyness);
+            return std::abs(alo(pricer, moved).delta - exercise(moved).delta) < 1e-12;
         };
         double low = 0.0;
         double high = 4.0;
@@ -89,14 +101,17 @@ template <class Price>
             const double middle = 0.5 * (low + high);
             (exercised(middle) ? high : low) = middle;
         }
-        const std::size_t count = result.size();
-        const double distance = std::pow(10.0, -6.0 + 0.1 * static_cast<double>(count % 51U)) *
-                                volatility * std::sqrt(maturity);
-        // The side changes after every fourth contract, so the grid prices both sides too.
-        const bool held = count / grid_stride % 2U == 0U;
-        result.push_back(in_the_money_by(held ? low - distance : high + distance));
+        result.push_back(
+            in_the_money_by(low - distance(result.size()) * volatility * std::sqrt(maturity)));
     }
     return result;
+}
+
+// From 1e-6 to 0.1 standard deviations. The side changes after every fourth contract, so the grid
+// prices both sides too.
+[[nodiscard]] double different_distances(const std::size_t index) {
+    const double distance = std::pow(10.0, -6.0 + 0.1 * static_cast<double>(index % 51U));
+    return index / grid_stride % 2U == 0U ? distance : -distance;
 }
 
 void report(const std::string& name, const std::vector<Contract>& contracts,
@@ -198,10 +213,23 @@ void compare(const std::vector<Contract>& contracts, const AloSettings& label_se
 void run(const std::string& path, const AloSettings& label_settings) {
     const std::vector<Contract> contracts = dp::fast::read_contracts(path).contracts;
     compare(contracts, label_settings, "");
-    const std::vector<Contract> moved = at_the_boundary(contracts, label_settings);
-    if (!moved.empty()) {
-        compare(moved, label_settings, " at the boundary");
+    const std::vector<Contract> moved =
+        at_the_boundary(contracts, label_settings, different_distances);
+    if (moved.empty()) {
+        return;
     }
+    const std::string place = " at the boundary";
+    compare(moved, label_settings, place);
+
+    // Where holding and exercising are worth the same, their deltas and vegas are equal too. This
+    // tests single points and needs no other method.
+    const std::vector<Contract> held =
+        at_the_boundary(contracts, label_settings, [](std::size_t) { return 1e-6; });
+    std::vector<Greeks> theory;
+    for (const Contract& contract : held) {
+        theory.push_back(exercise(contract));
+    }
+    report("labels with theory" + place, held, alo(held, label_settings), theory);
 }
 
 }  // namespace

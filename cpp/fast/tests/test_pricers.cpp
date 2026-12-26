@@ -263,15 +263,19 @@ void test_greeks_next_to_the_boundary() {
                 spot * std::exp(contract.type == put ? log_moneyness : -log_moneyness);
             return moved;
         };
+        const double exercised_delta = contract.type == put ? -1.0 : 1.0;
+        const auto exercised = [&](const double log_moneyness) {
+            const double delta = greeks(pricer, in_the_money_by(log_moneyness)).delta;
+            return std::abs(delta - exercised_delta) < 1e-12;
+        };
         double low = 0.0;
         double high = 4.0;
-        if ((contract.type == put ? rate : yield) <= 0.0 ||
-            greeks(pricer, in_the_money_by(high)).vega != 0.0) {
+        if ((contract.type == put ? rate : yield) <= 0.0 || !exercised(high)) {
             continue;
         }
         for (int step = 0; step < 50; ++step) {
             const double middle = 0.5 * (low + high);
-            (greeks(pricer, in_the_money_by(middle)).vega == 0.0 ? high : low) = middle;
+            (exercised(middle) ? high : low) = middle;
         }
         for (const double distance : {-1e-5, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2}) {
             const Contract moved =
@@ -285,6 +289,13 @@ void test_greeks_next_to_the_boundary() {
             expect_near(actual.vega, expected.vega, 3e-4 * scale, "vega " + label);
             ++tested;
         }
+        // Where holding and exercising are worth the same, their deltas and vegas are equal too.
+        const Contract moved = in_the_money_by(low - 1e-6 * volatility * std::sqrt(maturity));
+        const Greeks held = greeks(pricer, moved);
+        const std::string label = "at the boundary, " + describe(moved);
+        expect_near(held.price, std::abs(moved.input.strike - spot), 3e-6 * spot, "price " + label);
+        expect_near(held.delta, exercised_delta, 1e-4, "delta " + label);
+        expect_near(held.vega, 0.0, 1e-4 * spot, "vega " + label);
     }
     expect_true(tested > 200, "enough contracts have a boundary");
 }
