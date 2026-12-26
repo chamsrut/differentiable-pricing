@@ -1,0 +1,31 @@
+format american-network/1
+name random weights for tests
+dataset random weights for tests
+attempt random weights for tests
+selected_step random weights for tests
+source random weights for tests
+commit random weights for tests
+limits random weights for tests
+form premium
+inputs ln(S/K)/v ln(0.01+a) asinh(10*(a-b)) ln(0.02+v)
+input_low -5.1 -4.7 -4.0 -4.0
+input_high 5.1 1.2 4.0 0.5
+widths 4 11 18 14 1
+activation x/sqrt(1+x^2)
+number_format float32
+weights_sha256 6717b66bdcefd8f6df3f7e56b6cd23437d3c7fbb2c35062a9c49523a9685d082
+test_vectors_sha256 e50a51df809fa2c2f036ec619fc95105f509caa542f623848cf7c2611d70b998
+largest_deviation 5.0
+stratum both -0.35 0.35 0.25 2.0 -0.01 0.08 0.0 0.05 0.15 0.5
+stratum both -0.7 0.7 0.0027397260273972603 0.019178082191780823 -0.01 0.08 0.0 0.05 0.05 1.0
+stratum both -0.7 0.7 0.019178082191780823 0.25 -0.01 0.08 0.0 0.05 0.1 0.8
+stratum both -0.45 0.45 2.0 3.0 -0.01 0.08 0.0 0.05 0.1 0.5
+stratum both -0.35 0.35 0.019178082191780823 3.0 -0.01 0.08 0.0 0.05 0.05 0.15
+stratum both -0.6 0.6 0.25 3.0 -0.01 0.08 0.0 0.05 0.5 0.8
+stratum both 0.35 0.7 0.5 3.0 -0.01 0.08 0.0 0.05 0.2 0.6
+stratum both -0.7 -0.35 0.5 3.0 -0.01 0.08 0.0 0.05 0.2 0.6
+stratum both -0.3 0.3 0.25 2.0 -0.02 0.0 0.0 0.05 0.15 0.5
+stratum both -0.3 0.3 0.25 2.0 0.0 0.08 0.05 0.12 0.15 0.5
+stratum both -0.3 0.3 0.25 2.0 0.08 0.12 0.0 0.02 0.15 0.5
+stratum call -0.3 0.3 0.25 2.0 0.0 0.08 0.0 0.0 0.15 0.5
+sha256 af2e651497b2fcc060a958da9360a0574efaf0cfbbb97851aa74871f97d513b1

@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
-# Fast American pricers, their benchmark, and the dataset generator (task 10A). Linux x86-64 only.
+# Fast American pricers, their benchmark, and the dataset generator (task 10A), and the pricer that
+# uses a small network (task 10B). Linux x86-64 only.
 #
 # The root CMakeLists.txt is locked by checksum, so this is a separate project that includes the
 # root one and links the project's own engines from it, unchanged.
@@ -19,9 +20,14 @@ set(
     DP_FAST_SOURCES
     src/alo.cpp
     src/approximations.cpp
+    src/boundary.cpp
+    src/boundary_table.cpp
     src/contract_file.cpp
     src/math.cpp
+    src/model_file.cpp
+    src/network.cpp
     src/pde.cpp
+    src/sha256.cpp
     src/table.cpp
     src/trees.cpp
 )
@@ -37,6 +43,12 @@ set(DP_FAST_WARNINGS -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
 set(DP_FAST_NATIVE_FLAGS -march=native)
 set(DP_FAST_PORTABLE_FLAGS -march=x86-64-v3 -ffp-contract=off)
 target_compile_options(dp_core PRIVATE ${DP_FAST_NATIVE_FLAGS})
+
+# The speed of a short loop can depend on the address where it starts, and any change to the code can
+# move it. So the loops of the trees always start at a multiple of 64 bytes.
+set(DP_FAST_TREE_FLAGS -falign-loops=64)
+target_compile_options(dp_core PRIVATE ${DP_FAST_TREE_FLAGS})
+set_source_files_properties(src/trees.cpp PROPERTIES COMPILE_OPTIONS ${DP_FAST_TREE_FLAGS})
 
 function(dp_fast_library name)
     add_library(${name} STATIC ${DP_FAST_SOURCES})
@@ -65,20 +77,23 @@ function(dp_fast_record_flags program)
 endfunction()
 
 foreach(library dp_fast dp_fast_portable)
-    foreach(subject math pricers)
+    foreach(subject math pricers boundary network)
         set(name ${library}_test_${subject})
         add_executable(${name} tests/test_${subject}.cpp)
         target_link_libraries(${name} PRIVATE ${library} dp::core)
         target_compile_options(${name} PRIVATE ${DP_FAST_WARNINGS})
-        target_compile_definitions(${name} PRIVATE DP_FAST_DATA="${PROJECT_SOURCE_DIR}/data")
+        target_compile_definitions(${name} PRIVATE DP_FAST_DATA="${PROJECT_SOURCE_DIR}/data"
+                                   DP_FAST_MODELS="${PROJECT_SOURCE_DIR}/tests/models")
         add_test(NAME ${name} COMMAND ${name})
     endforeach()
 endforeach()
 
-# The dataset generator and the test of its random contracts, in the portable build only.
-add_executable(dp_generate apps/generate.cpp)
-target_link_libraries(dp_generate PRIVATE dp_fast_portable)
-target_compile_options(dp_generate PRIVATE ${DP_FAST_WARNINGS})
+# The programs that write labels, and the test of their random contracts, in the portable build only.
+foreach(program generate near_boundary)
+    add_executable(dp_${program} apps/${program}.cpp)
+    target_link_libraries(dp_${program} PRIVATE dp_fast_portable)
+    target_compile_options(dp_${program} PRIVATE ${DP_FAST_WARNINGS})
+endforeach()
 dp_fast_record_flags(dp_generate ${DP_FAST_PORTABLE_FLAGS})
 add_executable(dp_fast_portable_test_sampling tests/test_sampling.cpp)
 target_link_libraries(dp_fast_portable_test_sampling PRIVATE dp_fast_portable)
@@ -86,12 +101,19 @@ target_compile_options(dp_fast_portable_test_sampling PRIVATE ${DP_FAST_WARNINGS
 add_test(NAME dp_fast_portable_test_sampling COMMAND dp_fast_portable_test_sampling)
 
 find_package(Threads REQUIRED)
-foreach(program benchmark compare_labels)
+foreach(program benchmark compare_labels price time)
     add_executable(dp_${program} apps/${program}.cpp)
     target_link_libraries(dp_${program} PRIVATE dp_fast dp::core Threads::Threads)
     target_compile_options(dp_${program} PRIVATE ${DP_FAST_WARNINGS})
 endforeach()
-dp_fast_record_flags(dp_benchmark ${DP_FAST_NATIVE_FLAGS})
+add_executable(dp_fast_test_timing tests/test_timing.cpp)
+target_link_libraries(dp_fast_test_timing PRIVATE dp_fast dp::core)
+target_compile_options(dp_fast_test_timing PRIVATE ${DP_FAST_WARNINGS})
+target_compile_definitions(dp_fast_test_timing PRIVATE DP_FAST_DATA="${PROJECT_SOURCE_DIR}/data"
+                           DP_FAST_MODELS="${PROJECT_SOURCE_DIR}/tests/models")
+add_test(NAME dp_fast_test_timing COMMAND dp_fast_test_timing)
+dp_fast_record_flags(dp_benchmark ${DP_FAST_NATIVE_FLAGS} ${DP_FAST_TREE_FLAGS})
+dp_fast_record_flags(dp_time ${DP_FAST_NATIVE_FLAGS} ${DP_FAST_TREE_FLAGS})
 
 # Run both on a few contracts, to see that they work. The last contract, from the stress list, needs
 # more steps than the coarsest trees have.
