@@ -1,0 +1,236 @@
+# American options with a continuous dividend yield: contracts and labels (task 10A).
+#
+# PROPOSED. The project owner has not approved the open values yet: the row counts, the label
+# setting, and the strata.
+#
+# scripts/generate_american_dataset.py writes every partition in one run. A contract depends only on
+# the seed, its partition, and its row number, so adding rows to one partition changes no other.
+#
+# The strata start from configs/american_option_dataset_v1.toml. Two things changed. Short-dated
+# contracts now cover strikes further from the spot, and a new stratum adds the last week before
+# expiry, where most listed index options trade. The weights are a design choice, not market
+# frequencies.
+
+name = "american-option-v2"
+
+[full]
+seed = 20261226
+rows_per_part = 100_000
+
+[full.rows]
+train = 2_000_000
+validation = 100_000
+holdout_1 = 100_000
+holdout_2 = 100_000
+final = 200_000
+stress = 100_000
+
+# CI rebuilds this small dataset and compares every byte with committed digests.
+[small]
+seed = 20261227
+rows_per_part = 1_000
+
+[small.rows]
+train = 3_000
+stress = 1_000
+
+# The labels are ALO prices, deltas, and vegas at this setting.
+[alo]
+nodes = 16
+iterations = 10
+boundary_points = 16
+price_points = 48
+
+# Log-moneyness ln(spot / strike) is uniform in the range of its stratum, cut to this many standard
+# deviations, volatility * sqrt(maturity). Further out a price is almost exactly zero or its exercise
+# value.
+[sampling]
+largest_deviation = 5.0
+
+# Every partition except the stress set is drawn from these strata.
+
+[[strata]]
+name = "core"
+weight = 0.20
+type = "both"
+spot = [50.0, 150.0]
+log_moneyness = [-0.35, 0.35]
+maturity = [0.25, 2.0]
+rate = [-0.01, 0.08]
+dividend_yield = [0.0, 0.05]
+volatility = [0.15, 0.5]
+
+[[strata]]
+name = "last_week"
+weight = 0.06
+type = "both"
+spot = [50.0, 150.0]
+log_moneyness = [-0.7, 0.7]
+maturity = [0.0027397260273972603, 0.019178082191780823] # 1 to 7 days
+rate = [-0.01, 0.08]
+dividend_yield = [0.0, 0.05]
+volatility = [0.08, 1.0]
+
+[[strata]]
+name = "short_maturity"
+weight = 0.10
+type = "both"
+spot = [50.0, 150.0]
+log_moneyness = [-0.7, 0.7]
+maturity = [0.019178082191780823, 0.25] # from 7 days
+rate = [-0.01, 0.08]
+dividend_yield = [0.0, 0.05]
+volatility = [0.1, 0.8]
+
+[[strata]]
+name = "long_maturity"
+weight = 0.09
+type = "both"
+spot = [50.0, 150.0]
+log_moneyness = [-0.45, 0.45]
+maturity = [2.0, 3.0]
+rate = [-0.01, 0.08]
+dividend_yield = [0.0, 0.05]
+volatility = [0.1, 0.45]
+
+[[strata]]
+name = "low_volatility"
+weight = 0.08
+type = "both"
+spot = [50.0, 150.0]
+log_moneyness = [-0.15, 0.15]
+maturity = [0.5, 2.0]
+rate = [-0.01, 0.08]
+dividend_yield = [0.0, 0.05]
+volatility = [0.05, 0.15]
+
+[[strata]]
+name = "high_volatility"
+weight = 0.08
+type = "both"
+spot = [50.0, 150.0]
+log_moneyness = [-0.6, 0.6]
+maturity = [0.25, 2.0]
+rate = [-0.01, 0.08]
+dividend_yield = [0.0, 0.05]
+volatility = [0.5, 0.8]
+
+[[strata]]
+name = "deep_moneyness_positive"
+weight = 0.05
+type = "both"
+spot = [50.0, 150.0]
+log_moneyness = [0.35, 0.7]
+maturity = [0.5, 3.0]
+rate = [-0.01, 0.08]
+dividend_yield = [0.0, 0.05]
+volatility = [0.2, 0.6]
+
+[[strata]]
+name = "deep_moneyness_negative"
+weight = 0.05
+type = "both"
+spot = [50.0, 150.0]
+log_moneyness = [-0.7, -0.35]
+maturity = [0.5, 3.0]
+rate = [-0.01, 0.08]
+dividend_yield = [0.0, 0.05]
+volatility = [0.2, 0.6]
+
+[[strata]]
+name = "negative_rate"
+weight = 0.08
+type = "both"
+spot = [50.0, 150.0]
+log_moneyness = [-0.3, 0.3]
+maturity = [0.25, 2.0]
+rate = [-0.02, 0.0]
+dividend_yield = [0.0, 0.05]
+volatility = [0.15, 0.5]
+
+# Calls are often exercised early here.
+[[strata]]
+name = "high_dividend"
+weight = 0.10
+type = "both"
+spot = [50.0, 150.0]
+log_moneyness = [-0.3, 0.3]
+maturity = [0.25, 2.0]
+rate = [0.0, 0.08]
+dividend_yield = [0.05, 0.12]
+volatility = [0.15, 0.5]
+
+# Puts are often exercised early here.
+[[strata]]
+name = "high_rate_low_dividend"
+weight = 0.07
+type = "both"
+spot = [50.0, 150.0]
+log_moneyness = [-0.3, 0.3]
+maturity = [0.25, 2.0]
+rate = [0.08, 0.12]
+dividend_yield = [0.0, 0.02]
+volatility = [0.15, 0.5]
+
+# Never exercised early, so the American price is the European one.
+[[strata]]
+name = "non_dividend_call_control"
+weight = 0.04
+type = "call"
+spot = [50.0, 150.0]
+log_moneyness = [-0.3, 0.3]
+maturity = [0.25, 2.0]
+rate = [0.0, 0.08]
+dividend_yield = [0.0, 0.0]
+volatility = [0.15, 0.5]
+
+# The stress set lies outside the ranges above. It was chosen for economic reasons, before any
+# network existed, and its results are reported on their own.
+
+# Volatility reached these levels in October 2008 and March 2020.
+[[stress_strata]]
+name = "market_crash"
+weight = 0.25
+type = "both"
+spot = [50.0, 150.0]
+log_moneyness = [-0.7, 0.7]
+maturity = [0.0027397260273972603, 1.0]
+rate = [0.0, 0.06]
+dividend_yield = [0.0, 0.05]
+volatility = [0.8, 1.5]
+
+# US interest rates in the early 1980s.
+[[stress_strata]]
+name = "high_rates"
+weight = 0.25
+type = "both"
+spot = [50.0, 150.0]
+log_moneyness = [-0.5, 0.5]
+maturity = [0.25, 3.0]
+rate = [0.12, 0.2]
+dividend_yield = [0.0, 0.05]
+volatility = [0.1, 0.5]
+
+# The fee for borrowing a heavily shorted stock acts like a large dividend yield.
+[[stress_strata]]
+name = "expensive_to_borrow"
+weight = 0.25
+type = "both"
+spot = [50.0, 150.0]
+log_moneyness = [-0.7, 0.7]
+maturity = [0.019178082191780823, 1.0]
+rate = [0.0, 0.06]
+dividend_yield = [0.12, 0.5]
+volatility = [0.3, 1.0]
+
+# Rates and dividends matter more than volatility.
+[[stress_strata]]
+name = "calm_and_long_dated"
+weight = 0.25
+type = "both"
+spot = [50.0, 150.0]
+log_moneyness = [-0.4, 0.4]
+maturity = [2.0, 5.0]
+rate = [0.0, 0.06]
+dividend_yield = [0.0, 0.05]
+volatility = [0.03, 0.1]

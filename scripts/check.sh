@@ -58,10 +58,12 @@ if command -v clang-format >/dev/null 2>&1; then
 fi
 
 if [[ "${quick}" == "true" ]]; then
-    if [[ -d build/check ]]; then
-        cmake --build build/check --parallel
-        ctest --test-dir build/check --output-on-failure
-    fi
+    for build in build/check build/fast; do
+        if [[ -d "${build}" ]]; then
+            cmake --build "${build}" --parallel
+            ctest --test-dir "${build}" --output-on-failure --parallel 4
+        fi
+    done
     exit 0
 fi
 
@@ -70,6 +72,14 @@ cmake -S . -B build/check \
     -DDP_WARNINGS_AS_ERRORS=ON
 cmake --build build/check --parallel
 ctest --test-dir build/check --output-on-failure
+
+# The fast pricers use x86-64 vector instructions, so they are built on Linux x86-64 only. CI does
+# the same in its own job.
+if [[ "$(uname -sm)" == "Linux x86_64" ]]; then
+    cmake -S cpp/fast -B build/fast
+    cmake --build build/fast --parallel
+    ctest --test-dir build/fast --output-on-failure --parallel 4
+fi
 
 # The Python suite covers the pybind11 boundary and the dataset generator, so
 # the full gate must run it. It is deliberately not guarded by an availability

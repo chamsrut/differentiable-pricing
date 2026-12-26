@@ -27,6 +27,20 @@ jobs:
       - name: Test
         run: ctest --test-dir build/ci --output-on-failure
 
+  fast:
+    name: Fast pricers / Linux
+    # The same release and compiler as the codespace image, so that generated data can be compared
+    # byte for byte.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S cpp/fast -B build/fast -DCMAKE_CXX_COMPILER=g++-13
+      - name: Build
+        run: cmake --build build/fast --parallel
+      - name: Test
+        run: ctest --test-dir build/fast --output-on-failure --parallel 4
+
   python:
     name: Python binding
     runs-on: ubuntu-latest
