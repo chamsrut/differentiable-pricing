@@ -1,6 +1,6 @@
 // Confirms the reference and measures the training labels on one list of contracts (task 10A).
 //
-//     dp_compare_labels contracts.csv nodes iterations boundary_points price_points
+//     dp_compare_labels contracts.csv nodes iterations boundary_points price_points [method sizes]
 //
 // The last four numbers are the ALO setting used for the labels. The reference is ALO at its most
 // accurate setting. It is compared with itself at a finer setting, with a tree, and with a grid.
@@ -10,6 +10,9 @@
 // Everything is done twice: for the contracts of the list, and for the same contracts moved right
 // next to the exercise boundary. Each line of output is one JSON object. Runs on every core;
 // nothing here is timed.
+//
+// With a method, tree or grid, and its sizes, only that method is run, on every contract moved next
+// to the boundary. Task 10B uses this for two checks that were thin in task 10A.
 
 #include <cmath>
 #include <cstdio>
@@ -210,15 +213,57 @@ void compare(const std::vector<Contract>& contracts, const AloSettings& label_se
     }
 }
 
-void run(const std::string& path, const AloSettings& label_settings) {
+const std::string place = " at the boundary";
+
+// Every size of the tree is compared with the reference.
+void compare_trees(const std::vector<Contract>& contracts, const std::vector<int>& sizes) {
+    const auto reference = alo(contracts, dp::fast::alo_reference);
+    for (const int steps : sizes) {
+        const auto tree = price_all(contracts, [&](const Contract& contract) {
+            return Greeks{dp::fast::extrapolated_tree(contract, steps), 0.0, 0.0};
+        });
+        report("tree " + std::to_string(steps) + " with reference" + place, contracts, tree,
+               reference, false);
+    }
+}
+
+// The labels are compared with every grid, and every grid with the one before it.
+void compare_grids(const std::vector<Contract>& contracts, const AloSettings& label_settings,
+                   const std::vector<int>& sizes) {
+    const auto labels = mean_greeks(contracts, label_settings);
+    std::vector<Greeks> before;
+    for (const int space : sizes) {
+        const auto grid = price_all(contracts, [&](const Contract& contract) {
+            return mean_greeks(contract, PdeSettings{space, space / 3});
+        });
+        const std::string name = "grid " + std::to_string(space);
+        report("labels with " + name + place, contracts, labels, grid);
+        if (!before.empty()) {
+            report(name + " with the one before" + place, contracts, grid, before);
+        }
+        before = grid;
+    }
+}
+
+void run(const std::string& path, const AloSettings& label_settings, const std::string& method,
+         const std::vector<int>& sizes) {
     const std::vector<Contract> contracts = dp::fast::read_contracts(path).contracts;
-    compare(contracts, label_settings, "");
+    if (method.empty()) {
+        compare(contracts, label_settings, "");
+    }
     const std::vector<Contract> moved =
         at_the_boundary(contracts, label_settings, different_distances);
     if (moved.empty()) {
         return;
     }
-    const std::string place = " at the boundary";
+    if (method == "tree") {
+        compare_trees(moved, sizes);
+        return;
+    }
+    if (method == "grid") {
+        compare_grids(moved, label_settings, sizes);
+        return;
+    }
     compare(moved, label_settings, place);
 
     // Where holding and exercising are worth the same, their deltas and vegas are equal too. This
@@ -235,14 +280,21 @@ void run(const std::string& path, const AloSettings& label_settings) {
 }  // namespace
 
 int main(const int count, const char* const* const arguments) {
-    if (count != 6) {
+    const std::string method = count > 6 ? arguments[6] : "";
+    if (count < 6 || count == 7 || (count > 7 && method != "tree" && method != "grid")) {
         std::cerr << "usage: dp_compare_labels contracts.csv nodes iterations boundary_points "
-                     "price_points\n";
+                     "price_points [tree|grid sizes...]\n";
         return 2;
     }
     try {
-        run(arguments[1], {std::stoi(arguments[2]), std::stoi(arguments[3]),
-                           std::stoi(arguments[4]), std::stoi(arguments[5])});
+        std::vector<int> sizes;
+        for (int index = 7; index < count; ++index) {
+            sizes.push_back(std::stoi(arguments[index]));
+        }
+        run(arguments[1],
+            {std::stoi(arguments[2]), std::stoi(arguments[3]), std::stoi(arguments[4]),
+             std::stoi(arguments[5])},
+            method, sizes);
     } catch (const std::exception& error) {
         std::cerr << "dp_compare_labels: " << error.what() << '\n';
         return 1;

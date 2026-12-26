@@ -103,3 +103,5 @@ add_test(NAME dp_benchmark_runs
          COMMAND dp_benchmark ${CMAKE_CURRENT_BINARY_DIR}/few.csv --errors)
 add_test(NAME dp_compare_labels_runs
          COMMAND dp_compare_labels ${CMAKE_CURRENT_BINARY_DIR}/few.csv 16 10 16 96)
+add_test(NAME dp_compare_labels_runs_one_method
+         COMMAND dp_compare_labels ${CMAKE_CURRENT_BINARY_DIR}/few.csv 16 10 16 96 grid 200 400)
