@@ -2,12 +2,14 @@
 
 ## Status
 
-`Active`. Not started: no baseline, generator, or dataset exists yet. No run is
-approved yet. The project owner approves them when the task starts.
+`Active`. The pricers (`cpp/fast/`), the benchmark, the label comparison, and the
+dataset generator exist and are tested. Gates 1, 2, and 8 pass, and gate 7 passes
+in CI. The open values below have proposals that wait for the project owner's
+approval. Until then the final measurements and the full dataset are not run.
 
 This is step 1 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
-(DEC-050). It is planned for GitHub Codespaces (DEC-051).
+(DEC-050). The project owner chose to do it in a Claude cloud session.
 
 ## Objective
 
@@ -47,7 +49,10 @@ the network's own goal.
 
 ## In scope
 
-1. **The project's own tree and PDE engines**, called unchanged, as baselines.
+1. **The project's own tree and PDE engines**, called unchanged, as baselines. The
+   PDE's grid ends at four times the strike, or two standard deviations above it
+   where that is further. A fixed four times the strike caused most of its error for
+   volatile options with a long maturity.
 2. **A vectorized tree** whose prices match `dp::crr_price_only` to 1e-12 of
    spot.
 3. **A smoothed tree with extrapolation.** The smoothed tree uses Black–Scholes
@@ -124,12 +129,22 @@ maturity and volatility.
 **Open values.** Propose each one, get the project owner's approval, and commit
 it before the run that depends on it:
 
-| Value | Note |
-|---|---|
-| Label method and final reference method | Decided from the measurements below |
-| How delta and vega labels are computed, and their error limits | Fix the limits before the label comparison. Bumping a tree gives a noisy vega |
-| Row counts per partition | Labels are cheap: a million take about 4 core-minutes with ALO's accurate setting, and about 15 with a 1,024- and 2,048-step extrapolated tree |
-| Strata and ranges | Start from the existing configuration. Say whether options under 7 days are needed for step 4, and if so add them to the contract lists too |
+| Value | Note | Proposal, not yet approved |
+|---|---|---|
+| Label method and final reference method | Decided from the measurements below | Labels: ALO at 16 nodes, 10 iterations, and 16 and 96 quadrature points. Reference: ALO at 24, 24, 32, and 256. The tree that confirms it in gate 3 has 131,072 steps |
+| How delta and vega labels are computed, and their error limits | Fix the limits before the label comparison. Bumping a tree gives a noisy vega | Delta from the derivative of the ALO formula, vega from two more ALO prices. On the scale above, an RMSE of at most 1e-4 and a largest error of at most 1e-3 each |
+| Row counts per partition | Labels are cheap: a million take about 4 core-minutes with ALO's accurate setting, and about 15 with a 1,024- and 2,048-step extrapolated tree | Train 2,000,000; validation, two holdouts, and stress 100,000 each; final 200,000 |
+| Strata and ranges | Start from the existing configuration. Say whether options under 7 days are needed for step 4, and if so add them to the contract lists too | [`american_dataset_v2.toml`](../../../configs/american_dataset_v2.toml). They are needed, because listed index options trade mostly close to expiry, so it adds 1 to 7 days. It also closes gaps that the old ranges left at low volatility |
+
+A delta wrong by 1e-4 changes a price by 1e-6 of spot when the spot moves 1%. A
+vega wrong by 1e-4 of spot does the same when the volatility moves one point. So
+both RMSE limits match the price limit of gate 5. The limits were proposed after
+exploratory runs had already shown the errors.
+
+The depth of the tree was also chosen after exploratory runs. On the near-boundary
+list its RMSE was 1.2e-7 at 32,768 steps, 1.05e-7 at 65,536, which misses gate 3,
+and 2.0e-8 at 131,072. The error was the tree's own: the finer ALO setting and the
+finest grid stayed with the reference. The limit itself has not moved.
 
 ## Acceptance gates
 
@@ -158,6 +173,23 @@ it before the run that depends on it:
 8. Given a completion record for the final part and no final file, a restarted
    generator finishes without looking for that file.
 9. `./scripts/check.sh` and CI pass, and no locked file has changed.
+
+**How gates 3 to 6 are measured.** These details are proposed together with the
+open values. `scripts/freeze_american_baselines_results.py` applies them.
+
+- The gates hold on all four contract lists. The labels are also checked on the
+  same contracts moved right next to the exercise boundary, 1e-6 to 0.1 standard
+  deviations to either side of it, because their largest errors occur there.
+- Gate 3: the grids have 1,600, 3,200, and 6,400 intervals and price every fourth
+  contract. Each must be closer to the reference than the one before, unless it is
+  already within 1e-7.
+- Gate 4: a method that needs more than 50 µs per price may lack the batch of 256.
+  All such methods price one contract after another anyway.
+- Gate 6: the second method is the finest grid. It checks the mean delta and vega
+  over 2% of a standard deviation of the spot, and 2% of the volatility, to either
+  side. Such a mean follows exactly from two prices. A derivative guessed from two
+  close prices does not work next to the exercise boundary, where delta and vega
+  have a kink.
 
 If gate 5 fails for every method, stop and discuss the network target. If any
 other gate fails, fix the cause. Never loosen a gate after seeing a result.
@@ -213,6 +245,24 @@ their measured errors, the dataset manifest digest, and which gates passed or
 failed. Update [../../project-state.md](../../project-state.md) and
 [../README.md](../README.md), and add an entry to
 [../../decision-log.md](../../decision-log.md).
+
+## Notes for later steps
+
+The reviews of this step raised points that later specifications must settle:
+
+- **Outside the ranges.** Contracts are drawn within five standard deviations of
+  the spot. For an option one day from expiry at 12% volatility that is only 3%
+  either way, and some listed strikes lie further out. An inversion also tries
+  volatilities outside the ranges. The network needs a declared fallback, such as
+  ALO, and the benchmark must include its cost.
+- **Negative dividend yields** are never sampled, and a put with a yield below a
+  negative rate has two exercise boundaries, which ALO refuses. A yield implied
+  from real quotes can be slightly negative.
+- **Greek targets for the network** decide whether label limits of 1e-4 are tight
+  enough.
+- **Caches.** The benchmark prices the same contracts again and again, so the cells
+  of the interpolation table are already in the processor's cache. That favours
+  large tables.
 
 ## Starting notes from the exploratory measurements
 

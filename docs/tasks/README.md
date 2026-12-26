@@ -21,7 +21,7 @@ Exactly one forward-looking task is active.
 
 | Task | Spec | State |
 |---|---|---|
-| 10A — fair C++ baselines and a reproducible data generator | [active/task-10a-fair-baselines-and-generator.md](active/task-10a-fair-baselines-and-generator.md) | `Active` — not started; step 1 of the roadmap; trains no network and opens no final partition |
+| 10A — fair C++ baselines and a reproducible data generator | [active/task-10a-fair-baselines-and-generator.md](active/task-10a-fair-baselines-and-generator.md) | `Active` — code finished; final runs wait for approval of the open values; step 1 of the roadmap; trains no network and opens no final partition |
 
 Its normative parent is
 [../american-neural-architecture-freeze-v2.4.md](../american-neural-architecture-freeze-v2.4.md).

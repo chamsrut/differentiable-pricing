@@ -477,6 +477,7 @@ and claims remain decisive
 
 ```text
 cpp/ bindings/python/ python/   C++ core, pybind11 boundary, Python package
+cpp/fast/                       Fast American pricers, benchmark, data generator
 configs/                        Versioned experiment assumptions
 docs/                           Contracts, decisions, and research protocol
 docs/results/ docs/figures/     Frozen snapshots and rendered plots
