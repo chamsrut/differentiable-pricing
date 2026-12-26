@@ -24,6 +24,9 @@ __pycache__/
 *.pth
 *.onnx
 
+# Files that a crash left half-written
+*.partial
+
 # Editors and operating systems
 .DS_Store
 .idea/
