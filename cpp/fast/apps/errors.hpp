@@ -11,7 +11,7 @@
 
 // How far one set of prices, deltas, and vegas is from another.
 
-[[nodiscard]] inline double quantile(std::vector<double>& values, const double fraction) {
+[[nodiscard]] inline double quantile(std::vector<double> values, const double fraction) {
     const auto position =
         static_cast<std::ptrdiff_t>(std::ceil(fraction * static_cast<double>(values.size())) - 1.0);
     const auto element = values.begin() + std::max<std::ptrdiff_t>(position, 0);

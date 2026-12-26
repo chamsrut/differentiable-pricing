@@ -258,14 +258,6 @@ constexpr Bumps small_bumps{0.001, 0.001};
 
 // --- Times ---------------------------------------------------------------------------------------
 
-struct Time {
-    double median;   // of the medians of all runs, per price, in nanoseconds
-    double lowest;   // median of any run
-    double highest;  // median of any run
-    double p95;      // over all calls of all runs, so for batches it is a batch's average
-    int runs;
-};
-
 [[nodiscard]] unsigned long long ticks() {
     _mm_lfence();
     const unsigned long long now = __rdtsc();
@@ -298,52 +290,67 @@ struct Time {
     return result;
 }
 
-constexpr int fewest_runs = 5;
-constexpr double enough_seconds = 0.15;
+// Every method is timed in rounds. A shared machine can be slow for some seconds, which would spoil
+// everything that is measured in one go. This way it spoils a round or two of every method, and the
+// median over the rounds ignores them.
+constexpr int rounds = 5;
+constexpr double round_seconds = 0.03;
+constexpr double warm_up_seconds = 0.01;
 
-// How many contracts can be timed in the fewest runs without taking much longer than that. Slow
-// methods are still timed on five.
+// Times `call(index)` for every index below `calls`.
+struct Timer {
+    std::size_t calls;
+    std::size_t prices_per_call;
+    std::function<void(std::size_t)> call;
+    std::vector<double> times{};    // of all calls, per price, in nanoseconds
+    std::vector<double> medians{};  // of every round
+
+    void run_round() {
+        auto start = std::chrono::steady_clock::now();
+        std::size_t index = 0;
+        do {
+            call(index);
+        } while (++index < calls && seconds_since(start) < warm_up_seconds);
+
+        const double scale = nanoseconds_per_tick() / static_cast<double>(prices_per_call);
+        std::vector<double> pass(calls);
+        std::vector<double> round;
+        start = std::chrono::steady_clock::now();
+        do {
+            for (index = 0; index < calls; ++index) {
+                const unsigned long long before = ticks();
+                call(index);
+                const auto passed = static_cast<double>(ticks() - before);
+                pass[index] = std::max(passed - clock_ticks(), 0.0) * scale;
+            }
+            round.insert(round.end(), pass.begin(), pass.end());
+        } while (seconds_since(start) < round_seconds);
+        times.insert(times.end(), round.begin(), round.end());
+        medians.push_back(quantile(round, 0.5));
+    }
+};
+
+// How many contracts can be timed in a round. Slow methods are still timed on five.
 constexpr std::size_t fewest_contracts = 5;
 [[nodiscard]] std::size_t affordable(const double seconds_per_price, const std::size_t available) {
-    const double count = enough_seconds / (fewest_runs * seconds_per_price);
     return static_cast<std::size_t>(
-        std::clamp(count, static_cast<double>(std::min(fewest_contracts, available)),
+        std::clamp(round_seconds / seconds_per_price,
+                   static_cast<double>(std::min(fewest_contracts, available)),
                    static_cast<double>(available)));
-}
-
-// Times `call(index)` for every index, after an untimed pass, again and again.
-[[nodiscard]] Time measure(const std::size_t calls, const std::size_t prices_per_call,
-                           const std::function<void(std::size_t)>& call) {
-    const double scale = nanoseconds_per_tick() / static_cast<double>(prices_per_call);
-    for (std::size_t index = 0; index < calls; ++index) {
-        call(index);
-    }
-    std::vector<double> all;
-    std::vector<double> medians;
-    const auto start = std::chrono::steady_clock::now();
-    while (medians.size() < fewest_runs || seconds_since(start) < enough_seconds) {
-        std::vector<double> run(calls);
-        for (std::size_t index = 0; index < calls; ++index) {
-            const unsigned long long before = ticks();
-            call(index);
-            run[index] =
-                std::max(static_cast<double>(ticks() - before) - clock_ticks(), 0.0) * scale;
-        }
-        all.insert(all.end(), run.begin(), run.end());
-        medians.push_back(quantile(run, 0.5));
-    }
-    const auto [lowest, highest] = std::minmax_element(medians.begin(), medians.end());
-    Time time{0.0, *lowest, *highest, quantile(all, 0.95), static_cast<int>(medians.size())};
-    time.median = quantile(medians, 0.5);
-    return time;
 }
 
 constexpr std::size_t batch_size = 256;
 
-struct Times {
-    std::size_t contracts;  // timed one by one
-    Time one;
-    std::optional<Time> batch;  // none for a method that is too slow
+struct Timers {
+    Timer one;
+    std::optional<Timer> batch;  // none for a method that is too slow
+
+    void run_round() {
+        one.run_round();
+        if (batch) {
+            batch->run_round();
+        }
+    }
 };
 
 // `count` contracts spread over the whole list.
@@ -357,51 +364,55 @@ struct Times {
 }
 
 template <class Result>
-[[nodiscard]] Times time_method(
+[[nodiscard]] Timers make_timers(
     const std::vector<Contract>& contracts,
     const std::function<void(std::span<const Contract>, Result*)>& method) {
-    std::vector<Result> results(std::max(contracts.size(), batch_size));
+    std::vector<Result> results(batch_size);
 
     // A first look, to see how many contracts can be timed. The median ignores an interruption.
-    std::vector<Contract> chosen = spread(contracts, std::min(fewest_contracts, contracts.size()));
     std::vector<double> seconds;
-    for (std::size_t index = 0; index < chosen.size(); ++index) {
+    for (const Contract& contract :
+         spread(contracts, std::min(fewest_contracts, contracts.size()))) {
         const auto start = std::chrono::steady_clock::now();
-        method({&chosen[index], 1U}, &results[index]);
+        method({&contract, 1U}, results.data());
         seconds.push_back(seconds_since(start));
     }
     const std::size_t count = affordable(quantile(seconds, 0.5), contracts.size());
 
-    chosen = spread(contracts, count);
-    Times times{
-        count,
-        measure(count, 1U,
-                [&](const std::size_t index) { method({&chosen[index], 1U}, &results[index]); }),
+    std::vector<Contract> chosen = spread(contracts, count);
+    Timers timers{
+        {count, 1U,
+         [=](const std::size_t index) mutable { method({&chosen[index], 1U}, results.data()); }},
         std::nullopt};
     if (count == contracts.size() || count >= batch_size) {
         // A list that is too short for one batch starts again from the front.
         for (std::size_t index = 0; chosen.size() < batch_size; ++index) {
             chosen.push_back(chosen[index]);
         }
-        times.batch = measure(chosen.size() / batch_size, batch_size, [&](const std::size_t index) {
-            method({&chosen[index * batch_size], batch_size}, results.data());
-        });
+        timers.batch =
+            Timer{chosen.size() / batch_size, batch_size, [=](const std::size_t index) mutable {
+                      method({&chosen[index * batch_size], batch_size}, results.data());
+                  }};
     }
-    return times;
+    return timers;
 }
 
 // --- Report --------------------------------------------------------------------------------------
 
-[[nodiscard]] std::string to_json(const char* const name, const std::optional<Time>& time) {
+// The median time per price in nanoseconds, the range of the medians of the rounds, and the 95th
+// percentile over all calls. For batches that is a percentile of their averages.
+[[nodiscard]] std::string to_json(const char* const name, const Timer* const timer) {
     char text[200];
-    if (!time) {
+    if (timer == nullptr) {
         std::snprintf(text, sizeof(text), "\"%s\": null", name);
         return text;
     }
+    const auto [lowest, highest] =
+        std::minmax_element(timer->medians.begin(), timer->medians.end());
     std::snprintf(text, sizeof(text),
-                  "\"%s\": {\"median\": %.5g, \"lowest\": %.5g, \"highest\": %.5g, \"p95\": %.5g, "
-                  "\"runs\": %d}",
-                  name, time->median, time->lowest, time->highest, time->p95, time->runs);
+                  "\"%s\": {\"median\": %.5g, \"lowest\": %.5g, \"highest\": %.5g, \"p95\": %.5g}",
+                  name, quantile(timer->medians, 0.5), *lowest, *highest,
+                  quantile(timer->times, 0.95));
     return text;
 }
 
@@ -415,37 +426,67 @@ template <class Result>
     return "unknown";
 }
 
-void report_errors(const Method& method, const std::vector<Contract>& contracts,
-                   const std::vector<Greeks>& reference) {
-    std::vector<Contract> priced;
-    std::vector<Greeks> expected;
-    for (std::size_t index = 0; index < contracts.size(); ++index) {
-        if (method.covers(contracts[index])) {
-            priced.push_back(contracts[index]);
-            expected.push_back(reference[index]);
-        }
-    }
-    std::vector<Greeks> greeks(priced.size());
-    if (method.one_by_one) {
-        on_all_cores(priced.size(), [&](const std::size_t index) {
-            method.greeks({&priced[index], 1U}, &greeks[index]);
-        });
-    } else {
-        method.greeks(priced, greeks.data());
-    }
-    std::printf("\"priced\": %zu, %s", priced.size(),
-                error_summaries(priced, greeks, expected).c_str());
+void print_name(const Method& method) {
+    std::printf("{\"method\": \"%s\", \"setting\": \"%s\", ", method.name.c_str(),
+                method.setting.c_str());
 }
 
-void report_times(const Method& method, const std::vector<Contract>& contracts) {
-    const Times price = time_method<double>(contracts, method.prices);
-    const Times both = time_method<Greeks>(contracts, method.greeks);
-    std::printf("\"timed\": %zu, \"timed_with_greeks\": %zu, %s, %s, %s, %s", price.contracts,
-                both.contracts, to_json("one_price_ns", price.one).c_str(),
-                to_json("one_with_greeks_ns", both.one).c_str(),
-                to_json("batch_price_ns", price.batch).c_str(),
-                to_json("batch_with_greeks_ns", both.batch).c_str());
-    std::printf(", \"setup_seconds\": %.4g, \"bytes\": %zu", method.setup_seconds, method.bytes);
+void report_errors(const std::vector<Method>& methods, const std::vector<Contract>& contracts) {
+    std::vector<Greeks> reference(contracts.size());
+    dp::fast::AloPricer(dp::fast::alo_reference).greeks(contracts, reference.data());
+    for (const Method& method : methods) {
+        std::vector<Contract> priced;
+        std::vector<Greeks> expected;
+        for (std::size_t index = 0; index < contracts.size(); ++index) {
+            if (method.covers(contracts[index])) {
+                priced.push_back(contracts[index]);
+                expected.push_back(reference[index]);
+            }
+        }
+        std::vector<Greeks> greeks(priced.size());
+        if (method.one_by_one) {
+            on_all_cores(priced.size(), [&](const std::size_t index) {
+                method.greeks({&priced[index], 1U}, &greeks[index]);
+            });
+        } else {
+            method.greeks(priced, greeks.data());
+        }
+        print_name(method);
+        std::printf("\"priced\": %zu, %s}\n", priced.size(),
+                    error_summaries(priced, greeks, expected).c_str());
+        std::fflush(stdout);
+    }
+}
+
+void report_times(const std::vector<Method>& methods, const std::vector<Contract>& contracts) {
+    cpu_set_t cores;
+    CPU_ZERO(&cores);
+    CPU_SET(static_cast<std::size_t>(sched_getcpu()), &cores);
+    if (sched_setaffinity(0, sizeof(cores), &cores) != 0) {
+        throw std::runtime_error("cannot stay on one core");
+    }
+    std::vector<std::array<Timers, 2>> timers;
+    for (const Method& method : methods) {
+        timers.push_back({make_timers<double>(contracts, method.prices),
+                          make_timers<Greeks>(contracts, method.greeks)});
+    }
+    for (int round = 0; round < rounds; ++round) {
+        for (auto& [price, both] : timers) {
+            price.run_round();
+            both.run_round();
+        }
+    }
+    for (std::size_t index = 0; index < methods.size(); ++index) {
+        const auto& [price, both] = timers[index];
+        print_name(methods[index]);
+        std::printf("\"timed\": %zu, \"timed_with_greeks\": %zu, %s, %s, %s, %s", price.one.calls,
+                    both.one.calls, to_json("one_price_ns", &price.one).c_str(),
+                    to_json("one_with_greeks_ns", &both.one).c_str(),
+                    to_json("batch_price_ns", price.batch ? &*price.batch : nullptr).c_str(),
+                    to_json("batch_with_greeks_ns", both.batch ? &*both.batch : nullptr).c_str());
+        std::printf(", \"setup_seconds\": %.4g, \"bytes\": %zu}\n", methods[index].setup_seconds,
+                    methods[index].bytes);
+    }
 }
 
 void run(const std::string& path, const bool times) {
@@ -453,31 +494,13 @@ void run(const std::string& path, const bool times) {
     const dp::fast::FlushDenormals flush;
     const std::vector<Contract> contracts = dp::fast::read_contracts(path).contracts;
     std::printf(
-        "{\"contracts\": %zu, \"batch\": %zu, \"cpu\": \"%s\", \"compiler\": \"GCC %s\", "
-        "\"flags\": \"%s\"}\n",
-        contracts.size(), batch_size, cpu_model().c_str(), __VERSION__, DP_FAST_FLAGS);
-
-    std::vector<Greeks> reference(contracts.size());
+        "{\"contracts\": %zu, \"batch\": %zu, \"rounds\": %d, \"cpu\": \"%s\", "
+        "\"compiler\": \"GCC %s\", \"flags\": \"%s\"}\n",
+        contracts.size(), batch_size, rounds, cpu_model().c_str(), __VERSION__, DP_FAST_FLAGS);
     if (times) {
-        cpu_set_t cores;
-        CPU_ZERO(&cores);
-        CPU_SET(static_cast<std::size_t>(sched_getcpu()), &cores);
-        if (sched_setaffinity(0, sizeof(cores), &cores) != 0) {
-            throw std::runtime_error("cannot stay on one core");
-        }
+        report_times(all_methods(), contracts);
     } else {
-        dp::fast::AloPricer(dp::fast::alo_reference).greeks(contracts, reference.data());
-    }
-    for (const Method& method : all_methods()) {
-        std::printf("{\"method\": \"%s\", \"setting\": \"%s\", ", method.name.c_str(),
-                    method.setting.c_str());
-        if (times) {
-            report_times(method, contracts);
-        } else {
-            report_errors(method, contracts, reference);
-        }
-        std::printf("}\n");
-        std::fflush(stdout);
+        report_errors(all_methods(), contracts);
     }
 }
 

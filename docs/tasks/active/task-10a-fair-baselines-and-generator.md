@@ -183,8 +183,11 @@ open values. `scripts/freeze_american_baselines_results.py` applies them.
 - Gate 3: the grids have 1,600, 3,200, and 6,400 intervals and price every fourth
   contract. Each must be closer to the reference than the one before, unless it is
   already within 1e-7.
-- Gate 4: a method that needs more than 50 µs per price may lack the batch of 256.
-  All such methods price one contract after another anyway.
+- Gate 4: every method is timed in five rounds that are spread over the whole run,
+  because a shared machine can be slow for some seconds. The report gives the
+  median over the rounds and their range. A method that needs more than 50 µs per
+  price may lack the batch of 256. All such methods price one contract after
+  another anyway.
 - Gate 6: the second method is the finest grid. It checks the mean delta and vega
   over 2% of a standard deviation of the spot, and 2% of the volatility, to either
   side. Such a mean follows exactly from two prices. A derivative guessed from two

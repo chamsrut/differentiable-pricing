@@ -42,7 +42,7 @@ def comparison(name: str, price: float, greeks: float = 1e-6) -> dict:
 
 def report(freeze) -> dict:
     """Measurements that meet every gate."""
-    time = {"median": 2e3, "lowest": 1e3, "highest": 3e3, "p95": 4e3, "runs": 5}
+    time = {"median": 2e3, "lowest": 1e3, "highest": 3e3, "p95": 4e3}
     machine = {"contracts": 10, "cpu": "CPU", "compiler": "GCC", "flags": "-O3"}
     errors, times = [machine], [machine]
     for method in freeze.LABELS:
