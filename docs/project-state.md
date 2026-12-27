@@ -254,6 +254,23 @@ training runs beside the record of attempts. `pyproject.toml` is locked, so MLfl
 installed separately. That comparison also needs another rival: a small table for one stock
 with known dividends, filled again every day.
 
+Three tests would show whether the work is good enough for a paper, or useful to a trading
+desk. They are aims, not limits. The specification of each step sets its own limits.
+
+1. With cash dividends, the network is faster than the best other methods at the same error.
+   The small table above is one of them (step 3).
+2. On real quotes, about 99% of the prices fall inside the bid–ask spread (step 4).
+3. The implied volatilities of a chain of 5,426 options take about 0.03 s on one core
+   (step 5). This is an estimate, for six prices per option at 1 µs each.
+
+The last two come from a paper of 22 December 2026 that the results should be compared with:
+[Neural De-Americanisation for Implied Volatility](https://arxiv.org/abs/2612.37692). Its
+network, trained for 158 hours on a GPU, turns a whole American option chain, cash dividends
+included, into implied volatilities. The authors report that over 99% of the contracts on 19 US
+stocks reprice inside the quoted spread, and that a chain of 5,426 options takes 0.68 s on a
+laptop processor. In that time, their network also estimates the borrow cost, which ours does
+not.
+
 **A trap.** Many source files, including the root `CMakeLists.txt`,
 `pyproject.toml`, the pricing engines, and the Python bindings, are locked by
 checksum, so new C++ goes in `cpp/fast/`.
