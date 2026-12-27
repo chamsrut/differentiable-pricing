@@ -254,6 +254,18 @@ training runs beside the record of attempts. `pyproject.toml` is locked, so MLfl
 installed separately. That comparison also needs another rival: a small table for one stock
 with known dividends, filled again every day.
 
+One large rented CPU machine is planned for the training prices and the training of step 3.
+[Verda](https://verda.com/pricing) offers 360 virtual cores for $1.73 an hour as a spot machine,
+or for $4.32 without the risk that it is taken away (prices of 27 December 2026).
+
+- The project owner approves every rental before it starts.
+- Only synthetic data goes there, never market data.
+- A spot machine can be stopped at any time. So a run saves its state often, and the state is
+  copied off the machine.
+- A short test comes first. It has to show how the machine is controlled, and how much faster it
+  really is. From the cloud session, Verda's API can be reached, but SSH cannot.
+- Step 2 stays on its four cores, so that all its attempts run under the same conditions.
+
 Three tests would show whether the work is good enough for a paper, or useful to a trading
 desk. They are aims, not limits. The specification of each step sets its own limits.
 
