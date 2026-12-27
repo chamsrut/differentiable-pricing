@@ -478,3 +478,10 @@ command was `python3 scripts/check_american_labels.py`.
   twice. A start that is recorded on any branch of GitHub stops a start elsewhere.
 - **Choice.** "Within 10%" counts from the fastest network. The times are those of one
   price alone, on random contracts, from one run that times all networks together.
+
+**One rival was added later**, when attempt 3 had shown that a network can do without the
+first guess. The comparison now also times tables that do without it, in four sizes from
+40 × 15 × 12 to 80 × 40 × 32. They are much better than the 9 MB table of the exploratory
+measurements, because their first axis has more points where the rate and the yield are
+close. There the boundary bends sharply. On 10,000 random contracts, 1.6 MB were enough for
+an RMSE of 1.1e-6. The new rival can only make the comparison harder for the network.

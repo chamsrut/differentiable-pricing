@@ -146,6 +146,7 @@ void test_real_pricers_take_a_plausible_time() {
     for (const auto& [name, setting] :
          {std::pair<std::string, std::string>{"Improved ALO", "5/2/8/15"},
           {"Boundary table", "30x15x12"},
+          {"Boundary table", "40x20x16 without first guess"},
           {"Network", std::string(DP_FAST_MODELS) + "/corrects_first_guess"},
           {"Extrapolated tree", "128"},
           {"QD+", "-"}}) {

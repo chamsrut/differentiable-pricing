@@ -98,8 +98,17 @@ KINDS: Final = (
 # rival that is as good in practice.
 EQUAL_PRICE: Final = Kind("price, delta, and vega, at equal price error", "one_with_greeks_ns", 1)
 LISTS: Final = ("random", "near_boundary")
+# Tables in the network's place, by the size of their grids. Those of the plan correct the first
+# guess. The others hold the whole boundary, like the network of attempt 3.
 TABLES: Final = tuple(
-    Pricer("Boundary table", size) for size in ("30x15x12", "40x20x16", "60x30x24", "80x40x32")
+    Pricer("Boundary table", setting)
+    for setting in (
+        *("30x15x12", "40x20x16", "60x30x24", "80x40x32"),
+        *(
+            f"{size} without first guess"
+            for size in ("40x15x12", "40x20x16", "60x30x24", "80x40x32")
+        ),
+    )
 )
 ALO_NAMES: Final = ("ALO", "Improved ALO")
 # Its iteration does not always converge. It is judged on the other contracts, to its advantage.

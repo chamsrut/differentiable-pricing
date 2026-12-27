@@ -285,13 +285,18 @@ template <class MakePricer>
     });
 }
 
-// The network's pricer with a table in the network's place.
+// The network's pricer with a table in the network's place. The setting is the size of its grids,
+// such as 40x20x16, followed by "without first guess" if the table does without.
 [[nodiscard]] inline MethodMaker boundary_table_method(const std::string& setting) {
-    const std::array<int, 3> points = numbers<3>(setting, 'x');
+    const std::string without = " without first guess";
+    const bool first_guess = !setting.ends_with(without);
+    const std::array<int, 3> points =
+        numbers<3>(first_guess ? setting : setting.substr(0, setting.size() - without.size()), 'x');
     return list_pricer(
         "Boundary table", setting,
-        [points] {
-            return std::make_shared<dp::fast::BoundaryPricer>(dp::fast::boundary_table(points));
+        [points, first_guess] {
+            return std::make_shared<dp::fast::BoundaryPricer>(
+                dp::fast::boundary_table(points, first_guess));
         },
         dp::fast::boundary_table_bytes(points));
 }

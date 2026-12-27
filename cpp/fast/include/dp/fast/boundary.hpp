@@ -53,11 +53,11 @@ class BoundarySource {
 
 // The boundary behind the training labels, looked up in a table and interpolated with cubics in
 // three numbers that describe a put. Like the network, the table holds only the difference from the
-// first guess. It has one grid for positive and one for negative yields, each with this many points
-// per axis. Works with 15 price points. Filling the largest one that task 10B uses takes some
-// seconds.
-[[nodiscard]] std::shared_ptr<const BoundarySource> boundary_table(
-    const std::array<int, 3>& points);
+// first guess or, without it, from a simple curve with the right value at expiry. It has one grid
+// for positive and one for negative yields, each with this many points per axis. Works with 15
+// price points. Filling the largest one that task 10B uses takes some seconds.
+[[nodiscard]] std::shared_ptr<const BoundarySource> boundary_table(const std::array<int, 3>& points,
+                                                                   bool first_guess = true);
 [[nodiscard]] std::size_t boundary_table_bytes(const std::array<int, 3>& points);
 
 // Close to the boundary, the pricer subtracts its own error at the boundary, less and less up to

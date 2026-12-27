@@ -388,7 +388,7 @@ def test_the_final_evaluation_from_start_to_end(ready: dict, opened: list[bool])
     assert report["near_boundary"]["network against reference"]["all"]["contracts"] == count // 2
     rivals = {Pricer(line["method"], line["setting"]): line for line in report["rivals"]}
     assert set(rivals) == set(evaluation.other_pricers())
-    assert len(rivals) == 40 + 4 + 4
+    assert len(rivals) == 40 + 8 + 4  # the baselines, the tables, and settings of ALO
     assert set(rivals[Pricer("Existing PDE", "200x100")]["errors"]) == {"price"}
     assert rivals[Pricer("Vectorized tree", "64")]["contracts"] == count // 2
     assert rivals[Pricer("ALO", "5/2/8/16")]["network_price_rmse"] == pytest.approx(1e-6)
@@ -581,7 +581,7 @@ def test_an_evaluation_that_stops_goes_on_later(
     assert opened == [True]
     assert "Network" not in {method for method, _, _ in programs.priced}
     report = json.loads(evaluation.REPORT.read_bytes())
-    assert 0 < len(programs.priced) < len(report["rivals"]) == 48
+    assert 0 < len(programs.priced) < len(report["rivals"]) == 52
 
 
 def test_a_missing_final_file_can_be_replaced(ready: dict, opened: list[bool]) -> None:
@@ -619,7 +619,7 @@ def test_a_pricer_that_breaks_is_listed(ready: dict, monkeypatch: pytest.MonkeyP
         evaluation.rehearse(ready, PretendPrograms(broken="QD+"), evaluation.CHOSEN, 24)
     assert evaluate(ready, Breaks())
     lines = json.loads(evaluation.REPORT.read_bytes())["rivals"]
-    assert len(lines) == 48
+    assert len(lines) == 52
     failed = {line["method"] for line in lines if "failed" in line}
     assert failed == {"Existing PDE"}
 
