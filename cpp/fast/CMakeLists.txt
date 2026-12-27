@@ -110,13 +110,13 @@ target_compile_options(dp_fast_portable_test_sampling PRIVATE ${DP_FAST_WARNINGS
 add_test(NAME dp_fast_portable_test_sampling COMMAND dp_fast_portable_test_sampling)
 
 find_package(Threads REQUIRED)
-foreach(program benchmark compare_labels price time)
+foreach(program all_cores benchmark compare_labels price time)
     add_executable(dp_${program} apps/${program}.cpp)
     target_link_libraries(dp_${program} PRIVATE dp_fast dp::core Threads::Threads)
     target_compile_options(dp_${program} PRIVATE ${DP_FAST_WARNINGS})
 endforeach()
 add_executable(dp_fast_test_timing tests/test_timing.cpp)
-target_link_libraries(dp_fast_test_timing PRIVATE dp_fast dp::core)
+target_link_libraries(dp_fast_test_timing PRIVATE dp_fast dp::core Threads::Threads)
 target_compile_options(dp_fast_test_timing PRIVATE ${DP_FAST_WARNINGS})
 target_compile_definitions(dp_fast_test_timing PRIVATE DP_FAST_DATA="${PROJECT_SOURCE_DIR}/data"
                            DP_FAST_MODELS="${PROJECT_SOURCE_DIR}/tests/models")

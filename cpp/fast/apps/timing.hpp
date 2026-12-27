@@ -191,14 +191,25 @@ template <class Result>
     return timers;
 }
 
-inline void stay_on_one_core() {
-    cpu_set_t cores;
-    CPU_ZERO(&cores);
-    CPU_SET(static_cast<std::size_t>(sched_getcpu()), &cores);
-    if (sched_setaffinity(0, sizeof(cores), &cores) != 0) {
-        throw std::runtime_error("cannot stay on one core");
+// Keeps the calling thread on a core for as long as this object lives.
+class StayOnCore {
+   public:
+    explicit StayOnCore(const int core) {
+        cpu_set_t cores;
+        CPU_ZERO(&cores);
+        CPU_SET(static_cast<std::size_t>(core), &cores);
+        if (sched_getaffinity(0, sizeof(before_), &before_) != 0 ||
+            sched_setaffinity(0, sizeof(cores), &cores) != 0) {
+            throw std::runtime_error("cannot stay on one core");
+        }
     }
-}
+    StayOnCore(const StayOnCore&) = delete;
+    StayOnCore& operator=(const StayOnCore&) = delete;
+    ~StayOnCore() { sched_setaffinity(0, sizeof(before_), &before_); }
+
+   private:
+    cpu_set_t before_{};
+};
 
 // --- Report --------------------------------------------------------------------------------------
 
@@ -238,7 +249,7 @@ inline void print_name(const Method& method) {
 // Times every method on the contracts that it covers: first the price, then with delta and vega.
 [[nodiscard]] inline std::vector<std::array<Timers, 2>> time_methods(
     const std::vector<Method>& methods, const ContractList& contracts, const TimingPlan& plan) {
-    stay_on_one_core();
+    const StayOnCore here(sched_getcpu());
     std::vector<std::array<Timers, 2>> timers;
     for (const Method& method : methods) {
         std::vector<dp::fast::Contract> covered;

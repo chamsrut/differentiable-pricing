@@ -1,9 +1,14 @@
-// Tests of the code that dp_time and dp_price share (task 10B).
+// Tests of the code that dp_time, dp_all_cores, and dp_price share (task 10B).
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <set>
 
+#include "../apps/all_cores.hpp"
 #include "../apps/timing.hpp"
 #include "check.hpp"
 #include "dp/fast/contract_file.hpp"
@@ -14,6 +19,8 @@ using dp::fast::Contract;
 using dp::fast::Greeks;
 
 constexpr TimingPlan quick{3, 0.002, 0.001, 1e-5, true, true};
+
+const std::vector<int> cores_at_start = available_cores();
 
 // Contracts that differ in their spot, which is also their place in the list.
 ContractList numbered(const std::size_t count) {
@@ -162,6 +169,124 @@ void test_real_pricers_take_a_plausible_time() {
     }
 }
 
+void test_all_cores_make_the_same_call_at_once() {
+    const std::vector<int> cores = available_cores();
+    expect_true(cores == cores_at_start, "the timing of one core gives the other cores back");
+    std::mutex mutex;
+    std::array<int, 2> busy{};                                 // threads in each call right now
+    std::array<std::map<std::size_t, std::set<int>>, 2> used;  // the cores of every thread
+    bool mixed = false;
+    const auto calls = calls_per_second(cores, 2, 3, 0.05, [&](const std::size_t thread) {
+        std::vector<Call> own;
+        for (const std::size_t kind : {0U, 1U}) {
+            own.emplace_back([&, thread, kind] {
+                {
+                    const std::scoped_lock lock(mutex);
+                    ++busy.at(kind);
+                    used.at(kind)[thread].insert(sched_getcpu());
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(kind == 0U ? 1 : 4));
+                const std::scoped_lock lock(mutex);
+                mixed = mixed || (busy[0] > 0 && busy[1] > 0);
+                --busy.at(kind);
+            });
+        }
+        return own;
+    });
+    for (const auto& threads : used) {
+        expect_true(threads.size() == cores.size(), "every core has a thread");
+        for (const auto& [thread, places] : threads) {
+            expect_true(places == std::set{cores.at(thread)}, "a thread stays on its core");
+        }
+    }
+    expect_true(calls.size() == 2U, "one result per call");
+    const auto count = static_cast<double>(cores.size());  // a sleep never ends early
+    expect_true(calls[0] <= 1000.0 * count && calls[0] > 100.0 * count, "a call of 1 ms");
+    expect_true(calls[1] <= 250.0 * count && calls[1] > 25.0 * count, "a call of 4 ms");
+    expect_true(!mixed, "no thread makes another call while a call is timed");
+}
+
+// A method that also compares its prices with those of a single thread.
+MethodMaker checked(const MethodMaker& maker, const std::vector<Contract>& contracts,
+                    std::atomic<int>& batches, std::atomic<int>& mistakes) {
+    const auto expected = std::make_shared<std::vector<double>>(contracts.size());
+    const Method alone = maker.make();
+    for (std::size_t first = 0; first + batch_size <= contracts.size(); first += batch_size) {
+        alone.prices(std::span(contracts).subspan(first, batch_size), &(*expected)[first]);
+    }
+    return {maker.name, maker.setting, [=, &contracts, &batches, &mistakes] {
+                Method method = maker.make();
+                const Prices prices = method.prices;
+                method.prices = [=, &contracts, &batches, &mistakes](
+                                    const std::span<const Contract> batch, double* const found) {
+                    prices(batch, found);
+                    const double* const right =
+                        &(*expected)[static_cast<std::size_t>(batch.data() - contracts.data())];
+                    ++batches;
+                    mistakes += std::equal(found, found + batch.size(), right) ? 0 : 1;
+                };
+                return method;
+            }};
+}
+
+void test_all_cores_find_the_prices_of_one_thread() {
+    const std::vector<Contract> contracts =
+        dp::fast::read_contracts(std::string(DP_FAST_DATA) + "/random.csv").contracts;
+    std::atomic<int> batches{0};
+    std::atomic<int> mistakes{0};
+    std::vector<Method> alone;
+    std::vector<MethodMaker> together;
+    for (const auto& [name, setting] :
+         {std::pair<std::string, std::string>{"ALO", "5/2/8/16"},
+          {"Improved ALO", "5/2/8/15"},
+          {"Boundary table", "30x15x12"},
+          {"Network", std::string(DP_FAST_MODELS) + "/corrects_first_guess"},
+          {"Extrapolated tree", "32"}}) {
+        const MethodMaker maker = find_method(name, setting);
+        alone.push_back(maker.make());
+        together.push_back(checked(maker, contracts, batches, mistakes));
+    }
+    const auto found = prices_per_second(together, contracts, 2, 0.02);
+    expect_true(found.size() == together.size(), "one result per method");
+    expect_true(batches > 100 && mistakes == 0, "every thread finds the prices of one thread");
+
+    const auto times =
+        time_methods(alone, std::make_shared<const std::vector<Contract>>(contracts), quick);
+    const auto cores = static_cast<double>(cores_at_start.size());
+    for (std::size_t index = 0; index < found.size(); ++index) {
+        const std::string& name = alone[index].name;
+        const auto& [prices, with_greeks] = found[index];
+        expect_true(prices > with_greeks && with_greeks > 0.0, name + " needs longer with Greeks");
+        // Together, the cores cannot be much faster than one core as many times. This only checks
+        // the order of magnitude, because a test may run on a busy machine.
+        const double by_one = 1e9 / quantile(times[index][0].batch->medians, 0.5);
+        expect_true(prices < 10.0 * cores * by_one, name + " is not too fast");
+    }
+}
+
+void test_all_cores_price_every_batch() {
+    const ContractList contracts = numbered(5 * batch_size + 10);
+    std::mutex mutex;
+    std::set<double> priced;
+    Method method = remember(std::make_shared<Calls>());
+    method.prices = [&](const std::span<const Contract> batch, double* const) {
+        const std::scoped_lock lock(mutex);
+        for (const Contract& contract : batch) {
+            priced.insert(contract.input.spot);
+        }
+    };
+    method.greeks = [](const auto, Greeks* const) {};
+    const MethodMaker maker{"Remember", "-", [&] { return method; }};
+    const auto found = prices_per_second({maker}, *contracts, 1, 0.02);
+    expect_true(priced.size() == 5U * batch_size, "every full batch was priced");
+    expect_true(found.at(0)[0] > 1e4, "it counts prices, not batches");
+
+    method.covers = [](const Contract& contract) { return contract.input.spot != 7.0; };
+    expect_throws<std::invalid_argument>(
+        [&] { static_cast<void>(prices_per_second({maker}, *contracts, 1, 0.02)); },
+        "a method that does not cover every contract");
+}
+
 }  // namespace
 
 int main() {
@@ -177,5 +302,8 @@ int main() {
         {"one kind of call can be left out", test_one_kind_of_call_can_be_left_out},
         {"results have a row for every contract", test_results_have_a_row_for_every_contract},
         {"real pricers take a plausible time", test_real_pricers_take_a_plausible_time},
+        {"all cores make the same call at once", test_all_cores_make_the_same_call_at_once},
+        {"all cores find the prices of one thread", test_all_cores_find_the_prices_of_one_thread},
+        {"all cores price every batch", test_all_cores_price_every_batch},
     });
 }

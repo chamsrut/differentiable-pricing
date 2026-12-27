@@ -31,6 +31,7 @@ void run(const std::vector<std::string>& arguments) {
         throw std::invalid_argument("cannot read the first three arguments");
     }
 
+    const StayOnCore here(sched_getcpu());  // from the start, so that the memory is close to it
     const dp::fast::FlushDenormals flush;
     const auto contracts = std::make_shared<const std::vector<dp::fast::Contract>>(read_rows());
     if (contracts->empty()) {

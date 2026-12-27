@@ -8,6 +8,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -303,15 +304,21 @@ template <class MakePricer>
 }
 
 // The network's pricer with a table in the network's place. The setting is the size of its grids,
-// such as 40x20x16, which "without first guess" or "from shared curve" may follow.
+// such as 40x20x16, which "without first guess" or "from shared curve" may follow. All pricers that
+// one maker makes share the table, which the first one fills.
 [[nodiscard]] inline MethodMaker boundary_table_method(const std::string& setting) {
     const auto [text, start] = split_start(setting);
     const std::array<int, 3> points = numbers<3>(text, 'x');
+    struct Table {
+        std::once_flag filled;
+        std::shared_ptr<const dp::fast::BoundarySource> source;
+    };
     return list_pricer(
         "Boundary table", setting,
-        [points, start = start] {
-            return std::make_shared<dp::fast::BoundaryPricer>(
-                dp::fast::boundary_table(points, start));
+        [points, start = start, table = std::make_shared<Table>()] {
+            std::call_once(table->filled,
+                           [&] { table->source = dp::fast::boundary_table(points, start); });
+            return std::make_shared<dp::fast::BoundaryPricer>(table->source);
         },
         dp::fast::boundary_table_bytes(points));
 }
