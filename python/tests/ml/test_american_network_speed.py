@@ -211,8 +211,9 @@ def test_the_break_even_counts_the_labels_and_all_cores() -> None:
 
 def test_every_setting_and_baseline_is_included() -> None:
     settings = speed.improved_alo()
-    assert len(set(settings)) == 576
+    assert len(set(settings)) == 2 * 576
     assert Pricer("Improved ALO", "5/2/8/15") in settings
+    assert Pricer("Improved ALO", "5/2/8/15 from shared curve") in settings
     known = speed.baselines()
     assert len(known) == 41
     assert known[Pricer("ALO", "16/10/16/96")] > 5e4

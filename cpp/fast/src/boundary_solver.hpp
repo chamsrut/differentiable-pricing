@@ -10,6 +10,7 @@
 #include <type_traits>
 
 #include "dp/fast/boundary.hpp"
+#include "shared_curve.hpp"
 #include "single.hpp"
 #include "unit_put.hpp"
 
@@ -116,13 +117,19 @@ template <class V, int Nodes, int EquationPoints>
 class AloBoundary final : public BoundarySource {
    public:
     // `left` holds the square roots of the time left at which the boundary is wanted.
-    AloBoundary(const int iterations, const std::span<const double> left)
-        : iterations_(iterations), moments_(left.size()) {
+    AloBoundary(const int iterations, const std::span<const double> left, const Start start)
+        : iterations_(iterations),
+          moments_(left.size()),
+          shared_curve_(start == Start::shared_curve) {
+        if (start == Start::expiry || (shared_curve_ && !std::is_same_v<V, Vs>)) {
+            throw std::invalid_argument("these iterations cannot start there");
+        }
         for (std::size_t index = 0; index < width; ++index) {
             const std::size_t node = index % stride;
             const double root = node < Nodes ? node_root(node + 1U) : 1.0;
             node_root_[index] = static_cast<Real>(root);
             node_per_root_[index] = static_cast<Real>(1.0 / root);
+            node_log_root_[index] = static_cast<Real>(logarithm(root));
         }
         const GaussLegendre rule = gauss_legendre(EquationPoints);
         for (std::size_t index = 0; index < size; ++index) {
@@ -168,13 +175,13 @@ class AloBoundary final : public BoundarySource {
                 : Real(0);
 
         V gap[columns];
+        set_first_gaps(put, gap);
         V node_interest[columns];
         V node_dividends[columns];
         for (std::size_t column = 0; column < columns; ++column) {
             const V root = load_vector<V>(&node_root_[column * per]);
             const V time = root * root;
-            const V per_root = load_vector<V>(&node_per_root_[column * per]);
-            gap[column] = maximum(FirstGuess<V>(put, root, per_root).gaps(1) + start, V{});
+            gap[column] = maximum(gap[column] + start, V{});
             node_interest[column] = exponential(time * -rate);
             node_dividends[column] = exponential(time * -yield);
         }
@@ -259,6 +266,28 @@ class AloBoundary final : public BoundarySource {
     static constexpr std::size_t most_moments = 32;
     static_assert(Nodes >= 2 && Nodes <= 16 && size % width == 0U);
 
+    void set_first_gaps(const Scaled& put, V* const gap) const {
+        const auto set = [&](const auto& gaps_at) {
+            for (std::size_t column = 0; column < columns; ++column) {
+                gap[column] = gaps_at(load_vector<V>(&node_root_[column * per]),
+                                      load_vector<V>(&node_per_root_[column * per]), column);
+            }
+        };
+        if constexpr (std::is_same_v<V, Vs>) {
+            if (shared_curve_) {
+                const SharedCurve curve(put, false);
+                set([&](const V root, const V per_root, const std::size_t column) {
+                    return curve.gaps(root, per_root,
+                                      load_vector<V>(&node_log_root_[column * per]));
+                });
+                return;
+            }
+        }
+        set([&](const V root, const V per_root, const std::size_t) {
+            return FirstGuess<V>(put, root, per_root).gaps(1);
+        });
+    }
+
     [[nodiscard]] static V swap_halves(const V value) {
         alignas(64) std::array<Real, 2U * per> twice;
         store_vector<V>(twice.data(), value);
@@ -297,8 +326,10 @@ class AloBoundary final : public BoundarySource {
 
     int iterations_;
     std::size_t moments_;
+    bool shared_curve_;
     alignas(64) std::array<Real, width> node_root_{};
     alignas(64) std::array<Real, width> node_per_root_{};
+    alignas(64) std::array<Real, width> node_log_root_{};
     // One entry per node and point of its equation: sqrt(s), its inverse, ds, and the value of each
     // node's basis polynomial there.
     alignas(64) std::array<Real, size> root_{};

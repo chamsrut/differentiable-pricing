@@ -25,6 +25,7 @@ BOUNDARY_INPUTS: Final = "ln(0.01+a+m) asinh((b-a)/((a+m+0.001)*v)) ln(0.01+a) l
 INPUTS: Final = {
     "corrects_first_guess": BOUNDARY_INPUTS,
     "whole_boundary": BOUNDARY_INPUTS,
+    "corrects_shared_curve": BOUNDARY_INPUTS,
     "premium": "ln(S/K)/v ln(0.01+a) asinh(10*(a-b)) ln(0.02+v)",
 }
 # Settings that only people read.

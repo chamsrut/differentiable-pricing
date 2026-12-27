@@ -238,6 +238,20 @@ template <std::size_t Count>
     return text;
 }
 
+// A setting may end with what its boundary starts from, if that is not the first guess of QD+.
+[[nodiscard]] inline std::pair<std::string, dp::fast::Start> split_start(
+    const std::string& setting) {
+    using dp::fast::Start;
+    for (const auto& [ending, start] :
+         {std::pair<std::string, Start>{" without first guess", Start::expiry},
+          {" from shared curve", Start::shared_curve}}) {
+        if (setting.ends_with(ending)) {
+            return {setting.substr(0, setting.size() - ending.size()), start};
+        }
+    }
+    return {setting, Start::first_guess};
+}
+
 // For a pricer that takes whole lists, set up by `make_pricer`.
 template <class MakePricer>
 [[nodiscard]] MethodMaker list_pricer(const std::string& name, const std::string& setting,
@@ -266,12 +280,15 @@ template <class MakePricer>
 }
 
 // ALO with everything that the network's pricer has: a faster first guess, iterations in single
-// precision, and the correction for its known error at the boundary.
+// precision, and the correction for its known error at the boundary. The setting may end with
+// "from shared curve".
 [[nodiscard]] inline MethodMaker improved_alo_method(const std::string& setting) {
-    const auto [nodes, iterations, boundary_points, price_points] = numbers<4>(setting, '/');
+    const auto [text, start] = split_start(setting);
+    const auto [nodes, iterations, boundary_points, price_points] = numbers<4>(text, '/');
     const dp::fast::AloSettings settings{nodes, iterations, boundary_points, price_points};
-    return list_pricer("Improved ALO", setting, [settings] {
-        return std::make_shared<dp::fast::BoundaryPricer>(dp::fast::alo_boundary(settings, true));
+    return list_pricer("Improved ALO", setting, [settings, start = start] {
+        return std::make_shared<dp::fast::BoundaryPricer>(
+            dp::fast::alo_boundary(settings, true, start));
     });
 }
 
@@ -286,17 +303,15 @@ template <class MakePricer>
 }
 
 // The network's pricer with a table in the network's place. The setting is the size of its grids,
-// such as 40x20x16, followed by "without first guess" if the table does without.
+// such as 40x20x16, which "without first guess" or "from shared curve" may follow.
 [[nodiscard]] inline MethodMaker boundary_table_method(const std::string& setting) {
-    const std::string without = " without first guess";
-    const bool first_guess = !setting.ends_with(without);
-    const std::array<int, 3> points =
-        numbers<3>(first_guess ? setting : setting.substr(0, setting.size() - without.size()), 'x');
+    const auto [text, start] = split_start(setting);
+    const std::array<int, 3> points = numbers<3>(text, 'x');
     return list_pricer(
         "Boundary table", setting,
-        [points, first_guess] {
+        [points, start = start] {
             return std::make_shared<dp::fast::BoundaryPricer>(
-                dp::fast::boundary_table(points, first_guess));
+                dp::fast::boundary_table(points, start));
         },
         dp::fast::boundary_table_bytes(points));
 }

@@ -11,7 +11,7 @@
 
 #include "boundary_inputs.hpp"
 #include "boundary_pricer.hpp"
-#include "boundary_solver.hpp"
+#include "boundary_start.hpp"
 #include "model_file.hpp"
 #include "network_layers.hpp"
 
@@ -20,7 +20,6 @@ namespace {
 
 constexpr int price_points = 15;
 constexpr std::size_t moments = PriceRule<price_points>::size;
-constexpr int first_guess_steps = 2;
 
 // What prices a contract outside the trained range: the method behind the training labels. Cheaper
 // settings are off by up to 1e-3 of spot when the volatility is low and the maturity long.
@@ -77,7 +76,7 @@ template <std::size_t First, std::size_t Second>
 class BoundaryNetwork final : public BoundarySource {
    public:
     explicit BoundaryNetwork(const Model& model)
-        : corrects_guess_(model.form == Form::corrects_first_guess), scale_(model.inputs) {
+        : start_(start_of(model.form), 1.0, largest_expiry_gap), scale_(model.inputs) {
         const std::vector<std::size_t>& widths = model.widths;
         WeightReader reader(model);
         const auto first_weights = reader.next(widths[1] * widths[0]);
@@ -92,8 +91,6 @@ class BoundaryNetwork final : public BoundarySource {
         std::vector<double> combined_constants(moments);
         for (std::size_t moment = 0; moment < moments; ++moment) {
             const double u = price_rule<price_points>.left[moment];
-            left_[moment] = static_cast<float>(u);
-            per_left_[moment] = static_cast<float>(1.0 / u);
             double before = 1.0;
             double value = 1.0;
             for (std::size_t output = 0; output < widths[3]; ++output) {
@@ -117,38 +114,36 @@ class BoundaryNetwork final : public BoundarySource {
         alignas(64) std::array<float, First> first;
         alignas(64) std::array<float, Second> second;
         alignas(64) Inputs inputs;
+        alignas(64) std::array<float, moments> start;
         alignas(64) std::array<float, moments> result;
-        store_vector<Vs>(inputs.data(), scale_(boundary_inputs(put)));
+        store_vector<Vs>(inputs.data(), scale_(start_.find(put, start)));
         first_.apply(inputs.data(), first.data());
         activate<First>(first.data());
         second_.apply(first.data(), second.data());
         activate<Second>(second.data());
         last_.apply(second.data(), result.data());
-
-        // The gap at expiry, for a network that has no first guess.
-        const float expiry = corrects_guess_ || put.yield <= put.rate
-                                 ? 0.0F
-                                 : static_cast<float>(std::min(
-                                       logarithm(put.yield / put.rate) * put.per_deviation, 30.0));
         for (std::size_t moment = 0; moment < moments; moment += elements<Vs>) {
-            const Vs left = load_vector<Vs>(&left_[moment]);
-            const Vs start = corrects_guess_
-                                 ? FirstGuess<Vs>(put, left, load_vector<Vs>(&per_left_[moment]))
-                                       .gaps(first_guess_steps)
-                                 : (square_root(left * left + expiry * expiry) + expiry) * 0.5F;
-            store_vector<Vs>(&result[moment], start + load_vector<Vs>(&result[moment]));
+            store_vector<Vs>(&result[moment],
+                             load_vector<Vs>(&start[moment]) + load_vector<Vs>(&result[moment]));
         }
         std::copy(result.begin(), result.end(), gaps);
     }
 
    private:
-    bool corrects_guess_;
+    // As in the training code.
+    static constexpr double largest_expiry_gap = 30.0;
+
+    [[nodiscard]] static Start start_of(const Form form) {
+        return form == Form::corrects_first_guess    ? Start::first_guess
+               : form == Form::corrects_shared_curve ? Start::shared_curve
+                                                     : Start::expiry;
+    }
+
+    BoundaryStart<price_points> start_;
     InputScale scale_;
     Layer<4, First> first_;
     Layer<First, Second> second_;
     Layer<Second, moments> last_;
-    alignas(64) std::array<float, moments> left_{};
-    alignas(64) std::array<float, moments> per_left_{};
 };
 
 [[nodiscard]] std::shared_ptr<const BoundarySource> make_boundary_network(const Model& model) {

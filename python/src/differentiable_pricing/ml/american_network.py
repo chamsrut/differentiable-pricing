@@ -26,7 +26,7 @@ REACH: Final = 0.25  # in standard deviations: how far the known error at the bo
 VEGA_STEP: Final = 0.01  # relative change of the volatility behind the vega
 LARGEST_EXPIRY_GAP: Final = 30.0
 
-BOUNDARY_FORMS: Final = ("corrects_first_guess", "whole_boundary")
+BOUNDARY_FORMS: Final = ("corrects_first_guess", "whole_boundary", "corrects_shared_curve")
 FORMS: Final = (*BOUNDARY_FORMS, "premium")
 
 
@@ -185,6 +185,67 @@ def expiry_start(put: Scaled) -> Tensor:
     ratio = torch.where(put.dividend_yield > put.rate, put.dividend_yield / put.rate, 1.0)
     expiry = torch.clamp(torch.log(ratio) / put.deviation, max=LARGEST_EXPIRY_GAP)[:, None]
     return (expiry + torch.sqrt(expiry * expiry + LEFT * LEFT)) / 2.0
+
+
+def _polynomial(x: Tensor, constants: tuple[float, ...]) -> Tensor:
+    result = torch.full_like(x, constants[-1])
+    for constant in constants[-2::-1]:
+        result = result * x + constant
+    return result
+
+
+def shared_curve(put: Scaled) -> Tensor:
+    """The gaps of a curve that nearly all puts share, for a network that corrects it.
+
+    ``cpp/fast/src/shared_curve.hpp`` explains it. ``interest`` and ``dividends`` are those of the
+    time left, in standard deviations of that time.
+    """
+    interest = (put.rate / put.deviation)[:, None] * LEFT
+    dividends = (put.dividend_yield / put.deviation)[:, None] * LEFT
+    deviation = put.deviation[:, None] * LEFT
+    centre = 0.5055 + 0.1294 * deviation + 0.3138 * interest
+    centre = centre + dividends * (0.0371 * dividends - 0.2876)
+    excess = deviation * (0.0538 + 0.0199 * deviation + 0.0991 * interest + 0.4683 * dividends)
+    stretch = 1.0 + excess
+
+    # The step starts from the boundary at expiry or from the level that fits the cost of waiting.
+    # Both count from the centre.
+    paid = torch.clamp(put.dividend_yield, min=0.0)
+    net = (put.rate - put.dividend_yield) / put.deviation
+    cost = 0.5 * (net + torch.sqrt(net * net + paid * paid)) + 1e-9
+    growth = (paid / cost)[:, None] * LEFT
+    log_cost = torch.log(LEFT * cost[:, None]) + growth * (growth + 6.0) / (4.0 * growth + 6.0)
+    level = _polynomial(torch.clamp(log_cost, -10.0, 1.5), (0.5599, -0.3533, 0.0285, 0.0030))
+    later = level * (1.0 - excess) - centre
+    above = torch.log((paid + 1e-30) / (put.rate + 1e-12))[:, None] / deviation - later
+    share = torch.clamp(above / 6.0 + 0.5, 0.0, 1.0)
+    start = later + torch.clamp(above - 3.0, min=0.0) + share**3 * (6.0 - 3.0 * share)
+
+    guess = start + centre
+    x = stretch * guess
+    w = 1.0 / (x + 0.2)
+    constants = (0.0571, -0.1000, 1.0268, -0.5547, 0.2057)
+    slopes = tuple(power * constant for power, constant in enumerate(constants))
+    factor = _polynomial(w, constants)
+    change = w * w * _polynomial(w, slopes[1:])
+    steepness = x * factor + change
+    density = torch.exp(-0.5 * x * x)
+    lost = dividends * torch.exp(-deviation * start)
+    value = interest - lost - density * factor
+    first = deviation * lost + stretch * density * steepness
+    second = -deviation * deviation * lost - stretch * stretch * density * (
+        x * (steepness + change) - factor
+    )
+    step = 2.0 * value * first / (2.0 * first * first - value * second + 1e-36)
+    return LEFT * torch.maximum(guess - step, 0.5 * guess)
+
+
+# What a boundary network corrects.
+STARTS: Final = {
+    "corrects_first_guess": first_guess,
+    "whole_boundary": expiry_start,
+    "corrects_shared_curve": shared_curve,
+}
 
 
 # --- The network ----------------------------------------------------------------------------------
@@ -394,8 +455,8 @@ def premium_share(network: Network, spot: Tensor, put: Scaled) -> tuple[Tensor, 
 
 def network_gaps(network: Network, put: Scaled) -> Tensor:
     """The exercise boundary that a network gives."""
-    start = first_guess(put) if network.form == "corrects_first_guess" else expiry_start(put)
-    return start + network(network.scale(boundary_inputs(put))) @ CORRECTIONS
+    corrections = network(network.scale(boundary_inputs(put))) @ CORRECTIONS
+    return STARTS[network.form](put) + corrections
 
 
 def _unit_put_greeks(network: Network, puts: UnitPuts) -> tuple[Tensor, Tensor, Tensor]:

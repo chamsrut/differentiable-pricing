@@ -24,7 +24,8 @@ template <int First, int... Others, class Action>
 }
 
 template <class V>
-[[nodiscard]] std::shared_ptr<const BoundarySource> make_alo_boundary(const AloSettings& settings) {
+[[nodiscard]] std::shared_ptr<const BoundarySource> make_alo_boundary(const AloSettings& settings,
+                                                                      const Start start) {
     using Source = std::shared_ptr<const BoundarySource>;
     if (settings.iterations < 0) {
         throw std::invalid_argument("ALO needs a number of iterations");
@@ -40,7 +41,7 @@ template <class V>
                 [&](const auto points) -> Source {
                     return std::make_shared<
                         AloBoundary<V, decltype(nodes)::value, decltype(points)::value>>(
-                        settings.iterations, left);
+                        settings.iterations, left, start);
                 });
         });
 }
@@ -48,8 +49,9 @@ template <class V>
 }  // namespace
 
 std::shared_ptr<const BoundarySource> alo_boundary(const AloSettings& settings,
-                                                   const bool single_precision) {
-    return single_precision ? make_alo_boundary<Vs>(settings) : make_alo_boundary<Vd>(settings);
+                                                   const bool single_precision, const Start start) {
+    return single_precision ? make_alo_boundary<Vs>(settings, start)
+                            : make_alo_boundary<Vd>(settings, start);
 }
 
 BoundaryPricer::BoundaryPricer(std::shared_ptr<const BoundarySource> source, const double reach) {

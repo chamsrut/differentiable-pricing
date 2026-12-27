@@ -6,7 +6,7 @@
 
 #include "boundary_inputs.hpp"
 #include "boundary_pricer.hpp"
-#include "boundary_solver.hpp"
+#include "boundary_start.hpp"
 #include "dp/fast/boundary.hpp"
 
 namespace dp::fast {
@@ -14,21 +14,17 @@ namespace {
 
 constexpr int price_points = 15;
 constexpr std::size_t moments = PriceRule<price_points>::size;
-constexpr int first_guess_steps = 2;
 
 // What fills the table: the boundary behind the training labels.
 constexpr AloSettings exact{16, 10, 16, price_points};
 
 class BoundaryTable final : public BoundarySource {
    public:
-    BoundaryTable(const std::array<int, 3>& points, const bool first_guess)
-        : first_guess_(first_guess), sharpness_(first_guess ? 1.0 : points[0] / 4.0) {
+    BoundaryTable(const std::array<int, 3>& points, const Start start)
+        : sharpness_(start == Start::expiry ? points[0] / 4.0 : 1.0),
+          start_(start, sharpness_, largest_expiry_gap) {
         if (*std::min_element(points.begin(), points.end()) < 4) {
             throw std::invalid_argument("a cubic needs four points in every direction");
-        }
-        for (std::size_t moment = 0; moment < moments; ++moment) {
-            left_[moment] = static_cast<float>(price_rule<price_points>.left[moment]);
-            per_left_[moment] = static_cast<float>(1.0 / price_rule<price_points>.left[moment]);
         }
         // The axes reach a little further than configs/american_dataset_v2.toml. Beyond them, the
         // outermost value is used.
@@ -49,7 +45,8 @@ class BoundaryTable final : public BoundarySource {
 
     void find(const Scaled& put, double* const gaps) const override {
         alignas(64) Inputs inputs;
-        store_vector<Vs>(inputs.data(), boundary_inputs(put, sharpness_));
+        alignas(64) std::array<float, moments> result;
+        store_vector<Vs>(inputs.data(), start_.find(put, result));
         const bool negative = put.yield < 0.0;
         const Grid& grid = grids_[negative ? 1U : 0U];
         const std::array<float, 3> at =
@@ -75,8 +72,6 @@ class BoundaryTable final : public BoundarySource {
         }
         const auto rows = static_cast<std::size_t>(grid.axes[1].points);
         const auto columns = static_cast<std::size_t>(grid.axes[2].points);
-        alignas(64) std::array<float, moments> result;
-        const float expiry = gap_at_expiry(put);
         for (std::size_t moment = 0; moment < moments; moment += elements<Vs>) {
             Vs total{};
 #pragma GCC unroll 4
@@ -98,7 +93,7 @@ class BoundaryTable final : public BoundarySource {
                 total += sum * weights[0][plane];
             }
             store_vector<Vs>(&result[moment],
-                             base(put, expiry, moment) + load_vector<Vs>(&left_[moment]) * total);
+                             load_vector<Vs>(&result[moment]) + start_.left(moment) * total);
         }
         std::copy(result.begin(), result.end(), gaps);
     }
@@ -120,28 +115,15 @@ class BoundaryTable final : public BoundarySource {
 
     // For a positive yield, the axes are the last three of the network's inputs. For a negative
     // one, they are its first input, the share of the yield in rate + |yield|, and the last input.
-    // Each entry holds the difference from `base` at every moment.
+    // Each entry holds the difference from the start at every moment.
     struct Grid {
         std::array<Axis, 3> axes{};
         std::vector<float, AlignedAllocator<float>> values{};
     };
 
-    // What the entries are added to: the first guess, or a simple curve with the right value at
-    // expiry. Attempt 3 of task 10B uses the same curve.
-    [[nodiscard]] Vs base(const Scaled& put, const float expiry, const std::size_t moment) const {
-        const Vs left = load_vector<Vs>(&left_[moment]);
-        return first_guess_ ? FirstGuess<Vs>(put, left, load_vector<Vs>(&per_left_[moment]))
-                                  .gaps(first_guess_steps)
-                            : (square_root(left * left + expiry * expiry) + expiry) * 0.5F;
-    }
-    // Only the simple curve needs it. With a low volatility and a short maturity, the gap can be
-    // hundreds of standard deviations wide. The limit only keeps it finite.
-    [[nodiscard]] float gap_at_expiry(const Scaled& put) const {
-        return first_guess_ || put.yield <= put.rate
-                   ? 0.0F
-                   : static_cast<float>(
-                         std::min(logarithm(put.yield / put.rate) * put.per_deviation, 1000.0));
-    }
+    // With a low volatility and a short maturity, the gap can be hundreds of standard deviations
+    // wide. The limit only keeps it finite.
+    static constexpr double largest_expiry_gap = 1000.0;
 
     void fill(Grid& grid, const bool negative, const BoundarySource& solver) {
         const auto& axes = grid.axes;
@@ -168,37 +150,32 @@ class BoundaryTable final : public BoundarySource {
                     const Scaled put = scaled(a * deviation, b * deviation, deviation);
                     alignas(64) std::array<double, moments> gaps;
                     solver.find(put, gaps.data());
-                    const float expiry = gap_at_expiry(put);
-                    for (std::size_t moment = 0; moment < moments; moment += elements<Vs>) {
-                        alignas(64) std::array<float, elements<Vs>> bases;
-                        store_vector<Vs>(bases.data(), base(put, expiry, moment));
-                        for (std::size_t next = 0; next < bases.size(); ++next) {
-                            const double difference =
-                                (gaps[moment + next] - static_cast<double>(bases[next])) /
-                                price_rule<price_points>.left[moment + next];
-                            grid.values.push_back(
-                                static_cast<float>(std::clamp(difference, -3.0, 3.0)));
-                        }
+                    alignas(64) std::array<float, moments> start;
+                    (void)start_.find(put, start);
+                    for (std::size_t moment = 0; moment < moments; ++moment) {
+                        const double difference =
+                            (gaps[moment] - static_cast<double>(start[moment])) /
+                            price_rule<price_points>.left[moment];
+                        grid.values.push_back(
+                            static_cast<float>(std::clamp(difference, -3.0, 3.0)));
                     }
                 }
             }
         }
     }
 
-    bool first_guess_;
-    // Without the first guess, the boundary bends sharply where the yield is close to the rate, so
+    // Without a first guess, the boundary bends sharply where the yield is close to the rate, so
     // the first axis has more of its points there.
     double sharpness_;
+    BoundaryStart<price_points> start_;
     std::array<Grid, 2> grids_{};
-    alignas(64) std::array<float, moments> left_{};
-    alignas(64) std::array<float, moments> per_left_{};
 };
 
 }  // namespace
 
 std::shared_ptr<const BoundarySource> boundary_table(const std::array<int, 3>& points,
-                                                     const bool first_guess) {
-    return std::make_shared<BoundaryTable>(points, first_guess);
+                                                     const Start start) {
+    return std::make_shared<BoundaryTable>(points, start);
 }
 
 std::size_t boundary_table_bytes(const std::array<int, 3>& points) {

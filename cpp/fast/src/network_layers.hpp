@@ -33,8 +33,15 @@ class Layer {
 
     [[gnu::always_inline]] void apply(const float* const x, float* const y,
                                       const bool with_bias = true) const {
-        // A sum has to wait for the one before it. Several of them therefore run side by side.
+        // A sum has to wait for the one before it. Several of them therefore run side by side, and
+        // are then added up in pairs.
         Vs partial[together][vectors]{};
+        if (with_bias) {
+#pragma GCC unroll 8
+            for (std::size_t vector = 0; vector < vectors; ++vector) {
+                partial[0][vector] = load_vector<Vs>(&bias_[vector * per]);
+            }
+        }
 #pragma GCC unroll 16
         for (std::size_t in = 0; in < In; in += together) {
 #pragma GCC unroll 8
@@ -46,14 +53,19 @@ class Layer {
                 }
             }
         }
+#pragma GCC unroll 4
+        for (std::size_t half = together / 2U; half > 0U; half /= 2U) {
+#pragma GCC unroll 4
+            for (std::size_t next = 0; next < half; ++next) {
+#pragma GCC unroll 8
+                for (std::size_t vector = 0; vector < vectors; ++vector) {
+                    partial[next][vector] += partial[next + half][vector];
+                }
+            }
+        }
 #pragma GCC unroll 8
         for (std::size_t vector = 0; vector < vectors; ++vector) {
-            Vs total = with_bias ? load_vector<Vs>(&bias_[vector * per]) : Vs{};
-#pragma GCC unroll 8
-            for (std::size_t next = 0; next < together; ++next) {
-                total += partial[next][vector];
-            }
-            store_vector<Vs>(y + vector * per, total);
+            store_vector<Vs>(y + vector * per, partial[0][vector]);
         }
     }
 
@@ -62,7 +74,7 @@ class Layer {
     static constexpr std::size_t vectors = Out / per;
     static constexpr std::size_t together =
         std::min<std::size_t>(In, std::max<std::size_t>(8U / vectors, 1U));
-    static_assert(In % together == 0U);
+    static_assert(In % together == 0U && (together & (together - 1U)) == 0U);
 
     alignas(64) std::array<float, In * Out> weights_{};
     alignas(64) std::array<float, Out> bias_{};

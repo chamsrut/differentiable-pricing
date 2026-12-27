@@ -96,10 +96,9 @@ template <class V>
 #endif
 }
 
-// exp(x), with x clamped to [-87, 88]. The polynomial is that of the Cephes library.
-[[nodiscard]] inline Vs exponential(Vs x) {
+// exp(x) for an x that must be between -87 and 88. The polynomial is that of the Cephes library.
+[[nodiscard]] inline Vs exponential_in_range(const Vs x) {
     constexpr float shifter = 12582912.0F;  // 1.5 * 2^23: puts an integer in the low bits
-    x = minimum(maximum(x, all<Vs>(-87.0)), all<Vs>(88.0));
     const Vs shifted = x * 1.44269504F + shifter;
     const Vs count = shifted - shifter;
     const Vs r = (x - count * 0.693359375F) + count * 2.12194440e-4F;
@@ -108,6 +107,11 @@ template <class V>
     const Vs high = (r * 1.9875691e-4F + 1.3981999e-3F) * r2 + (r * 8.3334519e-3F + 4.1665796e-2F);
     const Vs power = std::bit_cast<Vs>((std::bit_cast<VsBits>(shifted) << 23) + (127 << 23));
     return (high * (r2 * r2) + low) * power;
+}
+
+// exp(x), with x clamped to [-87, 88].
+[[nodiscard]] inline Vs exponential(const Vs x) {
+    return exponential_in_range(minimum(maximum(x, all<Vs>(-87.0)), all<Vs>(88.0)));
 }
 
 // Natural logarithm of a positive normal number.

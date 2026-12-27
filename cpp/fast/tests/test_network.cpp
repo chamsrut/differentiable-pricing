@@ -29,7 +29,8 @@ using dp::fast::NetworkPricer;
 
 constexpr OptionType put = OptionType::put;
 constexpr OptionType call = OptionType::call;
-const std::vector<std::string> forms{"corrects_first_guess", "whole_boundary", "premium"};
+const std::vector<std::string> forms{"corrects_first_guess", "whole_boundary",
+                                     "corrects_shared_curve", "premium"};
 
 fs::path model(const std::string& form) { return fs::path(DP_FAST_MODELS) / form; }
 

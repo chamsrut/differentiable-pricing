@@ -34,14 +34,20 @@ using Inputs = std::array<float, elements<Vs>>;  // the first four count
 // asinh(sharpness * (b - a) / ((a + m + 0.001) * deviation)), ln(0.01 + a), and
 // ln(0.02 + deviation). The sharper the second one, the more it tells apart yields close to the
 // rate. The networks use a sharpness of one.
-[[nodiscard]] inline Vs boundary_inputs(const Scaled& put, const double sharpness = 1.0) {
+//
+// After these four come the logarithms of two more numbers. They share the vector, so they take
+// almost no time.
+[[nodiscard]] inline Vs boundary_inputs(const Scaled& put, const double sharpness = 1.0,
+                                        const double fifth = 1.0, const double sixth = 1.0) {
     const double a = put.rate * put.per_deviation;
     const double b = put.yield * put.per_deviation;
     const double carry = b < 0.0 ? a - b : a;
     const double x = std::clamp((b - a) / ((carry + 0.001) * put.deviation), -200.0, 30.0);
-    const Vs logs = logarithm(
-        four(0.01 + carry, asinh_factor(sharpness * x), 0.01 + a, 0.02 + put.deviation, 1.0F));
-    return logs * four(1.0, x < 0.0 ? -1.0 : 1.0, 1.0, 1.0, 0.0F);
+    Vs numbers =
+        four(0.01 + carry, asinh_factor(sharpness * x), 0.01 + a, 0.02 + put.deviation, 1.0F);
+    numbers[4] = static_cast<float>(fifth);
+    numbers[5] = static_cast<float>(sixth);
+    return logarithm(numbers) * four(1.0, x < 0.0 ? -1.0 : 1.0, 1.0, 1.0, 1.0F);
 }
 
 }  // namespace dp::fast

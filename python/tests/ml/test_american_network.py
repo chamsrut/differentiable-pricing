@@ -73,11 +73,19 @@ def labelled(rows: np.ndarray, results: np.ndarray) -> np.ndarray:
 # --- Formulas -------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("name", "limit"), [("random", 2e-4), ("near_boundary", 4e-4)])
-def test_the_first_guess_alone_is_close_to_quantlib(name: str, limit: float) -> None:
-    """A network that corrects nothing leaves the QD+ boundary, which ALO's formula makes good."""
+@pytest.mark.parametrize(
+    ("form", "name", "limit"),
+    [
+        ("corrects_first_guess", "random", 2e-4),
+        ("corrects_first_guess", "near_boundary", 4e-4),
+        ("corrects_shared_curve", "random", 4e-4),
+        ("corrects_shared_curve", "near_boundary", 8e-4),
+    ],
+)
+def test_the_start_alone_is_close_to_quantlib(form: str, name: str, limit: float) -> None:
+    """A network that corrects nothing leaves its start, which ALO's formula makes good."""
     rows, expected = quantlib_list(name)
-    network = models.random_network("corrects_first_guess", seed=1)
+    network = models.random_network(form, seed=1)
     network = replace(network, parameters=torch.zeros_like(network.parameters))
     price = network_greeks(network, rows)[:, 0]
     unit = rows["spot"] * np.exp(-rows["dividend_yield"] * rows["maturity"])
@@ -138,6 +146,15 @@ def test_the_models_for_the_tests_in_cpp_are_current(form: str, tmp_path: Path) 
         for folder in (tmp_path, committed)
     ]
     np.testing.assert_allclose(tables[0], tables[1], rtol=1e-9, atol=1e-9)
+
+
+def test_the_curve_for_the_tests_in_cpp_is_current(tmp_path: Path) -> None:
+    models.write_curve(tmp_path / "new.csv")
+    new, old = (
+        np.genfromtxt(path, delimiter=",", skip_header=1)
+        for path in (tmp_path / "new.csv", models.CURVE)
+    )
+    np.testing.assert_allclose(new, old, rtol=1e-8)
 
 
 def test_a_model_can_be_read_back(tmp_path: Path) -> None:
@@ -273,7 +290,12 @@ def small_trainer(form: str, seed: int = 14) -> Trainer:
 
 @pytest.mark.parametrize(
     ("form", "share_left"),
-    [("corrects_first_guess", 0.2), ("whole_boundary", 0.2), ("premium", 0.5)],
+    [
+        ("corrects_first_guess", 0.2),
+        ("whole_boundary", 0.2),
+        ("corrects_shared_curve", 0.2),
+        ("premium", 0.5),
+    ],
 )
 def test_training_reduces_the_loss(form: str, share_left: float) -> None:
     trainer = small_trainer(form)

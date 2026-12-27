@@ -12,9 +12,10 @@
 namespace dp::fast {
 
 enum class Form {
-    corrects_first_guess,  // a correction to the QD+ boundary
-    whole_boundary,        // the boundary itself, of which only the value at expiry is built in
-    premium,               // the value of early exercise, without a boundary
+    corrects_first_guess,   // a correction to the QD+ boundary
+    whole_boundary,         // the boundary itself, of which only the value at expiry is built in
+    corrects_shared_curve,  // a correction to the curve in shared_curve.hpp
+    premium,                // the value of early exercise, without a boundary
 };
 
 struct Interval {

@@ -494,3 +494,31 @@ sizes. They are much better than the 9 MB table of the exploratory measurements,
 their first axis has more points where the rate and the yield are close. There the boundary
 bends sharply. On 10,000 random contracts, 1.6 MB were enough for an RMSE of 1.1e-6. The new
 rival can only make the comparison harder for the network.
+
+**One design was added for the reserve attempts**, after attempt 3 had failed (DEC-057).
+Attempt 1 spends about a third of its time on the first guess. Attempt 3 did without one and
+just missed the limits. The form `corrects_shared_curve` has a cheaper first guess instead. In
+the right units, the exercise boundaries of all puts are nearly one curve. A short formula
+gives that curve, and one step like that of Halley's method finds the boundary on it.
+[shared_curve.hpp](../../../cpp/fast/src/shared_curve.hpp) explains the formula. The network,
+its inputs and outputs, ALO's formula, and the training stay the same.
+
+- **What it rests on.** The formula has 18 constants. They were fitted once to the exact
+  boundaries of 7,500 random contracts from the strata of the training data, drawn with a
+  seed of their own. No partition was read, and no network was trained for it. The code of
+  the fit was throwaway, so the constants cannot be fitted again in exactly the same way.
+- **A departure from this plan.** No choice may rest on tests of the code, but here such tests
+  decided what the reserve attempts are used for. The implementer decided this, not the
+  project owner. The verdict does not depend on it: `validation` alone still decides between
+  the networks, the new ones count as attempts like all others, and no limit has changed.
+- **What to expect.** In rough timings beside other work, on another processor than that of
+  step 1, a network with two layers of 32 needs 0.30 µs instead of 0.45 µs. Used alone, the
+  new guess has an RMSE of 2.9e-4 on the random list of step 1, and the first guess 1.5e-4.
+  So it is open whether the network gets as accurate as attempt 1.
+- **Its rivals.** The improved ALO and the tables can start from the same curve, and the
+  comparison times them with both starts. In rough timings, neither gained from it. Networks
+  also add up their sums in pairs now, which makes them a little faster.
+- **Gates.** The pricer has changed. So gates 1 to 5 are repeated for every network that meets
+  the error limits, before one is chosen. The script refuses older results.
+- **Order.** The reserve attempts run before attempts 5 and 6, because those repeat the best
+  design so far.

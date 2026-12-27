@@ -33,9 +33,10 @@ struct FormDescription {
 };
 constexpr std::string_view boundary_inputs =
     "ln(0.01+a+m) asinh((b-a)/((a+m+0.001)*v)) ln(0.01+a) ln(0.02+v)";
-constexpr std::array<FormDescription, 3> forms{{
+constexpr std::array<FormDescription, 4> forms{{
     {Form::corrects_first_guess, "corrects_first_guess", boundary_inputs, 2, 7},
     {Form::whole_boundary, "whole_boundary", boundary_inputs, 2, 7},
+    {Form::corrects_shared_curve, "corrects_shared_curve", boundary_inputs, 2, 7},
     {Form::premium, "premium", "ln(S/K)/v ln(0.01+a) asinh(10*(a-b)) ln(0.02+v)", 3, 1},
 }};
 

@@ -46,18 +46,26 @@ class BoundarySource {
     virtual void find(const Scaled& put, double* gaps) const = 0;
 };
 
+// What iterations, a table, or a network improve.
+enum class Start {
+    first_guess,   // QD+
+    shared_curve,  // a curve that nearly all puts share, see shared_curve.hpp
+    expiry,        // a simple curve that is right only at expiry
+};
+
 // ALO's iterations, written to be as fast as they get on one core. Works with 4 to 8, 10, 12, or 16
-// nodes, with 4, 8, or 16 boundary points, and with 7, 15, 23, or 31 price points.
+// nodes, with 4, 8, or 16 boundary points, and with 7, 15, 23, or 31 price points. The shared curve
+// exists only in single precision.
 [[nodiscard]] std::shared_ptr<const BoundarySource> alo_boundary(const AloSettings& settings,
-                                                                 bool single_precision);
+                                                                 bool single_precision,
+                                                                 Start start = Start::first_guess);
 
 // The boundary behind the training labels, looked up in a table and interpolated with cubics in
-// three numbers that describe a put. Like the network, the table holds only the difference from the
-// first guess or, without it, from a simple curve with the right value at expiry. It has one grid
-// for positive and one for negative yields, each with this many points per axis. Works with 15
-// price points. Filling the largest one that task 10B uses takes some seconds.
-[[nodiscard]] std::shared_ptr<const BoundarySource> boundary_table(const std::array<int, 3>& points,
-                                                                   bool first_guess = true);
+// three numbers that describe a put. Like the network, the table holds only the difference from its
+// start. It has one grid for positive and one for negative yields, each with this many points per
+// axis. Works with 15 price points. Filling the largest one that task 10B uses takes some seconds.
+[[nodiscard]] std::shared_ptr<const BoundarySource> boundary_table(
+    const std::array<int, 3>& points, Start start = Start::first_guess);
 [[nodiscard]] std::size_t boundary_table_bytes(const std::array<int, 3>& points);
 
 // Close to the boundary, the pricer subtracts its own error at the boundary, less and less up to

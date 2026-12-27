@@ -653,14 +653,19 @@ def changed_since(commit: str) -> list[str]:
     return found.stdout.split()
 
 
+def require_todays_pricer(measured: Mapping[str, Any], title: str) -> None:
+    """Refuses to go on if the C++ pricer has changed since this result was measured."""
+    if changed := changed_since(measured["commit"]):
+        raise ValueError(f"{', '.join(changed)} changed since {title}, so repeat that gate")
+
+
 def require_gates(config: Mapping[str, Any], gates: Iterable[int], model_sha256: str) -> None:
     """Refuses to go on unless these gates have passed for this model and for today's pricer."""
     for gate in gates:
         result = last_result(config, gate, None if gate == 1 else model_sha256)
         if result is None or not result["passed"]:
             raise ValueError(f"gate {gate} has not passed for this model")
-        if changed := changed_since(result["commit"]):
-            raise ValueError(f"{', '.join(changed)} changed since gate {gate}, so repeat that gate")
+        require_todays_pricer(result, f"gate {gate}")
 
 
 def check_dataset(config: Mapping[str, Any]) -> None:
@@ -677,6 +682,7 @@ def choose_network(config: Mapping[str, Any]) -> tuple[dict[str, Any], list[dict
     """The chosen network, and all networks that pass gates 3 to 5. Only the record decides.
 
     The fastest of them wins. If others need at most 10% more time, the most accurate of these wins.
+    All results must be about today's pricer.
     """
     comparisons = set()
     good = []
@@ -689,6 +695,8 @@ def choose_network(config: Mapping[str, Any]) -> tuple[dict[str, Any], list[dict
             continue
         if speed is None or shape is None:
             raise ValueError(f"first measure the speed and the shape of attempt {attempt}")
+        for gate, measured in ((3, accuracy), (4, speed), (5, shape)):
+            require_todays_pricer(measured, f"gate {gate} of attempt {attempt}")
         comparisons.add(speed["comparison_sha256"])
         if speed["passed"] and shape["passed"]:
             good.append(

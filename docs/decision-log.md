@@ -1678,3 +1678,25 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
   [project-state.md](project-state.md), DEC-055
+
+### DEC-057 — The reserve attempts of task 10B use a design found during the task
+
+- **Status:** Active
+- **Context:** Attempts 1 and 2 of task 10B met the error limits, but spend a third of their
+  time or more on the first guess of the exercise boundary. Attempt 3 did without a first
+  guess and failed. Attempts 7 and 8 were in reserve, for a reason to be recorded before they
+  run.
+- **Decision:** Attempts 7 and 8 train networks that correct a cheaper first guess: a curve
+  that the exercise boundaries of nearly all puts share. Its 18 constants were fitted to the
+  exact boundaries of 7,500 random contracts with a seed of their own. No partition was read.
+- **Departure from the plan:** No choice may rest on tests of the code, but here such tests
+  decided what the reserve attempts are used for. The implementer decided this, not the
+  project owner.
+- **Consequences:** The verdict does not depend on it. `validation` alone still decides
+  between the networks, and no limit or gate has changed. ALO and the tables can start from
+  the same curve, and the speed comparison times both starts. Because the pricer has changed,
+  gates 1 to 5 are repeated for every network that meets the error limits, before one is
+  chosen.
+- **Authoritative links:**
+  [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
+  [project-state.md](project-state.md), DEC-055

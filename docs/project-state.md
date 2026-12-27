@@ -230,13 +230,19 @@ trained (DEC-055), so they no longer change. The two label checks and gate 1 pas
 - **A stronger rival came out of attempt 3**: a table that holds the whole boundary. In rough
   timings it is faster than every network, so the report will probably have to say that a
   table is as good (gate 4 does not depend on it).
+- **Attempt 4**, the plain network with 8,705 weights, failed every error limit. Its typical
+  error is 8.5e-6, about 30 times that of attempt 1.
+- **Next are attempts 7 and 8** with a new design (DEC-057): one shared curve replaces the
+  first guess. Then the best design runs again with two other seeds (attempts 5 and 6), and
+  the weight edits follow.
 
-The other attempts run one after another. After them come the speed comparison, the choice of
+The attempts run one after another. After them come the speed comparison, the choice of
 one network, and the second holdout. Then the project owner starts the final evaluation,
 which no agent may do.
 
 [The record of attempts](american-network-attempts.jsonl) says what was run and what came
-out. An attempt that started but did not finish may start again with the same command. The
+out. The models of all finished attempts are in `cpp/fast/models/american-network-v1-attempts/`
+(DEC-056). An attempt that started but did not finish may start again with the same command. The
 spec's completion report has all commands.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The

@@ -1,15 +1,20 @@
 // Tests of the pricer that takes its exercise boundary from somewhere else (task 10B).
 
 #include <algorithm>
+#include <array>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
 #include <span>
+#include <sstream>
 #include <string_view>
 #include <utility>
 
+#include "../src/boundary_pricer.hpp"
 #include "../src/quick_math.hpp"
 #include "../src/sha256.hpp"
+#include "../src/shared_curve.hpp"
 #include "../src/unit_put.hpp"
 #include "check.hpp"
 #include "dp/black_scholes.hpp"
@@ -27,9 +32,14 @@ using dp::fast::BoundaryPricer;
 using dp::fast::BoundarySource;
 using dp::fast::Contract;
 using dp::fast::Greeks;
+using dp::fast::Start;
 using dp::fast::Vd;
 
 constexpr AloSettings label_setting{16, 10, 16, 96};
+const std::vector<std::pair<Start, std::string>> starts{
+    {Start::first_guess, "from the first guess"},
+    {Start::shared_curve, "from the shared curve"},
+    {Start::expiry, "from the value at expiry"}};
 
 const std::vector<Contract>& list(const std::string_view name) {
     static const auto lists = [] {
@@ -258,11 +268,31 @@ void test_no_early_exercise_means_the_european_price() {
     expect_true(tested > 500, "enough contracts");
 }
 
+// With enough iterations, ALO finds the same boundary from both starts.
+void test_alo_from_the_shared_curve() {
+    const AloSettings settings{8, 10, 8, 15};
+    BoundaryPricer first_guess(alo_boundary(settings, true));
+    BoundaryPricer shared_curve(alo_boundary(settings, true, Start::shared_curve));
+    for (const std::string name : {"random", "near_boundary"}) {
+        for (const Contract& contract : list(name)) {
+            expect_near(greeks(shared_curve, contract).price, greeks(first_guess, contract).price,
+                        1e-6 * unit(contract), describe(contract));
+        }
+    }
+    expect_throws<std::invalid_argument>(
+        [&] { (void)alo_boundary(settings, false, Start::shared_curve); },
+        "the shared curve in double precision");
+    expect_throws<std::invalid_argument>([&] { (void)alo_boundary(settings, true, Start::expiry); },
+                                         "ALO from a boundary that is right only at expiry");
+}
+
 void test_the_tables() {
     expect_true(dp::fast::boundary_table_bytes({30, 15, 12}) == 2U * 30U * 15U * 12U * 64U,
                 "size of a table");
-    BoundaryPricer corrects_first_guess(dp::fast::boundary_table({30, 15, 12}));
-    BoundaryPricer whole_boundary(dp::fast::boundary_table({40, 20, 16}, false));
+    BoundaryPricer first_guess(dp::fast::boundary_table({30, 15, 12}));
+    BoundaryPricer others[]{
+        BoundaryPricer(dp::fast::boundary_table({40, 20, 16}, Start::expiry)),
+        BoundaryPricer(dp::fast::boundary_table({40, 20, 16}, Start::shared_curve))};
     AloPricer labels(label_setting);
     for (const auto& [name, limit] : {std::pair{"random", 1e-6}, {"near_boundary", 2e-6}}) {
         const std::vector<Contract>& contracts = list(name);
@@ -278,15 +308,16 @@ void test_the_tables() {
             expect_near(std::sqrt(squares / static_cast<double>(contracts.size())), 0.0, most,
                         kind + ", " + name);
         };
-        check(corrects_first_guess, limit, "with the first guess");
-        check(whole_boundary, 2.0 * limit, "without the first guess");
+        check(first_guess, limit, "from the first guess");
+        check(others[0], 2.0 * limit, "from the value at expiry");
+        check(others[1], 2.0 * limit, "from the shared curve");
     }
-    for (const bool first_guess : {true, false}) {
+    for (const auto& [start, label] : starts) {
         expect_throws<std::invalid_argument>(
-            [&] { (void)dp::fast::boundary_table({30, 3, 12}, first_guess); },
-            "a table with too few points");
+            [&] { (void)dp::fast::boundary_table({30, 3, 12}, start); },
+            "a table with too few points, " + label);
         // Whatever the input, no entry outside the table is read.
-        const auto table = dp::fast::boundary_table({4, 4, 4}, first_guess);
+        const auto table = dp::fast::boundary_table({4, 4, 4}, start);
         constexpr double nan = std::numeric_limits<double>::quiet_NaN();
         constexpr double infinity = std::numeric_limits<double>::infinity();
         for (const double rate : {0.0, 1e300, infinity, nan}) {
@@ -306,10 +337,86 @@ void test_a_table_finds_a_boundary_far_from_the_strike() {
     const double held =
         dp::black_scholes(contract.type, {spot, strike, maturity, rate, yield, volatility}).price;
     expect_true(held > spot - strike + 0.003 * spot, "exercising now loses money");
-    for (const bool first_guess : {true, false}) {
-        BoundaryPricer pricer(dp::fast::boundary_table({8, 8, 8}, first_guess));
-        expect_near(greeks(pricer, contract).price, held, 1e-9 * spot,
-                    first_guess ? "with the first guess" : "without the first guess");
+    for (const auto& [start, label] : starts) {
+        BoundaryPricer pricer(dp::fast::boundary_table({8, 8, 8}, start));
+        expect_near(greeks(pricer, contract).price, held, 1e-9 * spot, label);
+    }
+}
+
+// The shared curve at the times of the price integral.
+std::array<double, 16> shared_curve(const double rate, const double yield, const double deviation) {
+    using dp::fast::Vs;
+    const dp::fast::SharedCurve curve(dp::fast::scaled(rate, yield, deviation), false);
+    alignas(64) std::array<float, 16> roots;
+    alignas(64) std::array<float, 16> gaps;
+    std::copy_n(dp::fast::price_rule<15>.left.begin(), roots.size(), roots.begin());
+    for (std::size_t first = 0; first < roots.size(); first += dp::fast::elements<Vs>) {
+        const Vs left = dp::fast::load_vector<Vs>(&roots[first]);
+        dp::fast::store_vector<Vs>(
+            &gaps[first], curve.gaps(left, dp::fast::reciprocal(left), dp::fast::logarithm(left)));
+    }
+    std::array<double, 16> result{};
+    std::copy(gaps.begin(), gaps.end(), result.begin());
+    return result;
+}
+
+// python/tests/ml/american_network_models.py wrote the file, for puts that together need every part
+// of the curve.
+void test_the_shared_curve_is_that_of_python() {
+    std::ifstream file(std::string(DP_FAST_MODELS) + "/../shared_curve.csv");
+    std::string line;
+    std::getline(file, line);
+    int puts = 0;
+    for (; std::getline(file, line); ++puts) {
+        std::istringstream cells(line);
+        const auto next = [&] {
+            std::string cell;
+            std::getline(cells, cell, ',');
+            return std::stod(cell);
+        };
+        const double rate = next();
+        const double yield = next();
+        for (const double actual : shared_curve(rate, yield, next())) {
+            const double expected = next();
+            expect_near(actual, expected, 2e-5 * (1.0 + expected), line.substr(0, 40));
+        }
+    }
+    expect_true(puts > 20, "all puts of the file");
+}
+
+// A network corrects this curve. So it may be off by a little, but it must not jump.
+void test_the_shared_curve() {
+    const auto labels = alo_boundary({16, 10, 16, 15}, false);
+    for (const double deviation : {0.02, 0.1, 0.4, 1.3}) {
+        for (const double rate_per_deviation : {0.01, 0.1, 0.5}) {
+            const double rate = std::min(rate_per_deviation * deviation, 0.24);
+            for (const double share : {-0.2, 0.0, 0.3, 1.0, 1.2, 5.0}) {
+                const double yield = std::min(share * rate, 0.24);
+                const std::string label = "rate " + std::to_string(rate) + ", yield " +
+                                          std::to_string(yield) + ", deviation " +
+                                          std::to_string(deviation);
+                std::array<double, 16> expected{};
+                labels->find(dp::fast::scaled(rate, yield, deviation), expected.data());
+                const auto actual = shared_curve(rate, yield, deviation);
+                const auto moved = shared_curve(rate, yield + 1e-6 * rate, deviation);
+                for (std::size_t moment = 0; moment < actual.size(); ++moment) {
+                    expect_near(actual[moment], expected[moment], 0.25, label);
+                    expect_near(moved[moment], actual[moment], 2e-3, "a jump, " + label);
+                }
+            }
+        }
+    }
+    for (const auto& [rate, yield] : {std::pair{0.0, -0.03},
+                                      {1e-12, 0.24},
+                                      {1e-9, 0.0},
+                                      {1e-13, 1.6e-12},
+                                      {1e-15, 3e-9},
+                                      {1e-12, 3e-12}}) {
+        for (const double deviation : {0.003, 0.05, 0.3, 1.3}) {
+            for (const double gap : shared_curve(rate, yield, deviation)) {
+                expect_true(std::isfinite(gap) && gap > 0.0, "almost no interest");
+            }
+        }
     }
 }
 
@@ -410,9 +517,12 @@ int main() {
         {"a boundary is kept within one call only", test_a_boundary_is_kept_within_one_call_only},
         {"no early exercise means the European price",
          test_no_early_exercise_means_the_european_price},
+        {"ALO from the shared curve", test_alo_from_the_shared_curve},
         {"the tables", test_the_tables},
         {"a table finds a boundary far from the strike",
          test_a_table_finds_a_boundary_far_from_the_strike},
+        {"the shared curve is that of Python", test_the_shared_curve_is_that_of_python},
+        {"the shared curve", test_the_shared_curve},
         {"bad input is rejected", test_bad_input_is_rejected},
         {"quick functions", test_quick_functions},
         {"SHA-256", test_sha256},

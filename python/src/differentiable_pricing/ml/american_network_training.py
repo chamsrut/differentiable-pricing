@@ -25,13 +25,12 @@ from torch import Tensor
 
 from .american_network import (
     CORRECTIONS,
+    STARTS,
     VEGA_STEP,
     Network,
     UnitPuts,
     boundary_inputs,
     errors_at_boundary,
-    expiry_start,
-    first_guess,
     hold_with_premium,
     may_exercise_early,
     premium_inputs,
@@ -153,9 +152,8 @@ def make_examples(form: str, rows: np.ndarray, boundaries: np.ndarray | None = N
             points.append(premium_inputs(_boundary_or_spot(boundary, part), scaled[0]))
             start.append(boundary)
         else:
-            guess = first_guess if form == "corrects_first_guess" else expiry_start
             points = [boundary_inputs(put) for put in scaled]
-            start.append(torch.stack([guess(put) for put in scaled], dim=1))
+            start.append(torch.stack([STARTS[form](put) for put in scaled], dim=1))
         inputs.append(torch.stack(points, dim=1))
     examples = Examples(
         puts,

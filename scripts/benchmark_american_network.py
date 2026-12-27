@@ -5,9 +5,9 @@
 
 One program times all pricers in turn on one core, so nothing else may be running. A rival counts
 only if its errors on the same contracts are no larger than those of the network. ALO has every
-improvement that the network's pricer has, and a search over its four settings looks for the fastest
-one. All errors are against the reference. This takes about 20 minutes, and every network gets an
-entry in the record of task 10B.
+improvement that the network's pricer has, and a search over its settings and both of its starts
+looks for the fastest one. All errors are against the reference. This takes about 25 minutes, and
+every network gets an entry in the record of task 10B.
 
 The limits were set for the processor model of task 10A. On another one, the comparison is saved and
 shown, but it does not count as gate 4, and nothing is recorded.
@@ -53,6 +53,8 @@ from measure_american_network import (
 BASELINES: Final = ROOT / "docs/results/american_baselines_results_v1.json"
 STRESS_LIST: Final = ROOT / "cpp/fast/data/stress.csv"
 
+# What a boundary can start from instead of the first guess of QD+.
+SHARED_CURVE: Final = " from shared curve"
 # ALO's settings: nodes, iterations, boundary points, and price points.
 ALO_SEARCH: Final = ((4, 5, 6, 7, 8, 10, 12, 16), range(1, 7), (4, 8, 16), (7, 15, 23, 31))
 # How a rival gets from the quick times of the search into the full comparison.
@@ -99,10 +101,10 @@ KINDS: Final = (
 EQUAL_PRICE: Final = Kind("price, delta, and vega, at equal price error", "one_with_greeks_ns", 1)
 LISTS: Final = ("random", "near_boundary")
 # Tables in the network's place, by the size of their grids. Those of the plan correct the first
-# guess. The others hold the whole boundary, like the network of attempt 3.
+# guess. Others hold the whole boundary, like the network of attempt 3, or correct the shared curve.
 TABLES: Final = tuple(
     Pricer("Boundary table", size + kind)
-    for kind in ("", " without first guess")
+    for kind in ("", " without first guess", SHARED_CURVE)
     for size in ("30x15x12", "40x20x16", "60x30x24", "80x40x32")
 )
 ALO_NAMES: Final = ("ALO", "Improved ALO")
@@ -111,9 +113,10 @@ MAY_FAIL: Final = "Existing PDE"
 
 
 def improved_alo() -> list[Pricer]:
-    """Every setting of the search."""
+    """Every setting of the search, from both starts."""
     return [
-        Pricer("Improved ALO", "/".join(map(str, setting)))
+        Pricer("Improved ALO", "/".join(map(str, setting)) + start)
+        for start in ("", SHARED_CURVE)
         for setting in itertools.product(*ALO_SEARCH)
     ]
 
