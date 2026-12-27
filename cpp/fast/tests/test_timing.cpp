@@ -1,4 +1,4 @@
-// Tests of the code that times many pricers in turn (task 10B).
+// Tests of the code that dp_time and dp_price share (task 10B).
 
 #include <algorithm>
 #include <map>
@@ -113,6 +113,32 @@ void test_one_kind_of_call_can_be_left_out() {
     expect_true(to_json("one", batches.at(0)[0].one) == "\"one\": null", "reported as missing");
 }
 
+void test_results_have_a_row_for_every_contract() {
+    const auto spot_times = [](const double factor) {
+        return each([=](const Contract& contract) { return factor * contract.input.spot; });
+    };
+    Method half{"Half", "-", spot_times(1.0), each_with_greeks([](const Contract& contract) {
+                    return Greeks{contract.input.spot, 2.0, 3.0};
+                })};
+    half.covers = [](const Contract& contract) { return contract.input.spot >= 2.0; };
+    const std::vector<Contract> contracts = *numbered(4);
+    const double none = std::numeric_limits<double>::quiet_NaN();
+    const auto check = [&](const bool with_greeks, const std::vector<double>& expected) {
+        const std::vector<double> rows = result_rows(half, contracts, with_greeks);
+        expect_true(rows.size() == expected.size(), "four numbers per contract");
+        for (std::size_t index = 0; index < rows.size(); ++index) {
+            expect_true(rows[index] == expected[index] ||
+                            (std::isnan(rows[index]) && std::isnan(expected[index])),
+                        "number " + std::to_string(index));
+        }
+    };
+    check(true, {none, none, none, 0, none, none, none, 0, 2, 2, 3, 1, 3, 2, 3, 1});
+    check(false, {none, none, none, 0, none, none, none, 0, 2, none, none, 1, 3, none, none, 1});
+    half.any_contract = true;
+    check(true, {0, 2, 3, 0, 1, 2, 3, 0, 2, 2, 3, 1, 3, 2, 3, 1});
+    check(false, {0, none, none, 0, 1, none, none, 0, 2, none, none, 1, 3, none, none, 1});
+}
+
 void test_real_pricers_take_a_plausible_time() {
     const auto contracts = std::make_shared<const std::vector<Contract>>(
         dp::fast::read_contracts(std::string(DP_FAST_DATA) + "/random.csv").contracts);
@@ -148,6 +174,7 @@ int main() {
         {"methods are timed on the contracts that they cover",
          test_methods_are_timed_on_the_contracts_that_they_cover},
         {"one kind of call can be left out", test_one_kind_of_call_can_be_left_out},
+        {"results have a row for every contract", test_results_have_a_row_for_every_contract},
         {"real pricers take a plausible time", test_real_pricers_take_a_plausible_time},
     });
 }

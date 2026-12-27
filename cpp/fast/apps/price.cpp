@@ -9,9 +9,7 @@
 // there is no delta and no vega either, which saves most of the time of a slow method.
 
 #include <iostream>
-#include <limits>
 #include <string>
-#include <vector>
 
 #include "methods.hpp"
 #include "rows.hpp"
@@ -21,36 +19,7 @@ namespace {
 void run(const std::string& name, const std::string& setting, const bool with_greeks) {
     const dp::fast::FlushDenormals flush;
     const Method method = find_method(name, setting).make();
-    const std::vector<dp::fast::Contract> contracts = read_rows();
-
-    std::vector<std::size_t> places;
-    std::vector<dp::fast::Contract> priced;
-    std::vector<double> output;
-    for (const dp::fast::Contract& contract : contracts) {
-        const bool covered = method.covers(contract);
-        if (covered || method.any_contract) {
-            places.push_back(output.size());
-            priced.push_back(contract);
-        }
-        constexpr double none = std::numeric_limits<double>::quiet_NaN();
-        output.insert(output.end(), {none, none, none, covered ? 1.0 : 0.0});
-    }
-    if (with_greeks) {
-        std::vector<dp::fast::Greeks> results(priced.size());
-        method.greeks(priced, results.data());
-        for (std::size_t index = 0; index < results.size(); ++index) {
-            output[places[index]] = results[index].price;
-            output[places[index] + 1U] = results[index].delta;
-            output[places[index] + 2U] = results[index].vega;
-        }
-    } else {
-        std::vector<double> prices(priced.size());
-        method.prices(priced, prices.data());
-        for (std::size_t index = 0; index < prices.size(); ++index) {
-            output[places[index]] = prices[index];
-        }
-    }
-    write_numbers(output);
+    write_numbers(result_rows(method, read_rows(), with_greeks));
 }
 
 }  // namespace

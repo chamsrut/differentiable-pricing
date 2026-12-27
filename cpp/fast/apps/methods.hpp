@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <span>
 #include <sstream>
@@ -42,6 +43,41 @@ struct Method {
     bool any_contract{
         false};  // it also prices the contracts that it does not cover, in another way
 };
+
+// Four numbers per contract: price, delta, vega, and 1 if the method covers it or 0 if it does not.
+// What the method does not give is NaN, and so are delta and vega if they are not wanted.
+[[nodiscard]] inline std::vector<double> result_rows(
+    const Method& method, const std::vector<dp::fast::Contract>& contracts,
+    const bool with_greeks) {
+    constexpr double none = std::numeric_limits<double>::quiet_NaN();
+    std::vector<std::size_t> places;
+    std::vector<dp::fast::Contract> priced;
+    std::vector<double> rows;
+    for (const dp::fast::Contract& contract : contracts) {
+        const bool covered = method.covers(contract);
+        if (covered || method.any_contract) {
+            places.push_back(rows.size());
+            priced.push_back(contract);
+        }
+        rows.insert(rows.end(), {none, none, none, covered ? 1.0 : 0.0});
+    }
+    std::vector<dp::fast::Greeks> results(priced.size(), {none, none, none});
+    if (with_greeks) {
+        method.greeks(priced, results.data());
+    } else {
+        std::vector<double> prices(priced.size());
+        method.prices(priced, prices.data());
+        for (std::size_t index = 0; index < prices.size(); ++index) {
+            results[index].price = prices[index];
+        }
+    }
+    for (std::size_t index = 0; index < results.size(); ++index) {
+        rows[places[index]] = results[index].price;
+        rows[places[index] + 1U] = results[index].delta;
+        rows[places[index] + 2U] = results[index].vega;
+    }
+    return rows;
+}
 
 // A method that is set up only when it is needed, because filling a large table takes a while.
 struct MethodMaker {
@@ -160,8 +196,13 @@ inline constexpr Bumps small_bumps{0.001, 0.001};
                                   dp::CashDividendSchedule::declared_none(),
                                   dp::SettlementConvention::physical,
                                   100.0};
-    return dp::finite_difference_price(request, {space, space / 2U, top, 2, 1e-11, 1.2, 200'000})
-        .price;
+    try {
+        return dp::finite_difference_price(request,
+                                           {space, space / 2U, top, 2, 1e-11, 1.2, 200'000})
+            .price;
+    } catch (const dp::PdePsorFailure&) {
+        return std::numeric_limits<double>::quiet_NaN();  // its equations are not solved
+    }
 }
 
 [[nodiscard]] inline double seconds_since(const std::chrono::steady_clock::time_point start) {

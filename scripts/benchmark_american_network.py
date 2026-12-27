@@ -16,6 +16,7 @@ import argparse
 import itertools
 import json
 import math
+import os
 import sys
 import time
 from collections.abc import Iterable, Mapping, Sequence
@@ -62,6 +63,11 @@ AS_GOOD: Final = 1.1
 # many seconds, but at least the second number.
 ERROR_SECONDS: Final = 10.0
 FEWEST_CONTRACTS: Final = 200
+
+# Times count only if other programs use at most this share of the machine.
+OTHERS_MAY_USE: Final = 0.03
+# Before the first timing, the machine must be quiet for this long.
+QUIET_SECONDS: Final = 2.0
 
 # The labels of the whole dataset took this many seconds on four cores (task 10A).
 LABEL_SECONDS: Final = 205.0
@@ -195,17 +201,30 @@ def contracts_for_errors(nanoseconds: float, available: int) -> int:
 # --- Times ----------------------------------------------------------------------------------------
 
 
-def idle_share(seconds: float = 1.0) -> float:
-    """How much of the machine nothing is using right now."""
+class IdleShare:
+    """Measures how much of the machine nothing was using since this object was made."""
 
-    def read() -> tuple[int, int]:
+    def __init__(self) -> None:
+        self.start = self._read()
+
+    @staticmethod
+    def _read() -> tuple[int, int]:
         ticks = [int(value) for value in Path("/proc/stat").read_text().split("\n")[0].split()[1:]]
         return ticks[3], sum(ticks[:8])
 
-    idle, total = read()
-    time.sleep(seconds)
-    idle_later, total_later = read()
-    return (idle_later - idle) / (total_later - total)
+    def __call__(self) -> float:
+        idle, total = (now - before for now, before in zip(self._read(), self.start, strict=True))
+        return idle / total if total else 1.0
+
+
+def require_quiet(idle: float, used_here: float) -> float:
+    """Refuses to go on if other programs used more than a sliver of the machine.
+
+    ``used_here`` is how many cores the comparison itself was using.
+    """
+    if 1.0 - idle > used_here / (os.cpu_count() or 1) + OTHERS_MAY_USE:
+        raise RuntimeError("something else was running, so the times would be wrong")
+    return idle
 
 
 def time_pricers(
@@ -240,6 +259,8 @@ def search_alo(
         for name in LISTS:
             results = programs.run("dp_price", pricer, lists[name], 4)
             found[name] = rmse(errors(lists[name], results, references[name]))
+            if not bool(np.isfinite(found[name]).all()):
+                raise ValueError(f"ALO with the setting {pricer.setting} gave no number")
         return found
 
     with ThreadPoolExecutor(PROCESSES) as pool:
@@ -407,9 +428,9 @@ def compare(
     searched = search_alo(programs, settings, lists, references)
     print(f"the errors of {len(found) + len(searched)} pricers are measured", flush=True)
 
-    idle = [idle_share()]
-    if idle[0] < 0.97:
-        raise RuntimeError("something else is running, so the times would be wrong")
+    share = IdleShare()
+    time.sleep(QUIET_SECONDS)
+    idle = {"before": require_quiet(share(), 0.0)}
     _, quick = time_pricers(programs, settings, lists["random"][:2000], 3, 0.01, "one")
     limits = [{name: rmse(found[network][name]) for name in LISTS} for network in networks]
     for pricer in worth_timing(searched, quick, limits):
@@ -419,13 +440,13 @@ def compare(
         }
     print(f"{len(found)} pricers are timed in full", flush=True)
 
-    idle.append(idle_share())
     times = {}
     for name, calls in (("random", "both"), ("near_boundary", "one"), ("chains", "batch")):
+        share = IdleShare()
         machine, times[name] = time_pricers(
             programs, found, lists[name], speed["rounds"], 0.05, calls
         )
-    idle.append(idle_share())
+        idle[name] = require_quiet(share(), 1.0)
 
     report = {
         "machine": {key: machine[key] for key in ("cpu", "compiler", "flags", "batch", "rounds")},
@@ -481,12 +502,17 @@ def main(arguments: list[str] | None = None) -> None:
     config = load_config()
     commit = require_clean_tree(config)
     output = ROOT / config["output"]
-    record = ROOT / config["record"]
     programs = Programs(output / "programs")
-    networks = {
-        Pricer("Network", str(attempt_folder(config, attempt) / "model")): attempt
-        for attempt in attempts
-    }
+    networks = {}
+    seconds = {}
+    for attempt in attempts:
+        found = find_entries(ROOT / config["record"], "attempt_finished", attempt=attempt)
+        if not found:
+            sys.exit(f"attempt {attempt} is not finished")
+        if about_network(config, attempt)["model_sha256"] != found[-1]["model_sha256"]:
+            sys.exit(f"the model file of attempt {attempt} is not the one in the record")
+        networks[Pricer("Network", str(attempt_folder(config, attempt) / "model"))] = attempt
+        seconds[attempt] = found[-1]["seconds"]
     report, verdicts = compare(config, programs, list(networks), improved_alo(), baselines())
     report = {
         "attempts": attempts,
@@ -502,12 +528,11 @@ def main(arguments: list[str] | None = None) -> None:
     all_passed = True
     for network, attempt in networks.items():
         verdict = verdicts[network]
-        finished = find_entries(record, "attempt_finished", attempt=attempt)[-1]
         for title, rivals in verdict["rivals"].items():
             for name in ("ALO", "table inside the design"):
                 if rivals[name] is not None:
                     rivals[name]["break_even_prices"] = break_even(
-                        rivals["network_ns"], rivals[name]["ns"], finished["seconds"]
+                        rivals["network_ns"], rivals[name]["ns"], seconds[attempt]
                     )
             print(f"attempt {attempt}, {title}: {rivals['network_ns']:.0f} ns, {rivals['ALO']}")
         print_checks(verdict["checks"])

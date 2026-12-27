@@ -306,7 +306,9 @@ def test_all_cores_together_get_the_sums_of_one(monkeypatch) -> None:
         found_squares, found_gradient = trainer.loss_and_gradient(rows)
         np.testing.assert_allclose(found_squares, squares.detach().numpy(), rtol=1e-12)
         torch.testing.assert_close(found_gradient, gradient, rtol=1e-9, atol=1e-12)
-        assert trainer.loss(rows, parameters) == pytest.approx(float(squares.sum()), rel=1e-12)
+        assert trainer.loss(rows, parameters) == pytest.approx(
+            float(squares.detach().sum()), rel=1e-12
+        )
 
 
 def test_workers_end_with_the_main_process_and_report_failures(tmp_path) -> None:

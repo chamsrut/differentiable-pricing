@@ -9,9 +9,10 @@ These are attempts 9 to 12. ``last-layer`` keeps the hidden neurons of attempt P
 best last layer. ``remove-neurons`` takes out neurons in a few steps, each with some training after
 it, and trains the smaller network for the rest of the time.
 
-The rival gets ordinary training instead, with the same data and the same time. It is attempt P
-itself, or attempt R, which can be a network that had the smaller size from the start. New contracts
-decide which of the two is better. A whole attempt takes up to three hours on four cores.
+The rival gets ordinary training instead, with the same data and the same time. For the first edit
+it is attempt P itself. For the second it is attempt R, a network that had the smaller size from the
+start. New contracts decide which of the two is better. A whole attempt takes up to three hours on
+four cores.
 
 It writes an entry to the record of task 10B when it starts and when it ends, saves every step, and
 continues from there when it is started again.
@@ -20,6 +21,7 @@ continues from there when it is started again.
 from __future__ import annotations
 
 import argparse
+import io
 import math
 import os
 import platform
@@ -99,8 +101,9 @@ def find_edit(options: argparse.Namespace) -> Edit:
         raise ValueError(
             f"weight edits have the numbers {LAST_TRAINING_ATTEMPT + 1} to {LAST_ATTEMPT}"
         )
-    if (options.kind == "remove-neurons") != (options.keep is not None):
-        raise ValueError("--keep belongs to remove-neurons")
+    removes = options.kind == "remove-neurons"
+    if removes != (options.keep is not None) or removes != (options.rival is not None):
+        raise ValueError("remove-neurons needs --keep and --rival, and last-layer has neither")
     rival = options.parent if options.rival is None else options.rival
     if not all(1 <= attempt < options.attempt for attempt in (options.parent, rival)):
         raise ValueError("the parent and the rival must be earlier attempts")
@@ -128,6 +131,8 @@ def check_sizes(edit: Edit, parent: Network, rival: Network) -> None:
         raise ValueError("a smaller network cannot have more neurons or layers than its parent")
     if edit.keep is not None and size == parent.widths:
         raise ValueError("this would not remove any neuron")
+    if rival.widths != size:
+        raise ValueError("the rival must have the size that the edited network will have")
 
 
 # --- The two ways to improve a network ------------------------------------------------------------
@@ -197,9 +202,9 @@ class Workshop:
         if path.exists():
             return torch.load(path, weights_only=True)
         result = make()
-        partial = path.with_suffix(".partial")
-        torch.save(result, partial)
-        partial.replace(path)
+        buffer = io.BytesIO()
+        torch.save(result, buffer)
+        write_file(path, buffer.getvalue())
         return result
 
     def rmse(self, network: Network) -> float:

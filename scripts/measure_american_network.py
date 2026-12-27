@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import math
 import shlex
 import shutil
@@ -76,6 +77,10 @@ REFERENCE: Final = ("ALO", "24/24/32/256")
 CHOSEN: Final = ROOT / "cpp/fast/models/american-network-v1"
 # A more accurate network is preferred to the fastest one if it needs at most this much more time.
 CLOSE_IN_TIME: Final = 1.1
+# The files that decide what the pricer of a network gives.
+PRICER: Final = ("cpp/fast/include", "cpp/fast/src")
+# Before a holdout is opened, everything is tried with this many contracts of the validation set.
+REHEARSAL_CONTRACTS: Final = 400
 # A vega counts as zero up to this fraction of spot * exp(-yield * maturity), and a delta up to this
 # fraction of exp(-yield * maturity) (roadmap, section 12).
 NEAR_ZERO: Final = 1e-8
@@ -632,6 +637,41 @@ def last_result(
     return found[-1] if found else None
 
 
+def changed_since(commit: str) -> list[str]:
+    """The files of the C++ pricer that differ from a commit."""
+
+    def run(*arguments: str) -> subprocess.CompletedProcess[str]:
+        command = ["git", "-C", str(ROOT), *arguments]
+        return subprocess.run(command, capture_output=True, text=True)
+
+    if run("cat-file", "-e", f"{commit}^{{commit}}").returncode != 0:
+        run("fetch", "origin", commit)  # this clone does not have the whole history
+    found = run("diff", "--name-only", commit, "--", *PRICER)
+    if found.returncode != 0:
+        raise ValueError(f"commit {commit} is not here, so nothing can be compared with it")
+    return found.stdout.split()
+
+
+def require_gates(config: Mapping[str, Any], gates: Iterable[int], model_sha256: str) -> None:
+    """Refuses to go on unless these gates have passed for this model and for today's pricer."""
+    for gate in gates:
+        result = last_result(config, gate, None if gate == 1 else model_sha256)
+        if result is None or not result["passed"]:
+            raise ValueError(f"gate {gate} has not passed for this model")
+        if changed := changed_since(result["commit"]):
+            raise ValueError(f"{', '.join(changed)} changed since gate {gate}, so repeat that gate")
+
+
+def check_dataset(config: Mapping[str, Any]) -> None:
+    """Refuses to go on unless the dataset is here and is the frozen one, going by its manifest."""
+    folder = ROOT / config["dataset_folder"]
+    here, frozen = folder / "manifest.json", ROOT / config["dataset_manifest"]
+    if not here.exists():
+        raise ValueError(f"the dataset is not in {folder}")
+    if json.loads(here.read_bytes())["files"] != json.loads(frozen.read_bytes())["files"]:
+        raise ValueError(f"{folder} does not hold the frozen dataset")
+
+
 def choose_network(config: Mapping[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The chosen network, and all networks that pass gates 3 to 5. Only the record decides.
 
@@ -715,19 +755,18 @@ def use_holdout(
         folder = attempt_folder(config, attempt) / "model"
         reason = f"a check of attempt {attempt}"
     about = {"attempt": attempt, "model_sha256": digest((folder / "manifest.txt").read_bytes())}
-    if partition == "holdout_2" and about["model_sha256"] != choice[0]["model_sha256"]:
-        raise ValueError("the committed model is not the chosen one")
+    if partition == "holdout_2":
+        if about["model_sha256"] != choice[0]["model_sha256"]:
+            raise ValueError("the committed model is not the chosen one")
+        require_gates(config, range(1, 6), about["model_sha256"])
     # Whatever can go wrong should go wrong before the holdout is opened.
-    programs.path("dp_near_boundary")
+    check_dataset(config)
     if not check_model(config, programs, folder)["passed"]:
         raise ValueError("C++ and Python do not agree")
-    rows = read_partition(
-        ROOT / config["dataset_folder"],
-        ROOT / config["dataset_manifest"],
-        partition,
-        record=record,
-        reason=reason,
-    )
+    dataset, manifest = ROOT / config["dataset_folder"], ROOT / config["dataset_manifest"]
+    few = read_partition(dataset, manifest, "validation")[:REHEARSAL_CONTRACTS]
+    as_json(writable(measure_accuracy(config, programs, folder, few)))
+    rows = read_partition(dataset, manifest, partition, record=record, reason=reason)
     report = check_accuracy(config, programs, folder, rows)
     path = attempt_folder(config, attempt) / f"{partition}.json"
     if partition == "holdout_2":

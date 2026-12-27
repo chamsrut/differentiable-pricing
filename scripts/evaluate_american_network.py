@@ -8,6 +8,7 @@
 before, with the chosen network, the label method, the reference, and every other pricer. It takes
 half an hour to an hour on four cores. Before it opens the final set, it records its start and
 pushes that to GitHub, so nobody can start it twice. It pushes the verdict and the whole report too.
+If it is stopped, the same command on the same machine goes on from there.
 
 If the dataset is not on this machine, it is rebuilt first, which takes a few minutes.
 
@@ -26,8 +27,9 @@ import math
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
@@ -42,15 +44,16 @@ from measure_american_network import (
     PROCESSES,
     REFERENCE,
     Programs,
+    check_dataset,
     compare_with_limits,
     describe,
     errors,
     labels_of,
-    last_result,
     load_config,
     measure_model_file,
     record_gate,
     report_checks,
+    require_gates,
     signs,
     tables,
     writable,
@@ -69,6 +72,15 @@ LEFT_OUT: Final = Pricer("Existing PDE", "400x200")
 ONLY_PRICES: Final = ("Existing tree", "Existing PDE")
 
 
+ALREADY_STARTED: Final = "the final evaluation was already started, and it works only once"
+GO_ON: Final = (
+    "Nothing is lost. Start the same command again, and it goes on from here.\n"
+    "If GitHub has newer commits, use git pull first."
+)
+# After these many seconds, another try to reach GitHub.
+WAITS: Final = (2.0, 10.0, 30.0)
+
+
 class GitError(RuntimeError):
     """A command of Git failed."""
 
@@ -85,60 +97,87 @@ class Repository:
             raise GitError(f"git {arguments[0]} failed: {done.stderr.strip()}")
         return done.stdout.strip()
 
-    def _push(self, *options: str) -> None:
+    def _upstream(self) -> tuple[str, str]:
+        """The name of the remote, and of the branch there."""
         branch = self.git("rev-parse", "--abbrev-ref", "HEAD")
-        remote = self.git("config", f"branch.{branch}.remote")
-        target = self.git("config", f"branch.{branch}.merge")
-        self.git("push", *options, remote, f"HEAD:{target}")
+        return (
+            self.git("config", f"branch.{branch}.remote"),
+            self.git("config", f"branch.{branch}.merge"),
+        )
 
-    def is_on_github(self) -> bool:
-        """Whether GitHub has exactly this commit."""
-        self.git("fetch")
-        return self.git("rev-parse", "HEAD") == self.git("rev-parse", "@{upstream}")
+    def _push(self, *options: str) -> None:
+        remote, branch = self._upstream()
+        self.git("push", *options, remote, f"HEAD:{branch}")
 
-    def check(self) -> None:
-        """Afterwards, the record here is the one on GitHub, and it can be pushed."""
+    def _fetch(self) -> None:
+        """Gets the state of every branch on GitHub."""
+        remote, _ = self._upstream()
+        for wait in (*WAITS, None):
+            try:
+                self.git("fetch", remote, f"+refs/heads/*:refs/remotes/{remote}/*")
+                return
+            except GitError:
+                if wait is None:
+                    raise
+                time.sleep(wait)
+
+    def _has_start(self, record: Path) -> bool:
+        """Whether the record says on any branch on GitHub that the evaluation was started."""
+        remote, _ = self._upstream()
+        name = record.relative_to(self.folder).as_posix()
+        for branch in self.git(
+            "for-each-ref", "--format=%(refname)", f"refs/remotes/{remote}"
+        ).split():
+            if self.git("ls-tree", branch, name):
+                lines = self.git("show", f"{branch}:{name}").splitlines()
+                if any(json.loads(line)["event"] == "final_started" for line in lines):
+                    return True
+        return False
+
+    def check(self, record: Path) -> None:
+        """Refuses to go on unless this clone equals GitHub, can push, and nobody has started."""
         if self.git("status", "--porcelain"):
             raise ValueError("commit or undo your changes first")
-        if not self.is_on_github():
+        self._fetch()
+        if self.git("rev-parse", "HEAD") != self.git("rev-parse", "@{upstream}"):
             raise ValueError("this clone and GitHub differ: use git pull or git push first")
+        if self._has_start(record):
+            raise ValueError(ALREADY_STARTED)
         self._push("--dry-run")
 
     def publish(self, files: Sequence[Path], message: str) -> None:
-        """Commits these files and pushes the commit. If that fails, there is no new commit."""
-        before = self.git("rev-parse", "HEAD")
+        """Commits these files if they have changed, and pushes. It can be repeated after an error.
+
+        Afterwards, GitHub certainly has them.
+        """
         names = [str(path) for path in files]
-        try:
-            self.git("add", "--", *names)
+        self.git("add", "--", *names)
+        if self.git("diff", "--cached", "--name-only", "--", *names):
             self.git("commit", "--message", message, "--", *names)
+        problem = "GitHub does not have the commit"
+        try:
             self._push()
-            if not self.is_on_github():
-                raise GitError("the commit is not on GitHub")
-        except GitError:
-            self.git("reset", "--mixed", before)
-            raise
+        except GitError as error:
+            problem = str(error)  # and yet the commit may have arrived
+        self._fetch()
+        if self.git("merge-base", "HEAD", "@{upstream}") != self.git("rev-parse", "HEAD"):
+            raise GitError(problem)
 
 
 # --- Before the final set is opened ---------------------------------------------------------------
 
 
-def check_gates(config: Mapping[str, Any], model_sha256: str) -> dict[str, Any]:
-    """Refuses to go on unless gates 1 to 6 passed for exactly this model. Returns the choice."""
-    record = ROOT / config["record"]
-    if find_entries(record, "final_started"):
-        raise ValueError("the final evaluation was already started, and it works only once")
-    choice = find_entries(record, "choice", model_sha256=model_sha256)
+def check_choice(config: Mapping[str, Any], model_sha256: str) -> int:
+    """Refuses to go on unless this model was chosen and passed gates 1 to 6. Returns its attempt"""
+    choice = find_entries(ROOT / config["record"], "choice", model_sha256=model_sha256)
     if not choice:
         raise ValueError("the committed model is not the chosen one")
-    for gate in range(1, 7):
-        result = last_result(config, gate, None if gate == 1 else model_sha256)
-        if result is None or not result["passed"]:
-            raise ValueError(f"gate {gate} has not passed for this model")
-    return choice[0]
+    require_gates(config, range(1, 7), model_sha256)
+    return int(choice[0]["attempt"])
 
 
 def prepare_dataset(config: Mapping[str, Any]) -> None:
-    """Builds the dataset if it is not here, and compares its manifest with the frozen one."""
+    """Builds the dataset if it is not here."""
     folder, frozen = ROOT / config["dataset_folder"], ROOT / config["dataset_manifest"]
     if not (folder / "manifest.json").exists():
         print("the dataset is not on this machine, so it is rebuilt now", flush=True)
@@ -146,9 +185,7 @@ def prepare_dataset(config: Mapping[str, Any]) -> None:
         command = [sys.executable, str(script), "--output", str(folder), "--expect", str(frozen)]
         if subprocess.run(command, cwd=ROOT).returncode != 0:
             raise ValueError("the dataset could not be rebuilt")
-    here, expected = (json.loads(path.read_bytes()) for path in (folder / "manifest.json", frozen))
-    if here["files"] != expected["files"]:
-        raise ValueError(f"{folder} does not hold the frozen dataset")
+    check_dataset(config)
 
 
 def ask_the_owner() -> None:
@@ -159,15 +196,18 @@ def ask_the_owner() -> None:
         raise ValueError("stopped, and the final set stays closed")
 
 
-def announce(repository: Repository, record: Path, facts: Mapping[str, Any]) -> None:
-    """Records the start on GitHub. Only after this may the final set be opened."""
-    before = record.read_bytes()
-    add_entry(record, "final_started", facts, once={})
-    try:
-        repository.publish([record], "results: start the final evaluation of task 10B")
-    except GitError:
-        record.write_bytes(before)
-        raise
+def started_here(record: Path, state: Path) -> dict[str, Any] | None:
+    """What this clone recorded when it started the evaluation, or nothing if nobody has started.
+
+    ``state`` is a file that exists only in the clone that started it.
+    """
+    found = find_entries(record, "final_started")
+    if not found:
+        return None
+    facts = json.loads(state.read_bytes()) if state.exists() else {}
+    if not facts or any(found[0].get(name) != value for name, value in facts.items()):
+        raise ValueError(ALREADY_STARTED)
+    return facts
 
 
 def read_final(dataset: Path, manifest: Path) -> np.ndarray:
@@ -185,17 +225,30 @@ def read_final(dataset: Path, manifest: Path) -> np.ndarray:
 # --- The evaluation -------------------------------------------------------------------------------
 
 
+def once(path: Path, compute: Callable[[], np.ndarray]) -> np.ndarray:
+    """What ``compute`` returns. If the evaluation goes on later, it comes from this file."""
+    if not path.exists():
+        buffer = io.BytesIO()
+        np.save(buffer, compute(), allow_pickle=False)
+        write_file(path, buffer.getvalue())
+    return np.load(path, allow_pickle=False)
+
+
 def evaluate_network(
-    config: Mapping[str, Any], programs: Programs, model: Path, rows: np.ndarray
+    config: Mapping[str, Any], programs: Programs, model: Path, rows: np.ndarray, folder: Path
 ) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
     """Gate 7: the errors of the network against the reference.
 
     Returns the report, the results of the network, and those of the reference.
     """
 
-    def compare(contracts: np.ndarray) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
-        results = programs.price("Network", model, contracts)
-        reference = programs.price(*REFERENCE, contracts)
+    def compare(name: str, contracts: np.ndarray) -> tuple[dict[str, Any], np.ndarray, np.ndarray]:
+        results = once(
+            folder / f"{name}-network.npy", lambda: programs.price("Network", model, contracts)
+        )
+        reference = once(
+            folder / f"{name}-reference.npy", lambda: programs.price(*REFERENCE, contracts)
+        )
         covered = results[:, 3] == 1.0
         labels = labels_of(contracts)
         pairs = {
@@ -205,20 +258,21 @@ def evaluate_network(
         }
         contracts = contracts[covered]
         found = {}
-        for name, (first, second) in pairs.items():
+        for title, (first, second) in pairs.items():
             first, second = first[covered], second[covered]
-            found[name] = tables(contracts, errors(contracts, first, second))
-            found[name]["signs"] = signs(contracts, first, second)
+            found[title] = tables(contracts, errors(contracts, first, second))
+            found[title]["signs"] = signs(contracts, first, second)
         return {"left_to_alo": int((~covered).sum()), **found}, results, reference
 
-    report, results, reference = compare(rows)
+    report, results, reference = compare("all", rows)
     if report["left_to_alo"]:
         raise ValueError("the network does not cover all contracts of its own range")
-    near, _, _ = compare(programs.move_near_boundary(rows, config))
+    moved = once(folder / "near-boundary.npy", lambda: programs.move_near_boundary(rows, config))
+    near, _, _ = compare("near-boundary", moved)
     checks = compare_with_limits(
         report["network against reference"]["all"], config["limits"]["all"]
     )
-    passed = report_checks("final set", checks)
+    passed = all(check["passed"] for check in checks.values())
     report = {"contracts": len(rows), "all": report, "near_boundary": near, "checks": checks}
     return {**report, "passed": passed}, results, reference
 
@@ -249,14 +303,16 @@ def evaluate_rival(
         if pieces > 1:
             print(f"  {pricer.method} {pricer.setting}: {number} of {pieces}", flush=True)
     found = np.concatenate(results)
-    covered = found[:, 3] == 1.0
+    names = LABELS if greeks else LABELS[:1]
+    priced = np.isfinite(found[:, : len(names)]).all(axis=1)
+    covered = (found[:, 3] == 1.0) & priced
     own = errors(rows[covered], found[covered], reference[covered])
     networks = errors(rows[covered], network[covered], reference[covered])
-    names = LABELS if greeks else LABELS[:1]
     return {
         "method": pricer.method,
         "setting": pricer.setting,
         "contracts": int(covered.sum()),
+        "gave_no_number": int(((found[:, 3] == 1.0) & ~priced).sum()),
         "errors": {name: describe(own[:, index]) for index, name in enumerate(names)},
         "network_price_rmse": describe(networks[:, 0])["rmse"],
     }
@@ -268,16 +324,28 @@ def evaluate_rivals(
     rows: np.ndarray,
     reference: np.ndarray,
     network: np.ndarray,
+    folder: Path,
 ) -> list[dict[str, Any]]:
+    """One line per pricer. A pricer that breaks is listed as such, and the others go on."""
     lines = []
     start = time.monotonic()
     for pricer, ns in rivals.items():
-        lines.append(evaluate_rival(programs, pricer, ns, rows, reference, network))
-        error = lines[-1]["errors"]["price"]["rmse"]
+        path = folder / f"{pricer.method} {pricer.setting}.json".replace("/", "-")
+        if path.exists():
+            line = json.loads(path.read_bytes())
+        else:
+            try:
+                line = evaluate_rival(programs, pricer, ns, rows, reference, network)
+                write_file(path, as_json(writable(line)))
+            except subprocess.CalledProcessError as error:
+                failed = f"its program ended with code {error.returncode}"
+                line = {"method": pricer.method, "setting": pricer.setting, "failed": failed}
+        lines.append(line)
         seconds = time.monotonic() - start
+        result = line.get("failed") or f"price RMSE {line['errors']['price']['rmse']:.2e}"
         print(
             f"{len(lines)}/{len(rivals)} after {seconds:.0f} s: "
-            f"{pricer.method} {pricer.setting}, price RMSE {error:.2e}",
+            f"{pricer.method} {pricer.setting}, {result}",
             flush=True,
         )
     return lines
@@ -294,58 +362,72 @@ def rehearse(config: Mapping[str, Any], programs: Programs, model: Path, contrac
     rows = read_partition(
         ROOT / config["dataset_folder"], ROOT / config["dataset_manifest"], "validation"
     )[:contracts]
-    report, network, reference = evaluate_network(config, programs, model, rows)
-    lines = evaluate_rivals(programs, other_pricers(), rows, reference, network)
+    with tempfile.TemporaryDirectory() as name:
+        folder = Path(name)
+        report, network, reference = evaluate_network(config, programs, model, rows, folder)
+        lines = evaluate_rivals(programs, other_pricers(), rows, reference, network, folder)
+    if any("failed" in line for line in lines):
+        raise ValueError("not every pricer works on this machine")
     as_json(writable({**report, "rivals": lines}))
 
 
 def final(config: Mapping[str, Any], programs: Programs, model: Path) -> bool:
+    """Gate 7, and the comparison with all other pricers. Every step is done only once."""
     record, repository = ROOT / config["record"], Repository(ROOT)
+    folder = ROOT / config["output"] / "final/run"
     model_sha256 = digest((model / "manifest.txt").read_bytes())
-    repository.check()
-    choice = check_gates(config, model_sha256)
-    prepare_dataset(config)
-    rehearse(config, programs, model, REHEARSAL_CONTRACTS)
-    ask_the_owner()
 
-    about = {"attempt": choice["attempt"], "model_sha256": model_sha256}
-    commit = repository.git("rev-parse", "HEAD")
-    facts = {
-        **about,
-        "commit": commit,
-        "config_sha256": config["sha256"],
-        "command": shlex.join(["python3", *sys.argv]),
-        "programs": programs.digests,
-        "cpu": cpu_model(),
-    }
-    announce(repository, record, facts)
+    facts = started_here(record, folder / "start.json")
+    if facts is None:
+        repository.check(record)
+        attempt = check_choice(config, model_sha256)
+        prepare_dataset(config)
+        rehearse(config, programs, model, REHEARSAL_CONTRACTS)
+        ask_the_owner()
+        facts = {
+            "attempt": attempt,
+            "model_sha256": model_sha256,
+            "commit": repository.git("rev-parse", "HEAD"),
+            "config_sha256": config["sha256"],
+            "command": shlex.join(["python3", *sys.argv]),
+            "programs": dict(programs.digests),
+            "cpu": cpu_model(),
+        }
+        write_file(folder / "start.json", as_json(facts))
+        add_entry(record, "final_started", facts, once={})
+    elif facts["model_sha256"] != model_sha256:
+        raise ValueError("the model has changed since the final evaluation was started")
+    else:
+        print("this goes on with the evaluation that was started here", flush=True)
+        prepare_dataset(config)
+        for program in facts["programs"]:
+            programs.path(program)
+    repository.publish([record], "results: start the final evaluation of task 10B")
     print("the start is on GitHub, so the final set is opened now", flush=True)
 
-    rows = read_final(ROOT / config["dataset_folder"], ROOT / config["dataset_manifest"])
-    report, network, reference = evaluate_network(config, programs, model, rows)
-    folder = ROOT / config["output"] / "final"
-    passed = record_gate(config, programs, commit, 7, folder / "network.json", about, report)
-    write_file(REPORT, as_json(writable({**facts, **report, "rivals": []})))
-    save(repository, [record, REPORT], "results: record gate 7 of task 10B")
-
-    lines = evaluate_rivals(programs, other_pricers(), rows, reference, network)
-    content = as_json(writable({**facts, **report, "rivals": lines}))
-    write_file(REPORT, content)
-    entry = {**about, "report": str(REPORT.relative_to(ROOT)), "report_sha256": digest(content)}
-    add_entry(record, "final_finished", entry, once={})
-    save(repository, [record, REPORT], "results: add the final evaluation of task 10B")
-    return passed
-
-
-def save(repository: Repository, files: Sequence[Path], message: str) -> None:
-    """Pushes results. The final set is open, so a failure must not end the evaluation."""
-    try:
-        repository.publish(files, message)
-        print("the results are on GitHub", flush=True)
-    except GitError as error:
-        names = shlex.join(str(path.relative_to(repository.folder)) for path in files)
-        print(f"{error}\nThe results are only on this machine. Save them with these commands:")
-        print(f"git add {names}\ngit commit -m {shlex.quote(message)}\ngit push", flush=True)
+    rows = once(
+        folder / "contracts.npy",
+        lambda: read_final(ROOT / config["dataset_folder"], ROOT / config["dataset_manifest"]),
+    )
+    report, network, reference = evaluate_network(config, programs, model, rows, folder)
+    report_checks("final set", report["checks"])
+    about = {"attempt": facts["attempt"], "model_sha256": model_sha256}
+    if not find_entries(record, "gate", gate=7):
+        record_gate(config, programs, facts["commit"], 7, folder / "network.json", about, report)
+    if not find_entries(record, "final_finished"):
+        write_file(REPORT, as_json(writable({**facts, **report, "rivals": []})))
+        try:
+            repository.publish([record, REPORT], "results: record gate 7 of task 10B")
+        except GitError as error:
+            print(f"{error}\nThe verdict is only on this machine so far. The rest goes on.")
+        lines = evaluate_rivals(programs, other_pricers(), rows, reference, network, folder)
+        content = as_json(writable({**facts, **report, "rivals": lines}))
+        write_file(REPORT, content)
+        entry = {**about, "report": str(REPORT.relative_to(ROOT)), "report_sha256": digest(content)}
+        add_entry(record, "final_finished", entry, once={})
+    repository.publish([record, REPORT], "results: add the final evaluation of task 10B")
+    print("all results are on GitHub", flush=True)
+    return bool(report["passed"])
 
 
 def main(arguments: list[str] | None = None) -> None:
@@ -358,7 +440,8 @@ def main(arguments: list[str] | None = None) -> None:
     options = parser.parse_args(arguments)
 
     config = load_config()
-    programs = Programs(ROOT / config["output"] / "final/programs")
+    folder = ROOT / config["output"] / "final"
+    programs = Programs(folder / "programs")
     try:
         if options.rehearse:
             prepare_dataset(config)
@@ -366,8 +449,10 @@ def main(arguments: list[str] | None = None) -> None:
             print("the rehearsal worked")
             return
         passed = final(config, programs, CHOSEN)
-    except (ValueError, GitError) as error:
-        sys.exit(str(error))
+    except (KeyboardInterrupt, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+        started = find_entries(ROOT / config["record"], "final_started")
+        here = bool(started) and (folder / "run/start.json").exists()
+        sys.exit("\n".join([str(e) or "stopped", *([GO_ON] if here else [])]))
     print(f"gate 7 {'passed' if passed else 'FAILED'}: the final evaluation is done")
 
 

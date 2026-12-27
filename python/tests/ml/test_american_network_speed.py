@@ -248,7 +248,8 @@ class PretendPrograms:
 
 
 def test_the_whole_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(speed, "idle_share", lambda: 1.0)
+    monkeypatch.setattr(speed, "QUIET_SECONDS", 0.0)
+    monkeypatch.setattr(speed, "require_quiet", lambda idle, used_here: idle)
     programs = PretendPrograms()
     settings = speed.improved_alo()[:3]
     slow = {Pricer("Existing tree", "64"): 1e9, Pricer("ALO", "5/2/8/16"): 6e3}
@@ -279,12 +280,41 @@ def test_the_whole_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
     json.dumps(measure.writable({"report": report, "verdict": verdict}), allow_nan=False)
 
 
-def test_nothing_is_timed_on_a_busy_machine(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(speed, "idle_share", lambda: 0.8)
-    programs = PretendPrograms()
-    with pytest.raises(RuntimeError, match="something else is running"):
-        speed.compare(small_config(400), programs, [NETWORK], speed.improved_alo()[:1], {})
-    assert not programs.timed
+def test_times_count_only_on_a_quiet_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert 0.0 <= speed.IdleShare()() <= 1.0
+    monkeypatch.setattr(speed.os, "cpu_count", lambda: 4)
+    for idle, used_here in ((0.98, 0.0), (0.73, 1.0)):
+        assert speed.require_quiet(idle, used_here) == idle
+    for idle, used_here in ((0.96, 0.0), (0.71, 1.0)):
+        with pytest.raises(RuntimeError, match="something else was running"):
+            speed.require_quiet(idle, used_here)
+
+    monkeypatch.setattr(speed, "QUIET_SECONDS", 0.0)
+    for quiet in range(4):  # before the first timing, and during each of three others
+        shares = iter([*[1.0, 0.75, 0.75, 0.75][:quiet], 0.6])
+        monkeypatch.setattr(speed.IdleShare, "__call__", lambda share, left=shares: next(left))
+        programs = PretendPrograms()
+        with pytest.raises(RuntimeError, match="something else was running"):
+            speed.compare(small_config(400), programs, [NETWORK], speed.improved_alo()[:1], {})
+        assert len(programs.timed) == (0 if quiet == 0 else quiet + 1)
+
+
+def test_no_setting_of_alo_is_dropped_without_a_word() -> None:
+    settings = speed.improved_alo()[:3]
+
+    class Broken(PretendPrograms):
+        def run(self, name: str, pricer: Pricer, rows: np.ndarray, columns: int) -> np.ndarray:
+            results = super().run(name, pricer, rows, columns)
+            if pricer == settings[1]:
+                results[7, 0] = np.nan
+            return results
+
+    rows = models.random_contracts(2, seed=33)
+    lists = dict.fromkeys(LISTS, rows)
+    references = dict.fromkeys(LISTS, PretendPrograms().price("ALO", "24/24/32/256", rows))
+    assert set(speed.search_alo(PretendPrograms(), settings, lists, references)) == set(settings)
+    with pytest.raises(ValueError, match=settings[1].setting):
+        speed.search_alo(Broken(), settings, lists, references)
 
 
 def test_a_result_that_is_not_a_number_is_an_error() -> None:
@@ -304,14 +334,18 @@ def test_every_network_gets_an_entry_from_the_same_comparison(
 ) -> None:
     record = tmp_path / "record.jsonl"
     config = {**small_config(400), "record": str(record), "output": str(tmp_path)}
-    for attempt in (1, 2):
-        models.write_test_model("corrects_first_guess", tmp_path / f"attempt-{attempt:02d}/model")
-        add_entry(record, "attempt_finished", {"attempt": attempt, "seconds": 9795})
     monkeypatch.setattr(speed, "ROOT", tmp_path)
     monkeypatch.setattr(measure, "ROOT", tmp_path)
+    for attempt in (1, 2):
+        models.write_test_model("corrects_first_guess", tmp_path / f"attempt-{attempt:02d}/model")
+        entry = {**measure.about_network(config, attempt), "seconds": 9795}
+        add_entry(record, "attempt_finished", entry)
+    models.write_test_model("whole_boundary", tmp_path / "attempt-03/model")
+    add_entry(record, "attempt_finished", {"attempt": 3, "model_sha256": "x", "seconds": 1})
     monkeypatch.setattr(speed, "load_config", lambda: config)
     monkeypatch.setattr(speed, "require_clean_tree", lambda config: "a commit")
-    monkeypatch.setattr(speed, "idle_share", lambda: 1.0)
+    monkeypatch.setattr(speed, "QUIET_SECONDS", 0.0)
+    monkeypatch.setattr(speed, "require_quiet", lambda idle, used_here: idle)
     monkeypatch.setattr(speed, "baselines", lambda: {Pricer("ALO", "5/2/8/16"): 6e3})
     settings = speed.improved_alo()[:2]
     monkeypatch.setattr(speed, "improved_alo", lambda: settings)
@@ -322,6 +356,12 @@ def test_every_network_gets_an_entry_from_the_same_comparison(
             self.digests = {"dp_time": "abc"}
 
     monkeypatch.setattr(speed, "Programs", Programs)
+    before = record.read_bytes()
+    for attempts, problem in ((["1", "4"], "is not finished"), (["1", "3"], "not the one in")):
+        with pytest.raises(SystemExit) as end:
+            speed.main(attempts)
+        assert problem in str(end.value)
+    assert record.read_bytes() == before
     with pytest.raises(SystemExit) as end:
         speed.main(["2", "1"])
     assert end.value.code == 1  # the stand-in is too slow with delta and vega

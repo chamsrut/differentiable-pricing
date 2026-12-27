@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import functools
+import json
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -28,6 +29,7 @@ from differentiable_pricing.ml.american_network_training import (
     Derivatives,
     Examples,
     Goal,
+    State,
     by_neuron,
 )
 from test_american_network import LIMITS, labelled, small_problem, small_trainer
@@ -225,12 +227,22 @@ def test_only_sensible_edits_can_start() -> None:
     for number in (0, 8, 13):
         with pytest.raises(ValueError, match="numbers 9 to 12"):
             script.find_edit(options(number, "last-layer"))
-    for bad in (options(9, "last-layer", keep=[8, 8]), options(9, "remove-neurons")):
-        with pytest.raises(ValueError, match="--keep"):
+    for bad in (
+        options(9, "last-layer", keep=[8, 8]),
+        options(9, "last-layer", rival=1),
+        options(9, "remove-neurons"),
+        options(9, "remove-neurons", rival=1),
+        options(9, "remove-neurons", keep=[8, 8]),
+    ):
+        with pytest.raises(ValueError, match="needs --keep and --rival"):
             script.find_edit(bad)
-    for given in ({"parent": 9}, {"parent": 0}, {"rival": 10}):
+    for bad in (
+        options(9, "last-layer", parent=9),
+        options(9, "last-layer", parent=0),
+        options(9, "remove-neurons", keep=[8, 8], rival=10),
+    ):
         with pytest.raises(ValueError, match="earlier attempts"):
-            script.find_edit(options(9, "last-layer", **given))
+            script.find_edit(bad)
 
 
 def test_the_sizes_of_the_networks_must_fit() -> None:
@@ -250,6 +262,9 @@ def test_the_sizes_of_the_networks_must_fit() -> None:
             script.check_sizes(edit(keep), parent, small)
     with pytest.raises(ValueError, match="not remove any"):
         script.check_sizes(edit((8, 8)), parent, small)
+    for keep, rival in (((4, 4), parent), ((4, 3), small), (None, small)):
+        with pytest.raises(ValueError, match="the rival must have the size"):
+            script.check_sizes(edit(keep), parent, rival)
 
 
 class PretendPrograms:
@@ -273,7 +288,7 @@ class PretendPrograms:
 
 @pytest.fixture
 def small_study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
-    """Two finished attempts with small networks, and the data they were trained on."""
+    """Two finished attempts, the second with a smaller network, and their data."""
     config = measure.load_config()
     config = {
         **config,
@@ -293,9 +308,8 @@ def small_study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     teacher = replace(teacher, parameters=teacher.parameters * 0.1)
     rows = labelled(rows, network_greeks(teacher, rows))
     add_entry(record, "gate", {"gate": 1, "passed": True, "config_sha256": config["sha256"]})
-    for number, seed in ((1, 14), (2, 15)):
-        network, _ = trained(FORMS[0]) if number == 1 else (None, None)
-        network = network or small_trainer(FORMS[0], seed).network
+    smaller, _ = small_problem(FORMS[0], (4, 5, 4, 1), 20)
+    for number, network in ((1, trained(FORMS[0])[0]), (2, smaller)):
         folder = measure.attempt_folder(config, number) / "model"
         write_model(
             folder,
@@ -317,7 +331,17 @@ def small_study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
 
 
 @pytest.mark.parametrize("kind", script.KINDS)
-def test_an_edit_and_its_rival_get_the_same_time(kind: str, small_study: dict) -> None:
+def test_an_edit_and_its_rival_get_the_same_time(
+    kind: str, small_study: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given = {}
+    train = script.Workshop.train
+
+    def watched(workshop: script.Workshop, name: str, network: Network, seconds: float, *more):
+        given[name] = seconds
+        return train(workshop, name, network, seconds, *more)
+
+    monkeypatch.setattr(script.Workshop, "train", watched)
     keep = [5, 4] if kind == "remove-neurons" else None
     edit = script.find_edit(options(9, kind, parent=1, rival=2 if keep else None, keep=keep))
     folder = measure.attempt_folder(small_study, 9)
@@ -332,7 +356,8 @@ def test_an_edit_and_its_rival_get_the_same_time(kind: str, small_study: dict) -
     assert end["weights"] == len(edited.parameters)
     assert end["model_sha256"] == measure.about_network(small_study, 9)["model_sha256"]
     assert end["seconds"] == 1000 + end["seconds_of_the_edit"]
-    assert abs(end["seconds_of_the_edit"] - end["seconds_of_the_rival"]) <= 2
+    assert given["rival"] == pytest.approx(end["seconds_of_the_edit"], abs=0.5)
+    assert end["seconds_of_the_rival"] >= round(given["rival"])
     assert set(end["scores"]) == {"edited", "trained", "parent", "rival before"}
     for score in end["scores"].values():
         assert set(score) == {"all", "near_boundary"}
@@ -377,6 +402,40 @@ def test_a_stopped_edit_continues_and_cannot_change(
     assert {path.name: path.read_bytes() for path in folder.glob("*.pt")} == saved
     events = [entry["event"] for entry in read_record(Path(small_study["record"]))[-3:]]
     assert events == ["attempt_started", "attempt_continued", "attempt_finished"]
+
+
+def test_an_edit_can_stop_during_any_training(
+    small_study: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    edit = script.find_edit(options(9, "remove-neurons", parent=1, rival=2, keep=[5, 4]))
+    folder = measure.attempt_folder(small_study, 9)
+    folder.mkdir()
+    save = script.save_state
+    stops = ["trained-1.pt", "trained-2.pt", "rival.pt"]
+
+    def save_and_stop(path: Path, state: State) -> None:
+        save(path, state)
+        if path.name in stops:
+            stops.remove(path.name)
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(script, "save_state", save_and_stop)
+    first: dict[str, bytes] = {}
+    for _ in range(3):
+        with pytest.raises(KeyboardInterrupt):
+            script.run(edit, small_study, folder, *script.begin(edit, small_study, folder))
+        for path in folder.glob("removed-*.pt"):
+            assert first.setdefault(path.name, path.read_bytes()) == path.read_bytes()
+    assert not stops
+    script.run(edit, small_study, folder, *script.begin(edit, small_study, folder))
+    assert set(first) == {"removed-1.pt", "removed-2.pt"}
+    end = read_record(Path(small_study["record"]))[-1]
+    assert end["event"] == "attempt_finished"
+    # Time that was spent before a stop counts, so the edit does not get more of it.
+    assert 3 <= end["seconds_of_the_edit"] <= end["seconds_of_the_rival"] + 1
+    history = json.loads((folder / "history.json").read_bytes())
+    steps = [line["step"] for line in history["edited"] if line["step"].startswith("second")]
+    assert len(steps) >= 2
 
 
 def test_a_changed_parent_is_refused(small_study: dict) -> None:

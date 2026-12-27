@@ -100,9 +100,10 @@ def test_a_choice_needs_complete_results(config: dict, tmp_path: Path) -> None:
 class PretendPrograms:
     """Stands in for the C++ programs. Every method is right except for a small, known error."""
 
-    def __init__(self, folder: Path | None = None, error: float = 1e-6) -> None:
+    def __init__(self, error: float = 1e-6, broken: str = "") -> None:
         self.digests = {"dp_price": "abc"}
         self.error = error
+        self.broken = broken
         self.priced: list[tuple[str, int, bool]] = []
 
     def path(self, name: str) -> None:
@@ -115,6 +116,8 @@ class PretendPrograms:
         self, method: str, setting: object, rows: np.ndarray, *, greeks: bool = True
     ) -> np.ndarray:
         self.priced.append((method, len(rows), greeks))
+        if method == self.broken:
+            raise subprocess.CalledProcessError(1, "dp_price")
         results = measure.labels_of(rows)
         if method == "Network":
             results += self.error * measure.units(rows)
@@ -159,6 +162,8 @@ def study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     for path in (frozen, dataset / "manifest.json"):
         path.write_text(json.dumps({"files": files}))
     (clone / ".gitignore").write_text("/data/\n/artifacts/\n")
+    (clone / "cpp/fast/src").mkdir(parents=True)
+    (clone / "cpp/fast/src/network.cpp").write_text("// the pricer\n")
 
     config = {
         **measure.load_config(),
@@ -175,22 +180,27 @@ def study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
         monkeypatch.setattr(module, "measure_model_file", lambda *arguments, found=agree: found)
     monkeypatch.setattr(evaluation, "REPORT", clone / "docs/final.json")
 
+    commit_all(clone, "the pricer")
     models.write_test_model(FORM, clone / "artifacts/study/attempt-02/model")
     record = clone / config["record"]
     model = measure.about_network(config, 2)["model_sha256"]
     add_entry(record, "attempt_finished", {"attempt": 2, "model_sha256": model})
-    add_entry(record, "gate", {"gate": 1, "passed": True, "config_sha256": config["sha256"]})
+    made = {"passed": True, "config_sha256": config["sha256"], "commit": head(clone)}
+    add_entry(record, "gate", {"gate": 1, **made})
     checks = {
         3: {"all": {"price_rmse": {"value": 1e-6}}},
         4: {"random: ns for one price": {"value": 600.0}},
     }
     for gate in (2, 3, 4, 5):
-        entry = {"gate": gate, "attempt": 2, "model_sha256": model, "passed": True}
-        entry |= {"config_sha256": config["sha256"], "comparison_sha256": "one"}
-        add_entry(record, "gate", entry | {"checks": checks.get(gate, {})})
-    commit_all(clone, "first")
+        entry = {"gate": gate, "attempt": 2, "model_sha256": model, "comparison_sha256": "one"}
+        add_entry(record, "gate", {**entry, **made, "checks": checks.get(gate, {})})
+    commit_all(clone, "gates 1 to 5")
     run_git(clone, "push", "--quiet", "--set-upstream", "origin", "HEAD")
     return config
+
+
+def head(clone: Path) -> str:
+    return run_git(clone, "rev-parse", "HEAD")
 
 
 def commit_all(clone: Path, message: str) -> None:
@@ -209,9 +219,17 @@ def on_github(study: dict, event: str) -> bool:
     return any(json.loads(line)["event"] == event for line in content.splitlines())
 
 
-def choose_and_use_holdout(study: dict, programs: PretendPrograms) -> bool:
-    measure.choose(study, "a commit")
-    return measure.use_holdout(study, programs, "a commit", "holdout_2", None)
+def use_second_holdout(study: dict, programs: PretendPrograms) -> bool:
+    return measure.use_holdout(study, programs, head(measure.ROOT), "holdout_2", None)
+
+
+def add_gate(study: dict, gate: int, *, passed: bool) -> None:
+    """A later result of a gate for the chosen model."""
+    choice = find_entries(record_of(study), "choice")[0]
+    entry = {"gate": gate, "passed": passed, "config_sha256": study["sha256"]}
+    if gate > 1:
+        entry["model_sha256"] = choice["model_sha256"]
+    add_entry(record_of(study), "gate", {**entry, "commit": head(measure.ROOT)})
 
 
 # --- The second holdout ---------------------------------------------------------------------------
@@ -220,8 +238,9 @@ def choose_and_use_holdout(study: dict, programs: PretendPrograms) -> bool:
 def test_the_second_holdout_is_for_the_chosen_network_and_only_once(study: dict) -> None:
     programs = PretendPrograms()
     with pytest.raises(ValueError, match="first choose"):
-        measure.use_holdout(study, programs, "a commit", "holdout_2", None)
-    assert choose_and_use_holdout(study, programs)
+        use_second_holdout(study, programs)
+    measure.choose(study, "a commit")
+    assert use_second_holdout(study, programs)
     with pytest.raises(ValueError, match="already made"):
         measure.choose(study, "a commit")
     choice = find_entries(record_of(study), "choice")[0]
@@ -229,15 +248,45 @@ def test_the_second_holdout_is_for_the_chosen_network_and_only_once(study: dict)
     assert result is not None and result["passed"]
     assert result["checks"]["all"]["price_rmse"]["value"] == pytest.approx(1e-6)
     with pytest.raises(PartitionError, match="already used"):
-        measure.use_holdout(study, programs, "a commit", "holdout_2", None)
+        use_second_holdout(study, programs)
 
 
-def test_nothing_opens_the_second_holdout_for_another_model(study: dict) -> None:
+def test_nothing_opens_the_second_holdout_too_early(
+    study: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
     measure.choose(study, "a commit")
+
+    def refused(match: str, programs: PretendPrograms | None = None) -> None:
+        with pytest.raises((ValueError, subprocess.CalledProcessError), match=match):
+            use_second_holdout(study, programs or PretendPrograms())
+        assert not find_entries(record_of(study), "holdout")
+
+    refused("returned non-zero", PretendPrograms(broken="Network"))
+    add_gate(study, 4, passed=False)
+    refused("gate 4 has not passed")
+    add_gate(study, 4, passed=True)
+    source = measure.ROOT / "cpp/fast/src/network.cpp"
+    source.write_text("// another pricer\n")
+    refused(r"network\.cpp changed since gate 1")
+    source.write_text("// the pricer\n")
+    manifest = measure.ROOT / study["dataset_folder"] / "manifest.json"
+    content = manifest.read_text()
+    manifest.write_text('{"files": {}}')
+    refused("does not hold the frozen dataset")
+    manifest.unlink()
+    refused("the dataset is not in")
+    manifest.write_text(content)
     models.write_test_model("whole_boundary", measure.CHOSEN)
-    with pytest.raises(ValueError, match="not the chosen one"):
-        measure.use_holdout(study, PretendPrograms(), "a commit", "holdout_2", None)
-    assert not find_entries(record_of(study), "holdout")
+    refused("not the chosen one")
+
+
+def test_a_gate_belongs_to_a_commit_that_can_be_compared(study: dict) -> None:
+    first = head(measure.ROOT)
+    assert measure.changed_since(first) == []
+    (measure.ROOT / "cpp/fast/src/network.cpp").write_text("// another pricer\n")
+    assert measure.changed_since(first) == ["cpp/fast/src/network.cpp"]
+    with pytest.raises(ValueError, match="is not here"):
+        measure.changed_since("0" * 40)
 
 
 def test_the_first_holdout_is_logged_and_can_be_used_again(study: dict) -> None:
@@ -253,12 +302,14 @@ def test_the_first_holdout_is_logged_and_can_be_used_again(study: dict) -> None:
 @pytest.fixture
 def ready(study: dict, monkeypatch: pytest.MonkeyPatch) -> dict:
     """The same study after gate 6, with an owner at the terminal who types FINAL."""
-    assert choose_and_use_holdout(study, PretendPrograms())
+    measure.choose(study, "a commit")
+    assert use_second_holdout(study, PretendPrograms())
     commit_all(evaluation.ROOT, "gate 6")
     run_git(evaluation.ROOT, "push", "--quiet")
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr("builtins.input", lambda text: "FINAL")
     monkeypatch.setattr(evaluation, "REHEARSAL_CONTRACTS", 24)
+    monkeypatch.setattr(evaluation, "WAITS", (0.0,))
     return study
 
 
@@ -276,9 +327,12 @@ def opened(ready: dict, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     return found
 
 
+def evaluate(study: dict, programs: PretendPrograms | None = None) -> bool:
+    return evaluation.final(study, programs or PretendPrograms(), evaluation.CHOSEN)
+
+
 def test_the_final_evaluation_from_start_to_end(ready: dict, opened: list[bool]) -> None:
-    programs = PretendPrograms()
-    assert evaluation.final(ready, programs, evaluation.CHOSEN)
+    assert evaluate(ready)
     assert opened == [True]
     record = record_of(ready)
     events = [entry["event"] for entry in read_record(record)[-3:]]
@@ -290,14 +344,9 @@ def test_the_final_evaluation_from_start_to_end(ready: dict, opened: list[bool])
     end = read_record(record)[-1]
     assert end["report_sha256"] == hashlib.sha256(content).hexdigest()
     report = json.loads(content)
-    count = report["contracts"]
-    assert count == sum(
-        files["rows"]
-        for name, files in json.loads((evaluation.ROOT / "docs/manifest.json").read_text())[
-            "files"
-        ].items()
-        if name.startswith("final")
-    )
+    files = json.loads((evaluation.ROOT / ready["dataset_manifest"]).read_text())["files"]
+    count = sum(file["rows"] for name, file in files.items() if name.startswith("final"))
+    assert report["contracts"] == count
     assert set(report["all"]) >= {
         "network against reference",
         "network against labels",
@@ -312,18 +361,22 @@ def test_the_final_evaluation_from_start_to_end(ready: dict, opened: list[bool])
     assert rivals[Pricer("Vectorized tree", "64")]["contracts"] == count // 2
     assert rivals[Pricer("ALO", "5/2/8/16")]["network_price_rmse"] == pytest.approx(1e-6)
 
-    with pytest.raises(ValueError, match="already started"):
-        evaluation.final(ready, programs, evaluation.CHOSEN)
+    # The same command shows the same result. It opens, prices, and records nothing.
+    programs, before = PretendPrograms(), record.read_bytes()
+    assert evaluate(ready, programs)
     assert opened == [True]
+    assert programs.priced == []
+    assert record.read_bytes() == before
+    assert evaluation.REPORT.read_bytes() == content
 
 
-def test_a_network_that_is_not_accurate_enough_fails(ready: dict, opened: list[bool]) -> None:
+def test_a_network_that_is_not_accurate_enough_fails(ready: dict) -> None:
     class Worse(PretendPrograms):
         def price(self, method: str, setting: object, rows: np.ndarray, **more: bool) -> np.ndarray:
             self.error = 4e-6 if on_github(ready, "final_started") else 1e-6
             return super().price(method, setting, rows, **more)
 
-    assert not evaluation.final(ready, Worse(), evaluation.CHOSEN)
+    assert not evaluate(ready, Worse())
     gate = find_entries(record_of(ready), "gate", gate=7)[0]
     assert not gate["passed"]
     assert not gate["checks"]["price_rmse"]["passed"]
@@ -334,7 +387,7 @@ def refused(study: dict, opened: list[bool], match: str) -> None:
     """The evaluation stops before it opens the final set or records anything."""
     before = record_of(study).read_bytes()
     with pytest.raises((ValueError, evaluation.GitError), match=match):
-        evaluation.final(study, PretendPrograms(), evaluation.CHOSEN)
+        evaluate(study)
     assert record_of(study).read_bytes() == before
     assert opened == []
 
@@ -349,34 +402,11 @@ def test_the_final_set_stays_closed_without_a_person(
     refused(ready, opened, "stays closed")
 
 
-def test_the_final_set_stays_closed_if_the_start_cannot_be_pushed(
-    ready: dict, opened: list[bool], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    push = evaluation.Repository._push
-
-    def fail(repository: evaluation.Repository, *options: str) -> None:
-        if "--dry-run" not in options:
-            raise evaluation.GitError("no network")
-        push(repository, *options)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(evaluation.Repository, "_push", fail)
-        refused(ready, opened, "no network")
-    assert not run_git(evaluation.ROOT, "status", "--porcelain")
-    # So it can still be started later.
-    assert evaluation.final(ready, PretendPrograms(), evaluation.CHOSEN)
-    assert opened == [True]
-
-
 @pytest.mark.parametrize("gate", [1, 2, 3, 4, 5, 6])
 def test_the_final_set_stays_closed_if_a_gate_failed_later(
     gate: int, ready: dict, opened: list[bool]
 ) -> None:
-    choice = find_entries(record_of(ready), "choice")[0]
-    entry = {"gate": gate, "passed": False, "config_sha256": ready["sha256"]}
-    if gate > 1:
-        entry["model_sha256"] = choice["model_sha256"]
-    add_entry(record_of(ready), "gate", entry)
+    add_gate(ready, gate, passed=False)
     commit_all(evaluation.ROOT, "a new result")
     run_git(evaluation.ROOT, "push", "--quiet")
     refused(ready, opened, f"gate {gate} has not passed")
@@ -389,6 +419,10 @@ def test_the_final_set_stays_closed_for_a_changed_clone(ready: dict, opened: lis
     commit_all(clone, "a local commit")
     refused(ready, opened, "differ")
     run_git(clone, "push", "--quiet")
+    (clone / "cpp/fast/src/network.cpp").write_text("// another pricer\n")
+    commit_all(clone, "another pricer")
+    run_git(clone, "push", "--quiet")
+    refused(ready, opened, "changed since gate 1")
     models.write_test_model("whole_boundary", evaluation.CHOSEN)
     commit_all(clone, "another model")
     run_git(clone, "push", "--quiet")
@@ -403,32 +437,179 @@ def test_the_final_set_stays_closed_for_another_dataset(ready: dict, opened: lis
     refused(ready, opened, "does not hold the frozen dataset")
 
 
-def test_a_final_file_that_changed_is_noticed(ready: dict) -> None:
-    dataset = evaluation.ROOT / ready["dataset_folder"]
-    path = dataset / "final/1.npy"
-    path.write_bytes(path.read_bytes()[:-1] + b"x")
-    with pytest.raises(ValueError, match="not the frozen file"):
-        evaluation.read_final(dataset, evaluation.ROOT / ready["dataset_manifest"])
-
-
-def test_results_survive_a_failed_push(
-    ready: dict, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_nobody_can_start_again_in_another_clone_or_branch(
+    ready: dict, opened: list[bool], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    clone = evaluation.ROOT
+    run_git(clone, "push", "--quiet", "origin", "HEAD:refs/heads/other")
+    assert evaluate(ready)
+    del opened[:]
+    # Another machine has the start in its record but not the files that the evaluation left behind.
+    state = clone / ready["output"] / "final/run/start.json"
+    state.rename(tmp_path / "start.json")
+    refused(ready, opened, "works only once")
+    # The other branch does not have it at all.
+    run_git(clone, "fetch", "--quiet")
+    run_git(clone, "checkout", "--quiet", "-b", "other", "--track", "origin/other")
+    assert not find_entries(record_of(ready), "final_started")
+    refused(ready, opened, "works only once")
+
+
+def fail_to_push(monkeypatch: pytest.MonkeyPatch, *, arrives: bool, after: int = 0) -> list[int]:
+    """From push number ``after`` on, pushing reports an error, although the commit may arrive."""
     push: Callable[..., None] = evaluation.Repository._push
+    count = [0]
 
     def fail(repository: evaluation.Repository, *options: str) -> None:
-        if find_entries(record_of(ready), "gate", gate=7):
-            raise evaluation.GitError("no network")
-        push(repository, *options)
+        if "--dry-run" in options:
+            return
+        count[0] += 1
+        if count[0] <= after:
+            push(repository, *options)
+            return
+        if arrives:
+            push(repository, *options)
+        raise evaluation.GitError("no connection")
 
     monkeypatch.setattr(evaluation.Repository, "_push", fail)
-    assert evaluation.final(ready, PretendPrograms(), evaluation.CHOSEN)
-    assert "git add docs/record.jsonl docs/final.json" in capsys.readouterr().out
+    return count
+
+
+def test_a_start_that_does_not_reach_github_opens_nothing(
+    ready: dict, opened: list[bool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as patch:
+        fail_to_push(patch, arrives=False)
+        with pytest.raises(evaluation.GitError, match="no connection"):
+            evaluate(ready)
+    assert opened == []
+    assert not on_github(ready, "final_started")
+    # The same command goes on from there. Nobody has to answer again.
+    monkeypatch.setattr("builtins.input", lambda text: 1 / 0)
+    assert evaluate(ready)
+    assert opened == [True]
+    assert len(find_entries(record_of(ready), "final_started")) == 1
+    assert on_github(ready, "final_finished")
+
+
+def test_an_error_after_a_push_that_arrived_changes_nothing(
+    ready: dict, opened: list[bool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    count = fail_to_push(monkeypatch, arrives=True)
+    assert evaluate(ready)
+    assert count == [3]
+    assert opened == [True]
+    assert on_github(ready, "final_finished")
+
+
+def test_results_survive_when_github_cannot_be_reached(
+    ready: dict, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with monkeypatch.context() as patch:
+        fail_to_push(patch, arrives=False, after=1)
+        with pytest.raises(evaluation.GitError, match="no connection"):
+            evaluate(ready)
+    assert "The verdict is only on this machine so far" in capsys.readouterr().out
     assert read_record(record_of(ready))[-1]["event"] == "final_finished"
-    assert on_github(ready, "final_started")
-    assert not on_github(ready, "gate") or not on_github(ready, "final_finished")
-    changed = run_git(evaluation.ROOT, "status", "--porcelain").splitlines()
-    assert len(changed) == 2
+    assert not on_github(ready, "final_finished")
+    # Somebody else pushes before the second try.
+    other = evaluation.ROOT.parent / "other"
+    run_git(evaluation.ROOT.parent, "clone", "--quiet", "github", str(other))
+    for name, value in (("user.name", "Test"), ("user.email", "test@example.com")):
+        run_git(other, "config", name, value)
+    (other / "docs/note.txt").write_text("new")
+    commit_all(other, "a note")
+    run_git(other, "push", "--quiet")
+    with pytest.raises(evaluation.GitError, match="push failed"):
+        evaluate(ready)
+    run_git(evaluation.ROOT, "pull", "--quiet", "--no-rebase", "--no-edit")
+    programs = PretendPrograms()
+    assert evaluate(ready, programs)
+    assert programs.priced == []
+    assert on_github(ready, "final_finished")
+
+
+def test_an_evaluation_that_stops_goes_on_later(
+    ready: dict, opened: list[bool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Stops(PretendPrograms):
+        """Somebody presses Ctrl-C while the tenth pricer after the start is at work."""
+
+        def price(self, method: str, setting: object, rows: np.ndarray, **more: bool) -> np.ndarray:
+            if len([line for line in self.priced if line[1] != 24 and line[1] != 12]) == 10:
+                raise KeyboardInterrupt
+            return super().price(method, setting, rows, **more)
+
+    with pytest.raises(KeyboardInterrupt):
+        evaluate(ready, Stops())
+    assert on_github(ready, "gate")
+    assert not find_entries(record_of(ready), "final_finished")
+    programs = PretendPrograms()
+    assert evaluate(ready, programs)
+    assert opened == [True]
+    assert "Network" not in {method for method, _, _ in programs.priced}
+    report = json.loads(evaluation.REPORT.read_bytes())
+    assert 0 < len(programs.priced) < len(report["rivals"]) == 48
+
+
+def test_a_missing_final_file_can_be_replaced(ready: dict, opened: list[bool]) -> None:
+    path = evaluation.ROOT / ready["dataset_folder"] / "final/1.npy"
+    content = path.read_bytes()
+    path.unlink()
+    with pytest.raises(FileNotFoundError):
+        evaluate(ready)
+    path.write_bytes(content[:-1] + b"x")
+    with pytest.raises(ValueError, match="not the frozen file"):
+        evaluate(ready)
+    assert not find_entries(record_of(ready), "gate", gate=7)
+    path.write_bytes(content)
+    assert evaluate(ready)
+    assert opened == [True, True, True]
+
+
+def test_a_changed_model_cannot_go_on(ready: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as patch:
+        fail_to_push(patch, arrives=False)
+        with pytest.raises(evaluation.GitError):
+            evaluate(ready)
+    models.write_test_model("whole_boundary", evaluation.CHOSEN)
+    with pytest.raises(ValueError, match="the model has changed"):
+        evaluate(ready)
+
+
+def test_a_pricer_that_breaks_is_listed(ready: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Breaks(PretendPrograms):
+        def price(self, method: str, setting: object, rows: np.ndarray, **more: bool) -> np.ndarray:
+            self.broken = "Existing PDE" if on_github(ready, "final_started") else ""
+            return super().price(method, setting, rows, **more)
+
+    with pytest.raises(ValueError, match="not every pricer works"):
+        evaluation.rehearse(ready, PretendPrograms(broken="QD+"), evaluation.CHOSEN, 24)
+    assert evaluate(ready, Breaks())
+    lines = json.loads(evaluation.REPORT.read_bytes())["rivals"]
+    assert len(lines) == 48
+    failed = {line["method"] for line in lines if "failed" in line}
+    assert failed == {"Existing PDE"}
+
+
+def test_the_command_says_what_to_do_after_an_error(
+    ready: dict, opened: list[bool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(evaluation, "Programs", lambda folder: PretendPrograms())
+    with monkeypatch.context() as patch:
+        patch.setattr("builtins.input", lambda text: "no")
+        with pytest.raises(SystemExit) as end:
+            evaluation.main(["--final"])
+    assert "stays closed" in str(end.value)
+    assert evaluation.GO_ON not in str(end.value)
+    with monkeypatch.context() as patch:
+        fail_to_push(patch, arrives=False)
+        with pytest.raises(SystemExit) as end:
+            evaluation.main(["--final"])
+    assert evaluation.GO_ON in str(end.value)
+    evaluation.main(["--final"])
+    evaluation.main(["--rehearse"])
+    assert opened == [True]
 
 
 def test_slow_pricers_report_their_progress(capsys: pytest.CaptureFixture[str]) -> None:
@@ -441,7 +622,24 @@ def test_slow_pricers_report_their_progress(capsys: pytest.CaptureFixture[str]) 
     line = evaluation.evaluate_rival(programs, pricer, ns, rows, network, network)
     assert [greeks for _, _, greeks in programs.priced] == [False] * 3
     assert "Existing PDE 200x100: 3 of 3" in capsys.readouterr().out
-    assert line["contracts"] == len(rows)
+    assert (line["contracts"], line["gave_no_number"]) == (len(rows), 0)
+    assert line["errors"]["price"]["largest"] == 0.0
+
+
+def test_a_missing_number_is_counted() -> None:
+    rows = models.random_contracts(10, seed=50)
+    rows = labelled(rows, network_greeks(models.random_network(FORM, seed=3), rows))
+
+    class Incomplete(PretendPrograms):
+        def price(self, method: str, setting: object, rows: np.ndarray, **more: bool) -> np.ndarray:
+            results = super().price(method, setting, rows, **more)
+            results[3, 0] = np.nan
+            return results
+
+    exact = np.concatenate((measure.labels_of(rows), np.ones((len(rows), 1))), axis=1)
+    pricer = Pricer("Existing PDE", "50x25")
+    line = evaluation.evaluate_rival(Incomplete(), pricer, 1e3, rows, exact, exact)
+    assert (line["contracts"], line["gave_no_number"]) == (len(rows) - 1, 1)
     assert line["errors"]["price"]["largest"] == 0.0
 
 
