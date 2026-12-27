@@ -243,6 +243,11 @@ spec's completion report has all commands.
 completion report of task 10A has the command that rebuilds it in about four minutes
 and compares every file with the frozen manifest.
 
+**Noted for step 3.** The project owner wants MLflow there, as a dashboard for comparing
+training runs beside the record of attempts. `pyproject.toml` is locked, so MLflow has to be
+installed separately. That comparison also needs another rival: a small table for one stock
+with known dividends, filled again every day.
+
 **A trap.** Many source files, including the root `CMakeLists.txt`,
 `pyproject.toml`, the pricing engines, and the Python bindings, are locked by
 checksum, so new C++ goes in `cpp/fast/`.
