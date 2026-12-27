@@ -97,6 +97,7 @@ cd "$(dirname "$0")/.." || exit 1
 if [ -z "${LOGGED:-}" ]; then
     export LOGGED=yes
     mkdir -p "$RESULTS"
+    command -v ufw >/dev/null && ufw allow "$PORT/tcp" # the image may have a firewall
     python3 -m http.server "$PORT" --directory "$RESULTS" >/dev/null 2>&1 &
     exec > >(tee -a "$RESULTS/log.txt") 2>&1
 fi
