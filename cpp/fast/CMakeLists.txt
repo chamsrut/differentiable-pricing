@@ -44,6 +44,14 @@ set(DP_FAST_NATIVE_FLAGS -march=native)
 set(DP_FAST_PORTABLE_FLAGS -march=x86-64-v3 -ffp-contract=off)
 target_compile_options(dp_core PRIVATE ${DP_FAST_NATIVE_FLAGS})
 
+# A cloud machine can come back with another processor and with the old build folder. The old programs
+# would then be slow, or would not run at all. So a digest of what "native" means to the compiler
+# here is a part of the flags, and when it changes, everything is compiled again.
+execute_process(COMMAND ${CMAKE_CXX_COMPILER} -march=native "-###" -E -x c++ /dev/null
+                OUTPUT_QUIET ERROR_VARIABLE DP_FAST_PROCESSOR)
+string(MD5 DP_FAST_PROCESSOR "${DP_FAST_PROCESSOR}")
+target_compile_definitions(dp_core PRIVATE DP_FAST_PROCESSOR="${DP_FAST_PROCESSOR}")
+
 # The speed of a short loop can depend on the address where it starts, and any change to the code can
 # move it. So the loops of the trees always start at a multiple of 64 bytes.
 set(DP_FAST_TREE_FLAGS -falign-loops=64)
@@ -57,6 +65,7 @@ function(dp_fast_library name)
     target_compile_options(${name} PUBLIC ${ARGN} PRIVATE ${DP_FAST_WARNINGS})
 endfunction()
 dp_fast_library(dp_fast ${DP_FAST_NATIVE_FLAGS})
+target_compile_definitions(dp_fast PUBLIC DP_FAST_PROCESSOR="${DP_FAST_PROCESSOR}")
 dp_fast_library(dp_fast_portable ${DP_FAST_PORTABLE_FLAGS})
 target_compile_definitions(dp_fast_portable PUBLIC DP_FAST_PORTABLE)
 

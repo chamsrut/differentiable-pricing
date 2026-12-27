@@ -8,6 +8,9 @@ only if its errors on the same contracts are no larger than those of the network
 improvement that the network's pricer has, and a search over its four settings looks for the fastest
 one. All errors are against the reference. This takes about 20 minutes, and every network gets an
 entry in the record of task 10B.
+
+The limits were set for the processor model of task 10A. On another one, the comparison is saved and
+shown, but it does not count as gate 4, and nothing is recorded.
 """
 
 from __future__ import annotations
@@ -118,6 +121,11 @@ def baselines() -> dict[Pricer, float]:
         Pricer(line["method"], line["setting"]): line["one_with_greeks_ns"]["median"]
         for line in lines
     }
+
+
+def limits_hold_here() -> bool:
+    """Whether this is the processor model of task 10A, for which the limits were set."""
+    return bool(cpu_model() == json.loads(BASELINES.read_text())["cpu"])
 
 
 # --- Contracts ------------------------------------------------------------------------------------
@@ -533,6 +541,9 @@ def main(arguments: list[str] | None = None) -> None:
             sys.exit(f"the model file of attempt {attempt} is not the one in the record")
         networks[Pricer("Network", str(attempt_folder(config, attempt) / "model"))] = attempt
         seconds[attempt] = found[-1]["seconds"]
+    counts = limits_hold_here()
+    if not counts:
+        print("not the processor model of task 10A, so nothing here counts as gate 4", flush=True)
     report, verdicts = compare(config, programs, list(networks), improved_alo(), baselines())
     for network, attempt in networks.items():
         for title, rivals in verdicts[network]["rivals"].items():
@@ -566,10 +577,12 @@ def main(arguments: list[str] | None = None) -> None:
     )
     path = output / f"speed-{digest(content)[:12]}.json"
     write_file(path, content)
-    all_passed = True
+    all_passed = counts
     for network, attempt in networks.items():
         verdict = verdicts[network]
         print_checks(verdict["checks"])
+        if not counts:
+            continue
         about = {
             **about_network(config, attempt),
             "compared_with": [other for other in attempts if other != attempt],

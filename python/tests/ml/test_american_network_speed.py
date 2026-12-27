@@ -386,6 +386,17 @@ def test_every_network_gets_an_entry_from_the_same_comparison(
             speed.main(attempts)
         assert problem in str(end.value)
     assert record.read_bytes() == before
+    # The limits were set for one processor model. Elsewhere, the comparison does not count.
+    monkeypatch.setattr(speed, "cpu_model", lambda: "another one")
+    with pytest.raises(SystemExit) as end:
+        speed.main(["2", "1"])
+    assert end.value.code == 1 and record.read_bytes() == before
+    assert "nothing here counts as gate 4" in capsys.readouterr().out
+    (elsewhere,) = tmp_path.glob("speed-*.json")
+    assert json.loads(elsewhere.read_bytes())["cpu"] == "another one"
+
+    processor = json.loads(speed.BASELINES.read_text())["cpu"]
+    monkeypatch.setattr(speed, "cpu_model", lambda: processor)
     with pytest.raises(SystemExit) as end:
         speed.main(["2", "1"])
     assert end.value.code == 1  # the stand-in is too slow with delta and vega

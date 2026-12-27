@@ -468,7 +468,8 @@ command was `python3 scripts/check_american_labels.py`.
 - **Speed.** The errors behind "equal error" are measured against the reference, on the
   contracts that are timed. The list near the boundary has 100,000 contracts, like the
   random one. The comparison stops without a result if other programs use more than 3% of
-  the machine at any time.
+  the machine at any time. On another processor model than that of step 1, it is saved but
+  does not count.
   With delta and vega, the report also names the fastest ALO whose price error alone is
   equal. Otherwise a slightly larger error in vega could hide a rival that is as good in
   practice. This is not a part of gate 4.
