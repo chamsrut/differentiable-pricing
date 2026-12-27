@@ -194,6 +194,10 @@ class Workshop:
             trainer.generator.set_state(generator)
         if trainer.state.seconds < seconds:
             trainer.run(report, lambda state: save_state(path, state))
+            # The last step ended a little before the time was over. Without this, a run that
+            # continues would add one more step.
+            trainer.state.seconds = max(trainer.state.seconds, seconds)
+            save_state(path, trainer.state)
         return trainer.state
 
     def once(self, name: str, make: Callable[[], dict[str, Any]]) -> dict[str, Any]:

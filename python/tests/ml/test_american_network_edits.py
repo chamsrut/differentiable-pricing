@@ -8,11 +8,13 @@ import json
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import american_network_models as models
 import numpy as np
 import pytest
 import torch
+from differentiable_pricing.ml import american_network_training as training_module
 from differentiable_pricing.ml.american_network import FORMS, Network, network_greeks
 from differentiable_pricing.ml.american_network_data import can_exercise_early
 from differentiable_pricing.ml.american_network_edits import (
@@ -286,6 +288,17 @@ class PretendPrograms:
         return np.concatenate((results, np.ones((len(rows), 1))), axis=1)
 
 
+def small_training() -> dict:
+    """The settings of the configuration, but for a few contracts and six seconds."""
+    return {
+        **measure.load_config()["training"],
+        "hours": 6.0 / 3600.0,
+        "contracts": 200,
+        "trial_contracts": 100,
+        "fewest_curvature_contracts": 100,
+    }
+
+
 @pytest.fixture
 def small_study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     """Two finished attempts, the second with a smaller network, and their data."""
@@ -294,13 +307,7 @@ def small_study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
         **config,
         "record": str(tmp_path / "record.jsonl"),
         "output": str(tmp_path / "output"),
-        "training": {
-            **config["training"],
-            "hours": 6.0 / 3600.0,
-            "contracts": 200,
-            "trial_contracts": 100,
-            "fewest_curvature_contracts": 100,
-        },
+        "training": small_training(),
     }
     record = tmp_path / "record.jsonl"
     rows = models.random_contracts(20, seed=8)
@@ -402,6 +409,36 @@ def test_a_stopped_edit_continues_and_cannot_change(
     assert {path.name: path.read_bytes() for path in folder.glob("*.pt")} == saved
     events = [entry["event"] for entry in read_record(Path(small_study["record"]))[-3:]]
     assert events == ["attempt_started", "attempt_continued", "attempt_finished"]
+
+
+def test_a_training_that_is_over_stays_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    network, examples = trained(FORMS[0])
+    config = {"limits": measure.load_config()["limits"], "training": small_training()}
+    workshop = script.Workshop(config, FORMS[0], examples, examples, len(examples), 1, tmp_path)
+    now = [0.0]
+    steps = []
+    save, step = script.save_state, script.Trainer.second_order_step
+
+    def slow_save(path: Path, state: State) -> None:
+        save(path, state)
+        now[0] += 0.5
+
+    def slow_step(trainer: script.Trainer) -> dict:
+        steps.append(trainer.state.step)
+        now[0] += 1.0
+        return step(trainer)
+
+    monkeypatch.setattr(training_module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(script, "save_state", slow_save)
+    monkeypatch.setattr(script.Trainer, "second_order_step", slow_step)
+    # The second step ends after 2.5 seconds, and the time is over while its state is saved.
+    first = workshop.train("trained", network, 2.8)
+    saved = (tmp_path / "trained.pt").read_bytes()
+    again = workshop.train("trained", network, 2.8)
+    assert len(steps) == 2 and len(first.history) == len(again.history) == 2
+    assert (tmp_path / "trained.pt").read_bytes() == saved
 
 
 def test_an_edit_can_stop_during_any_training(
