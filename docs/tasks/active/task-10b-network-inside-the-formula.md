@@ -445,5 +445,24 @@ command was `python3 scripts/check_american_labels.py`.
 |---|---|
 | Gate 1 | `python3 scripts/measure_american_network.py formula` |
 | Attempts 1 to 4 | `python3 scripts/train_american_network.py ATTEMPT` |
+| Attempts 5 to 8 | The same with `--form`, `--hidden`, and `--reason` |
+| Attempts 9 to 12 | `python3 scripts/edit_american_network.py ATTEMPT KIND --parent P --reason "..."` |
 | Gates 2 and 3 of an attempt | `python3 scripts/measure_american_network.py accuracy ATTEMPT` |
 | Gate 5 of an attempt | `python3 scripts/measure_american_network.py shape ATTEMPT` |
+| Gate 4 of all good attempts together | `python3 scripts/benchmark_american_network.py ATTEMPT...` |
+| A check on the first holdout | `python3 scripts/measure_american_network.py holdout_1 ATTEMPT` |
+| The choice | `python3 scripts/measure_american_network.py choose` |
+| Gate 6 | `python3 scripts/measure_american_network.py holdout_2` |
+| Gate 7, only by the project owner | `python3 scripts/evaluate_american_network.py --final` |
+
+**Details that the plan left open.** They were settled before any of these results existed.
+
+- **Weight edits.** Solving the last layer takes minutes. Its rival is the same network with
+  as many minutes of ordinary training. Removing neurons gets half the time of a training
+  run. Its rival gets the other half, and it is the network that had the smaller size from
+  the start. So both have the same size and the same training time behind them.
+- **Speed.** The errors behind "equal error" are measured against the reference, on the
+  contracts that are timed. The list near the boundary has 100,000 contracts, like the
+  random one.
+- **Choice.** "Within 10%" counts from the fastest network. The times are those of one
+  price alone, on random contracts, from one run that times all networks together.
