@@ -219,10 +219,15 @@ authoritative for them.
 
 **Task 10B, in the order of its run protocol.** The project owner approved
 [its settings](tasks/active/task-10b-network-inside-the-formula.md) before any network was
-trained (DEC-055), so they no longer change. The two label checks passed, and the pricer
-in C++, its rivals, and the training code exist. Next come gate 1 and attempts 1 and 2. If
-neither of those is accurate enough, the task stops and reports. The spec's completion
-report has the commands, and `american-network-attempts.jsonl` lists what was run.
+trained (DEC-055), so they no longer change. The two label checks and gate 1 passed.
+Attempt 1, the smallest network, met every error limit, so the early stop cannot apply
+any more. The other attempts run one after another. After them come the shape checks, the
+speed comparison, the choice of one network, and the second holdout. Then the project
+owner starts the final evaluation, which no agent may do.
+
+[The record of attempts](american-network-attempts.jsonl) says what was run and what came
+out. An attempt that started but did not finish may start again with the same command. The
+spec's completion report has all commands.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes

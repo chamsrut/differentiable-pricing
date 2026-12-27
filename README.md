@@ -276,7 +276,7 @@ Its error is fixed too, so it cannot be lowered by spending more time per price.
 | American neural-pricer feasibility pilot (task 9G) | **Complete — negative.** `validation_gates_failed` / `failure_to_learn`; final partition unconsumed |
 | Adaptive development loop (task 9H) | Archived exploratory; not a project result |
 | Roadmap step 1: fair C++ baselines and a data generator (task 10A) | **Complete** — results frozen, training labels accepted independently |
-| Roadmap step 2: a small network inside ALO's formula (task 10B) | In progress — settings approved, no result yet |
+| Roadmap step 2: a small network inside ALO's formula (task 10B) | In progress — the first network meets every error limit; its speed is not measured yet |
 | Roadmap steps 3–5: cash dividends, real quotes, volatility surface | Not started |
 | Deterministic artifact export, native C++ inference | Not implemented |
 | Swaption stages 3–4 | Not started |
