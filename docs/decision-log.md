@@ -1662,3 +1662,19 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
   [project-state.md](project-state.md), DEC-050, DEC-053, DEC-054
+
+### DEC-056 — The model files of all attempts of task 10B are committed
+
+- **Status:** Active
+- **Context:** The plan of task 10B commits only the chosen model. The models of all other
+  attempts existed on one cloud machine, which can be lost at any time. The speed limits
+  count only on the processor model of step 1, and that machine no longer has it.
+- **Decision:** The project owner approved pushing the model files of all attempts to the
+  working branch. They are under 100 kB each and lie in
+  `cpp/fast/models/american-network-v1-attempts/`.
+- **Consequences:** Losing the machine no longer costs a finished attempt, and the speed
+  comparison can run elsewhere. A test checks that the files are those of the record.
+  Datasets, saved training states, and raw logs are still never committed.
+- **Authoritative links:**
+  [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
+  [project-state.md](project-state.md), DEC-055

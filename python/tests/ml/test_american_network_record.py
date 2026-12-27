@@ -23,6 +23,7 @@ from differentiable_pricing.ml.american_network_data import (
     PartitionError,
     read_partition,
 )
+from differentiable_pricing.ml.american_network_file import read_network
 from differentiable_pricing.ml.american_network_record import (
     AlreadyRecordedError,
     RecordError,
@@ -138,6 +139,17 @@ def test_the_record_in_the_repository_is_intact() -> None:
     assert len(started) == len(set(started)) <= 12
     second_holdout = [entry for entry in entries if entry.get("partition") == "holdout_2"]
     assert len(second_holdout) <= 1
+
+
+def test_the_committed_models_are_those_of_the_record() -> None:
+    finished = find_entries(ROOT / measure.load_config()["record"], "attempt_finished")
+    digests = {entry["attempt"]: entry["model_sha256"] for entry in finished}
+    folders = list((ROOT / "cpp/fast/models/american-network-v1-attempts").iterdir())
+    assert folders
+    for folder in folders:
+        manifest = (folder / "model/manifest.txt").read_bytes()
+        assert hashlib.sha256(manifest).hexdigest() == digests[int(folder.name[-2:])]
+        read_network(folder / "model")  # refuses weights that do not belong to the manifest
 
 
 # --- The data -------------------------------------------------------------------------------------

@@ -403,6 +403,15 @@ Codespaces terminal.
 - **Committed:** code, configurations, the record of attempts, the chosen model file if it
   is under 1 MB, and a compact report with its chart. A script freezes the report after
   the project owner has reviewed it.
+- **Committed since attempt 3**, as the project owner approved later (DEC-056): the model
+  files of all attempts, under 100 kB each. On another machine, these commands put them
+  where the scripts expect them:
+
+  ```bash
+  mkdir -p artifacts/american-network-v1
+  cp -r cpp/fast/models/american-network-v1-attempts/. artifacts/american-network-v1/
+  ```
+
 - **Never committed:** datasets, saved training states, and raw logs. They stay under the
   ignored `artifacts/` and `data/` trees.
 
