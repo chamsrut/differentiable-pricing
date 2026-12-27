@@ -6,10 +6,11 @@
     python3 scripts/freeze_american_network_results.py --check
 
 Everything comes from committed files: the record of task 10B, the speed comparison behind the
-choice, the report of the final evaluation, and the chosen model. --draft writes the summary and the
-chart to another folder, for a review. It also works before the final evaluation. --freeze writes
-them to docs/. Use it only after a human has reviewed a draft. --check, which CI runs, makes both
-again and compares. Nothing is measured, and no dataset is read.
+choice, the same comparison on another machine, the report of the final evaluation, and the chosen
+model. --draft writes the summary and the chart to another folder, for a review. It also works
+before the final evaluation. --freeze writes them to docs/. Use it only after a human has reviewed a
+draft. --check, which CI runs, makes both again and compares. Nothing is measured, and no dataset is
+read.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from generate_american_dataset import ROOT, digest, write
 CONFIG: Final = "configs/american_network_v1.toml"
 RECORD: Final = "docs/american-network-attempts.jsonl"
 SPEED: Final = "docs/american-network-speed.json"
+SPEED_ELSEWHERE: Final = "docs/american-network-speed-elsewhere.json"
 FINAL: Final = "docs/american-network-final-evaluation.json"
 MODEL: Final = "cpp/fast/models/american-network-v1"
 RESULTS: Final = "docs/results/american_network_results_v1.json"
@@ -63,12 +65,16 @@ class Sources:
         self.record = [json.loads(line) for line in self._read(RECORD).splitlines()]
         self.speed = json.loads(self._read(SPEED))
         self.model_sha256 = digest(self._read(f"{MODEL}/manifest.txt"))
-        self.final = json.loads(self._read(FINAL)) if (root / FINAL).exists() else None
+        self.elsewhere = self._read_if_there(SPEED_ELSEWHERE)
+        self.final = self._read_if_there(FINAL)
 
     def _read(self, name: str) -> bytes:
         content = (self.root / name).read_bytes()
         self.digests[name] = digest(content)
         return content
+
+    def _read_if_there(self, name: str) -> dict[str, Any] | None:
+        return json.loads(self._read(name)) if (self.root / name).exists() else None
 
     def entries(self, event: str, **values: Any) -> list[dict[str, Any]]:
         return [
@@ -99,6 +105,17 @@ def mix_ups(sources: Sources) -> list[str]:
         if "config_sha256" in entry
     ):
         found.append("something was measured with another configuration")
+    if sources.elsewhere is not None:
+        about = [
+            (
+                speed["config_sha256"],
+                speed["contracts"],
+                [network["attempt"] for network in speed["networks"]],
+            )
+            for speed in (sources.speed, sources.elsewhere)
+        ]
+        if about[0] != about[1]:
+            found.append("the comparison on another machine is about something else")
     if sources.final is not None:
         end = sources.entries("final_finished")
         if len(end) != 1 or end[0]["report_sha256"] != sources.digests[FINAL]:
@@ -215,6 +232,24 @@ def complexity(speed: Mapping[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
+def about_speed(speed: Mapping[str, Any], attempt: int) -> dict[str, Any]:
+    """A machine, and what a comparison on it says about one network."""
+    network = next(line for line in speed["networks"] if line["attempt"] == attempt)
+    own = next(
+        pricer
+        for pricer in speed["pricers"]
+        if (pricer["method"], pricer["setting"]) == ("Network", f"attempt {attempt}")
+    )
+    return {
+        "machine": {"cpu": speed["cpu"], "cores": speed["cores"], **speed["machine"]},
+        "network": own,
+        "rivals": network["rivals"],
+        "tables_as_good": network["tables_as_good"],
+        "outside_the_trained_range": network["outside_the_trained_range"],
+        "all_cores": speed["all_cores"],
+    }
+
+
 def summarize(sources: Sources) -> dict[str, Any]:
     choice = sources.entries("choice")[0]
     number, model = choice["attempt"], choice["model_sha256"]
@@ -227,13 +262,8 @@ def summarize(sources: Sources) -> dict[str, Any]:
             found = {name: result[name] for name in ("gate", "passed", "utc", "commit", "checks")}
             gates.append({**found, "times_measured": times})
     passed = [line["gate"] for line in gates if line["passed"]]
-    network = next(line for line in sources.speed["networks"] if line["attempt"] == number)
-    own = next(
-        pricer
-        for pricer in sources.speed["pricers"]
-        if (pricer["method"], pricer["setting"]) == ("Network", f"attempt {number}")
-    )
-    error, ns = price_and_time(own)
+    speed = about_speed(sources.speed, number)
+    error, ns = price_and_time(speed["network"])
     return {
         "sources": sources.digests,
         "outcome": (
@@ -243,11 +273,10 @@ def summarize(sources: Sources) -> dict[str, Any]:
         "gates": gates,
         "attempts": attempts(sources),
         "weight_edits": weight_edits(sources),
-        "machine": {"cpu": sources.speed["cpu"], **sources.speed["machine"]},
-        "network": own,
-        "rivals": network["rivals"],
-        "tables_as_good": network["tables_as_good"],
-        "outside_the_trained_range": network["outside_the_trained_range"],
+        **speed,
+        "on_another_machine": (
+            None if sources.elsewhere is None else about_speed(sources.elsewhere, number)
+        ),
         "meets_the_limits_of_the_roadmap": {
             "price_rmse": error <= ROADMAP_LIMITS["price_rmse"],
             "ns": ns <= ROADMAP_LIMITS["ns"],

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import subprocess
 import sys
 from pathlib import Path
 
@@ -257,6 +258,10 @@ class PretendPrograms:
         return self.price(*pricer, rows)
 
     def output(self, name: str, arguments: list, rows: np.ndarray) -> bytes:
+        if name == "dp_all_cores":
+            pairs = zip(arguments[2::2], arguments[3::2], strict=True)
+            lines = [{**Pricer(*pair)._asdict(), "prices_per_second": len(rows)} for pair in pairs]
+            return "\n".join(map(json.dumps, lines)).encode()
         _, _, calls, *names = arguments
         pricers = [Pricer(*pair) for pair in zip(names[::2], names[1::2], strict=True)]
         self.timed.append((pricers, len(rows), calls))
@@ -298,6 +303,17 @@ def test_the_whole_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
     }
     assert verdict["rivals"]["random: price"]["ALO"]["times_the_network"] == 2.5
     assert verdict["outside_the_trained_range"]["contracts"] == 200
+    # At the end, all cores at once: the network, the tables, and the closest settings of ALO, here
+    # one for the price and another one with delta and vega.
+    together = {Pricer(line["method"], line["setting"]): line for line in report["all_cores"]}
+    closest = {
+        Pricer(
+            verdict["rivals"][title]["ALO"]["method"], verdict["rivals"][title]["ALO"]["setting"]
+        )
+        for title in ("random: price", "random: price, delta, and vega")
+    }
+    assert len(closest) == 2 and set(together) == {NETWORK, *speed.TABLES, *closest}
+    assert together[NETWORK]["prices_per_second"] == 400  # it got the random contracts
     json.dumps(measure.writable({"report": report, "verdict": verdict}), allow_nan=False)
 
 
@@ -309,15 +325,45 @@ def test_times_count_only_on_a_quiet_machine(monkeypatch: pytest.MonkeyPatch) ->
     for idle, used_here in ((0.96, 0.0), (0.71, 1.0)):
         with pytest.raises(RuntimeError, match="something else was running"):
             speed.require_quiet(idle, used_here)
+    # A large machine needs a little more for itself.
+    monkeypatch.setattr(speed.os, "cpu_count", lambda: 360)
+    assert speed.require_quiet(1.0 - 1.3 / 360, 1.0) == 1.0 - 1.3 / 360
+    with pytest.raises(RuntimeError, match=r"something else was running on 0\.45 cores"):
+        speed.require_quiet(1.0 - 1.45 / 360, 1.0)
 
+    monkeypatch.setattr(speed.os, "cpu_count", lambda: 4)
     monkeypatch.setattr(speed, "QUIET_SECONDS", 0.0)
-    for quiet in range(4):  # before the first timing, and during each of three others
-        shares = iter([*[1.0, 0.75, 0.75, 0.75][:quiet], 0.6])
+    for quiet in range(5):  # at the start, before the first timing, and during each of the others
+        shares = iter([*[1.0, 1.0, 0.75, 0.75, 0.75][:quiet], 0.6])
         monkeypatch.setattr(speed.IdleShare, "__call__", lambda share, left=shares: next(left))
         programs = PretendPrograms()
         with pytest.raises(RuntimeError, match="something else was running"):
             speed.compare(small_config(400), programs, [NETWORK], speed.improved_alo()[:1], {})
-        assert len(programs.timed) == (0 if quiet == 0 else quiet + 1)
+        assert len(programs.timed) == (0 if quiet < 2 else quiet)
+
+
+def test_the_comparison_does_not_need_all_cores(capsys: pytest.CaptureFixture[str]) -> None:
+    class Broken(PretendPrograms):
+        def output(self, name: str, arguments: list, rows: np.ndarray) -> bytes:
+            raise subprocess.CalledProcessError(1, name)
+
+    assert speed.time_all_cores(Broken(), [NETWORK], models.random_contracts(2, seed=34)) == []
+    assert "no result for all cores at once" in capsys.readouterr().out
+
+
+def test_the_limits_hold_on_one_type_of_machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert speed.processor()["model name"]
+    rented = {"vendor_id": "AuthenticAMD", "cpu family": "26", "model name": "any"}
+    for cores, about, holds in (
+        (360, rented, True),
+        (4, rented, False),
+        (360, {**rented, "cpu family": "25"}, False),
+        (360, {**rented, "vendor_id": "GenuineIntel"}, False),
+        (360, {}, False),
+    ):
+        monkeypatch.setattr(speed.os, "cpu_count", lambda cores=cores: cores)
+        monkeypatch.setattr(speed, "processor", lambda about=about: about)
+        assert speed.limits_hold_here() == holds
 
 
 def test_no_setting_of_alo_is_dropped_without_a_word() -> None:
@@ -354,6 +400,15 @@ def test_a_result_that_is_not_a_number_is_an_error() -> None:
     assert np.flatnonzero(np.isnan(found[:20, 0])).tolist() == [5]
 
 
+def record_of(record: Path, event: str, attempt: int) -> dict:
+    (entry,) = (
+        line
+        for line in read_record(record)
+        if (line["event"], line.get("attempt")) == (event, attempt)
+    )
+    return entry
+
+
 def test_every_network_gets_an_entry_from_the_same_comparison(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -387,8 +442,9 @@ def test_every_network_gets_an_entry_from_the_same_comparison(
             speed.main(attempts)
         assert problem in str(end.value)
     assert record.read_bytes() == before
-    # The limits were set for one processor model. Elsewhere, the comparison does not count.
+    # The limits hold on one type of machine. Elsewhere, the comparison does not count.
     monkeypatch.setattr(speed, "cpu_model", lambda: "another one")
+    monkeypatch.setattr(speed, "limits_hold_here", lambda: False)
     with pytest.raises(SystemExit) as end:
         speed.main(["2", "1"])
     assert end.value.code == 1 and record.read_bytes() == before
@@ -396,10 +452,23 @@ def test_every_network_gets_an_entry_from_the_same_comparison(
     (elsewhere,) = tmp_path.glob("speed-*.json")
     assert json.loads(elsewhere.read_bytes())["cpu"] == "another one"
 
-    processor = json.loads(speed.BASELINES.read_text())["cpu"]
-    monkeypatch.setattr(speed, "cpu_model", lambda: processor)
+    # Without attempts, it takes those that meet the error limits, and all of them need an accuracy.
+    # The first two have the same model here.
+    monkeypatch.setattr(speed, "limits_hold_here", lambda: True)
+    add_entry(record, "attempt_started", {"attempt": 4})
     with pytest.raises(SystemExit) as end:
-        speed.main(["2", "1"])
+        speed.main([])
+    assert end.value.code == "attempt 4 is not finished"
+    add_entry(record, "attempt_started", {"attempt": 3})  # attempt 4 was given up
+    for attempt, accurate in ((1, True), (3, False)):
+        with pytest.raises(SystemExit) as end:
+            speed.main([])
+        assert end.value.code == f"first measure the accuracy of attempt {attempt}"
+        model = record_of(record, "attempt_finished", attempt)["model_sha256"]
+        about = {"model_sha256": model, "config_sha256": config["sha256"]}
+        add_entry(record, "gate", {"gate": 3, "attempt": attempt, "passed": accurate, **about})
+    with pytest.raises(SystemExit) as end:
+        speed.main([])
     assert end.value.code == 1  # the stand-in is too slow with delta and vega
     first, second = read_record(record)[-2:]
     assert [entry["attempt"] for entry in (first, second)] == [1, 2]
@@ -411,8 +480,10 @@ def test_every_network_gets_an_entry_from_the_same_comparison(
     assert len(comparison["alo_search"]) == 2
     # The committed copy names the networks without a path of this machine, and the freeze script
     # of the results can read it.
-    names = [line["setting"] for line in comparison["pricers"] if line["method"] == "Network"]
-    assert sorted(names) == ["attempt 1", "attempt 2"] and str(tmp_path).encode() not in content
+    for part in ("pricers", "all_cores"):
+        names = [line["setting"] for line in comparison[part] if line["method"] == "Network"]
+        assert sorted(names) == ["attempt 1", "attempt 2"]
+    assert str(tmp_path).encode() not in content
     assert sorted(comparison["left_out_near_the_boundary"]) == ["attempt 1", "attempt 2"]
     assert [line["attempt"] for line in comparison["networks"]] == [1, 2]
     for line in comparison["pricers"]:
@@ -424,4 +495,5 @@ def test_every_network_gets_an_entry_from_the_same_comparison(
     rival = report["rivals"]["random: price"]["ALO"]
     assert rival["setting"] in {pricer.setting for pricer in settings}
     assert rival["break_even_prices"] == pytest.approx(4 * 10_000 / 900e-9)
-    assert "gate 4 FAILED" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "gate 4 FAILED" in output and "every network has its entry in the record" in output

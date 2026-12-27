@@ -237,8 +237,10 @@ trained (DEC-055), so they no longer change. The two label checks and gate 1 pas
   the weight edits follow.
 
 The attempts run one after another. After them come the speed comparison, the choice of
-one network, and the second holdout. Then the project owner starts the final evaluation,
-which no agent may do.
+one network, and the second holdout. The speed comparison counts on a rented Verda machine,
+which the project owner starts with `scripts/rented_speed_test.sh` (DEC-058). It also runs on the
+machine of the cloud session. At the end, the project owner starts the final evaluation, which no
+agent may do.
 
 [The record of attempts](american-network-attempts.jsonl) says what was run and what came
 out. The models of all finished attempts are in `cpp/fast/models/american-network-v1-attempts/`
@@ -262,8 +264,8 @@ or for $4.32 without the risk that it is taken away (prices of 27 December 2026)
 - A spot machine can be stopped at any time. So a run saves its state often, and the state is
   copied off the machine.
 - A short test comes first. It has to show how the machine is controlled, and how much faster it
-  really is. From the cloud session, Verda's API can be reached, but SSH cannot.
-- Verda is for step 3 only. Step 2 stays on the machine of the cloud session.
+  really is. From the cloud session, Verda's API can be reached, but SSH cannot. The speed test of
+  step 2 is that test (DEC-058). Nothing else of step 2 runs at Verda.
 
 Three tests would show whether the work is good enough for a paper, or useful to a trading
 desk. They are aims, not limits. The specification of each step sets its own limits.

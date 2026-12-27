@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Compare trained networks with every other pricer in speed, at equal error (gate 4 of task 10B).
 
-    python3 scripts/benchmark_american_network.py ATTEMPT [ATTEMPT]...
+    python3 scripts/benchmark_american_network.py [ATTEMPT]...
 
 One program times all pricers in turn on one core, so nothing else may be running. A rival counts
 only if its errors on the same contracts are no larger than those of the network. ALO has every
 improvement that the network's pricer has, and a search over its settings and both of its starts
-looks for the fastest one. All errors are against the reference. This takes about 25 minutes, and
-every network gets an entry in the record of task 10B.
+looks for the fastest one. All errors are against the reference. At the end, all cores run the same
+pricer at once, for the networks and their closest rivals. This takes about 25 minutes, and every
+network gets an entry in the record of task 10B. Without attempts, it compares all networks that
+meet the error limits, which is what the choice needs.
 
-The limits were set for the processor model of task 10A. On another one, the comparison is saved and
-shown, but it does not count as gate 4, and nothing is recorded.
+The limits hold on one type of rented machine (see scripts/rented_speed_test.sh). On any other one,
+the comparison is saved and shown, but it does not count as gate 4, and nothing is recorded.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import itertools
 import json
 import math
 import os
+import subprocess
 import sys
 import time
 from collections.abc import Iterable, Mapping, Sequence
@@ -42,6 +45,7 @@ from measure_american_network import (
     compare_with_limits,
     errors,
     farthest_spot,
+    last_result,
     load_config,
     read_csv,
     record_gate,
@@ -49,6 +53,11 @@ from measure_american_network import (
     summary,
     writable,
 )
+
+# The type of machine on which the limits hold (DEC-058): CPU-TURIN.360V.1440G of the cloud provider
+# Verda. AMD's server processors of the generation Turin are those of family 26.
+PROCESSOR: Final = {"vendor_id": "AuthenticAMD", "cpu family": "26"}
+CORES: Final = 360
 
 BASELINES: Final = ROOT / "docs/results/american_baselines_results_v1.json"
 STRESS_LIST: Final = ROOT / "cpp/fast/data/stress.csv"
@@ -70,10 +79,14 @@ AS_GOOD: Final = 1.1
 ERROR_SECONDS: Final = 10.0
 FEWEST_CONTRACTS: Final = 200
 
-# Times count only if other programs use at most this share of the machine.
-OTHERS_MAY_USE: Final = 0.03
+# Times count only if other programs use at most this many cores, which is 3% of four cores, or this
+# share of a large machine, where the system itself needs a little more.
+OTHERS_MAY_USE: Final = 0.12
+OTHERS_MAY_USE_OF_ALL: Final = 0.001
 # Before the first timing, the machine must be quiet for this long.
 QUIET_SECONDS: Final = 2.0
+# When all cores work at once, every pricer gets this many rounds of this many seconds.
+ALL_CORES: Final = (5, 0.4)
 
 # The labels of the whole dataset took this many seconds on four cores (task 10A).
 LABEL_SECONDS: Final = 205.0
@@ -130,9 +143,33 @@ def baselines() -> dict[Pricer, float]:
     }
 
 
+def processor() -> dict[str, str]:
+    """What Linux says about the first core."""
+    lines = Path("/proc/cpuinfo").read_text().split("\n\n")[0].splitlines()
+    pairs = (line.split(":", 1) for line in lines if ":" in line)
+    return {name.strip(): value.strip() for name, value in pairs}
+
+
 def limits_hold_here() -> bool:
-    """Whether this is the processor model of task 10A, for which the limits were set."""
-    return bool(cpu_model() == json.loads(BASELINES.read_text())["cpu"])
+    """Whether this is the type of machine on which the limits hold."""
+    here = processor()
+    return os.cpu_count() == CORES and all(here.get(name) == PROCESSOR[name] for name in PROCESSOR)
+
+
+def accurate_attempts(config: Mapping[str, Any]) -> list[int]:
+    """The finished attempts whose networks meet the error limits. Only they need a speed."""
+    record = ROOT / config["record"]
+    for started in find_entries(record, "attempt_started")[-1:]:
+        if not find_entries(record, "attempt_finished", attempt=started["attempt"]):
+            sys.exit(f"attempt {started['attempt']} is not finished")
+    found = []
+    for finished in find_entries(record, "attempt_finished"):
+        accuracy = last_result(config, 3, finished["model_sha256"])
+        if accuracy is None:
+            sys.exit(f"first measure the accuracy of attempt {finished['attempt']}")
+        if accuracy["passed"]:
+            found.append(finished["attempt"])
+    return found
 
 
 # --- Contracts ------------------------------------------------------------------------------------
@@ -236,7 +273,7 @@ class IdleShare:
     @staticmethod
     def _read() -> tuple[int, int]:
         ticks = [int(value) for value in Path("/proc/stat").read_text().split("\n")[0].split()[1:]]
-        return ticks[3], sum(ticks[:8])
+        return ticks[3] + ticks[4], sum(ticks[:8])  # a core that waits for a disk is idle
 
     def __call__(self) -> float:
         idle, total = (now - before for now, before in zip(self._read(), self.start, strict=True))
@@ -248,9 +285,20 @@ def require_quiet(idle: float, used_here: float) -> float:
 
     ``used_here`` is how many cores the comparison itself was using.
     """
-    if 1.0 - idle > used_here / (os.cpu_count() or 1) + OTHERS_MAY_USE:
-        raise RuntimeError("something else was running, so the times would be wrong")
+    cores = os.cpu_count() or 1
+    others = (1.0 - idle) * cores - used_here
+    print(f"other programs use {max(others, 0.0):.2f} cores", flush=True)
+    if others > max(OTHERS_MAY_USE, OTHERS_MAY_USE_OF_ALL * cores):
+        raise RuntimeError(
+            f"something else was running on {others:.2f} cores, so the times would be wrong"
+        )
     return idle
+
+
+def quiet_now() -> float:
+    share = IdleShare()
+    time.sleep(QUIET_SECONDS)
+    return require_quiet(share(), 0.0)
 
 
 def time_pricers(
@@ -266,6 +314,24 @@ def time_pricers(
     output = programs.output("dp_time", arguments, rows).decode()
     machine, *lines = (json.loads(line) for line in output.splitlines())
     return machine, {Pricer(line["method"], line["setting"]): line for line in lines}
+
+
+def time_all_cores(
+    programs: Programs, pricers: Iterable[Pricer], rows: np.ndarray
+) -> list[dict[str, Any]]:
+    """How many prices per second all cores manage together, in batches.
+
+    The contracts of a batch should differ in their volatility, as on a real surface. A chain with
+    one volatility needs the boundary only once, whatever the pricer.
+    """
+    arguments = [*ALL_CORES, *itertools.chain.from_iterable(pricers)]
+    try:
+        output = programs.output("dp_all_cores", arguments, rows).decode()
+    except subprocess.CalledProcessError as error:
+        # This is not a part of gate 4, so it must not cost the comparison.
+        print(f"no result for all cores at once: {error}", flush=True)
+        return []
+    return [json.loads(line) for line in output.splitlines()]
 
 
 # --- The search over ALO's settings ---------------------------------------------------------------
@@ -407,7 +473,11 @@ def meets_limits(found: Mapping[str, np.ndarray], config: Mapping[str, Any]) -> 
 
 
 def break_even(network_ns: float, rival_ns: float, training_seconds: float) -> float:
-    """After how many prices the time for labels and training is saved, on the same cores."""
+    """After how many prices the time for labels and training is saved, on the same cores.
+
+    Labels and training were timed on the machine of the cloud session. If the prices were timed on
+    a faster one, this count is too high.
+    """
     if rival_ns <= network_ns:
         return math.inf
     return PROCESSES * (LABEL_SECONDS + training_seconds) / ((rival_ns - network_ns) * 1e-9)
@@ -437,6 +507,7 @@ def compare(
 ) -> tuple[dict[str, Any], dict[Pricer, dict[str, Any]]]:
     """The errors and times of all pricers, and the verdict on each network."""
     speed = config["speed"]
+    idle = {"start": quiet_now()}  # The times come much later, so a busy machine should fail here.
     lists, left_out = make_lists(config, programs, networks)
     references = {name: programs.price(*REFERENCE, lists[name]) for name in LISTS}
     print("the contracts and their reference prices are ready", flush=True)
@@ -456,9 +527,7 @@ def compare(
     searched = search_alo(programs, settings, lists, references)
     print(f"the errors of {len(found) + len(searched)} pricers are measured", flush=True)
 
-    share = IdleShare()
-    time.sleep(QUIET_SECONDS)
-    idle = {"before": require_quiet(share(), 0.0)}
+    idle["before_times"] = quiet_now()
     _, quick = time_pricers(programs, settings, lists["random"][:2000], 3, 0.01, "one")
     limits = [{name: rmse(found[network][name]) for name in LISTS} for network in networks]
     for pricer in worth_timing(searched, quick, limits):
@@ -516,6 +585,14 @@ def compare(
         }
         for network in networks
     }
+    closest = {
+        Pricer(rivals["ALO"]["method"], rivals["ALO"]["setting"])
+        for verdict in verdicts.values()
+        for title, rivals in verdict["rivals"].items()
+        if title.startswith("random") and rivals["ALO"] is not None
+    }
+    busy = [*networks, *TABLES, *sorted(closest)]
+    report["all_cores"] = time_all_cores(programs, busy, lists["random"])
     return report, verdicts
 
 
@@ -531,13 +608,16 @@ def main(arguments: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("attempts", type=int, nargs="+")
-    attempts = sorted(set(parser.parse_args(arguments).attempts))
+    parser.add_argument("attempts", type=int, nargs="*")
+    asked = parser.parse_args(arguments).attempts
 
     config = load_config()
+    attempts = sorted(set(asked or accurate_attempts(config)))
     commit = require_clean_tree(config)
     output = ROOT / config["output"]
     programs = Programs(output / "programs")
+    for name in ("dp_generate", "dp_near_boundary", "dp_price", "dp_time", "dp_all_cores"):
+        programs.path(name)  # A program that cannot be built should fail now, not at the end.
     networks = {}
     seconds = {}
     for attempt in attempts:
@@ -550,7 +630,7 @@ def main(arguments: list[str] | None = None) -> None:
         seconds[attempt] = found[-1]["seconds"]
     counts = limits_hold_here()
     if not counts:
-        print("not the processor model of task 10A, so nothing here counts as gate 4", flush=True)
+        print("the limits hold on another machine, so nothing here counts as gate 4", flush=True)
     report, verdicts = compare(config, programs, list(networks), improved_alo(), baselines())
     for network, attempt in networks.items():
         for title, rivals in verdicts[network]["rivals"].items():
@@ -561,7 +641,7 @@ def main(arguments: list[str] | None = None) -> None:
                     )
             print(f"attempt {attempt}, {title}: {rivals['network_ns']:.0f} ns, {rivals['ALO']}")
     names = {network.setting: f"attempt {attempt}" for network, attempt in networks.items()}
-    for line in report["pricers"]:
+    for line in (*report["pricers"], *report["all_cores"]):
         line["setting"] = names.get(line["setting"], line["setting"])
     left_out = report["left_out_near_the_boundary"]
     report["left_out_near_the_boundary"] = {names[path]: left_out[path] for path in left_out}
@@ -572,6 +652,7 @@ def main(arguments: list[str] | None = None) -> None:
             "config_sha256": config["sha256"],
             "programs": programs.digests,
             "cpu": cpu_model(),
+            "cores": os.cpu_count(),
             **writable(report),
             "networks": [
                 {
@@ -599,6 +680,8 @@ def main(arguments: list[str] | None = None) -> None:
         folder = attempt_folder(config, attempt)
         good = record_gate(config, programs, commit, 4, folder / "speed.json", about, verdict)
         all_passed = all_passed and good
+    if counts:
+        print("every network has its entry in the record", flush=True)
     sys.exit(0 if all_passed else 1)
 
 

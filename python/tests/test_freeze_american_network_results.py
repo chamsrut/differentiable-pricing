@@ -38,11 +38,13 @@ def pricer(method: str, setting: str, ns: float, error: float, bytes_: int = 0) 
     }
 
 
-def speed_report() -> dict:
+def speed_report(cpu: str = "CPU") -> dict:
     """A comparison in which a tree needs four times the time for half the error."""
     trees = [pricer("Existing tree", str(n), 1000.0 * 4**n, 1e-3 / 2**n) for n in range(5)]
     return {
-        "cpu": "CPU",
+        "config_sha256": "one configuration",
+        "cpu": cpu,
+        "cores": 360,
         "machine": {"compiler": "GCC", "flags": "-O3"},
         "contracts": {"random": 20000},
         "pricers": [
@@ -70,6 +72,7 @@ def speed_report() -> dict:
             }
             for attempt, ns in ((1, 630.0), (3, 700.0))
         ],
+        "all_cores": [{"method": "Network", "setting": "attempt 1", "prices_per_second": 1e9}],
     }
 
 
@@ -233,6 +236,40 @@ def test_the_summary_lists_every_attempt_and_edit(folder):
     assert summary["tables_as_good"] == ["30x15x12"]
     assert summary["bytes"]["Boundary table 30x15x12"] == TABLE_MB
     assert summary["meets_the_limits_of_the_roadmap"] == {"price_rmse": True, "ns": True}
+
+
+def test_the_summary_shows_the_same_comparison_on_another_machine(folder, tmp_path):
+    freeze = folder.freeze
+    summary = folder.summary()
+    assert summary["machine"]["cores"] == 360 and summary["on_another_machine"] is None
+    assert summary["all_cores"][0]["prices_per_second"] == 1e9
+
+    path = folder.root / freeze.SPEED_ELSEWHERE
+    path.write_bytes(freeze.compact_json(speed_report("a slower CPU")))
+    summary = folder.summary()
+    elsewhere = summary["on_another_machine"]
+    assert (summary["machine"]["cpu"], elsewhere["machine"]["cpu"]) == ("CPU", "a slower CPU")
+    shared = ("network", "rivals", "tables_as_good", "outside_the_trained_range", "all_cores")
+    assert all(elsewhere[name] == summary[name] for name in shared)
+    folder.run("--draft", str(tmp_path / "draft"))
+
+    # Once frozen, it cannot change or disappear without --check noticing.
+    folder.finish_the_evaluation()
+    folder.run("--freeze")
+    folder.run("--check")
+    content = path.read_bytes()
+    path.write_bytes(content.replace(b"630.0", b"640.0", 1))
+    with pytest.raises(SystemExit):
+        folder.run("--check")
+    path.unlink()
+    with pytest.raises(SystemExit):
+        folder.run("--check")
+    # It has to be about the same contracts, configuration, and networks.
+    fewer = speed_report()["networks"][:1]
+    for change in ({"contracts": "other"}, {"config_sha256": "other"}, {"networks": fewer}):
+        path.write_bytes(freeze.compact_json({**speed_report(), **change}))
+        with pytest.raises(SystemExit, match="is about something else"):
+            folder.run("--draft", str(tmp_path / "draft"))
 
 
 def test_the_cost_of_half_the_error(folder):

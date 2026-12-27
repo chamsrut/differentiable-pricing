@@ -1700,3 +1700,27 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
   [project-state.md](project-state.md), DEC-055
+
+### DEC-058 — The speed test of task 10B counts on a rented machine
+
+- **Status:** Active
+- **Context:** The time limits of task 10B counted only on the processor model of step 1. The
+  cloud session no longer has it, and a new one gets it only by luck. So the official speed
+  test could not be planned, and nobody could repeat it.
+- **Decision:** The project owner moved it to a type of machine that anyone can rent:
+  `CPU-TURIN.360V.1440G` at the provider Verda, as a spot machine. It has an AMD EPYC
+  processor of the generation Turin and 360 virtual cores. This changes one setting of
+  DEC-055. The limits are the same: at most 1 µs per price, and at least 1.5 times as fast as
+  the improved ALO.
+- **What was known:** Rough timings on a slower processor had already shown the networks well
+  within both limits. The official comparison had not run on any machine.
+- **Consequences:** On a faster machine, the limit of 1 µs is easier to meet. The comparison
+  with ALO and the tables is as fair as before, because one program times all of them on the
+  same machine. The comparison also runs on the slower machine of the cloud session, and the
+  report shows both. `scripts/rented_speed_test.sh` sets up the machine without a login, and
+  no secret is on it. Other programs may now use at most 0.12 cores or 0.1% of the machine,
+  whichever is more, instead of 3% of it. That is the same on four cores, and much stricter
+  on 360.
+- **Authoritative links:**
+  [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
+  [project-state.md](project-state.md), DEC-055
