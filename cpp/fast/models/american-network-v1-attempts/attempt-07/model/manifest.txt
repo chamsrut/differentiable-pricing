@@ -1,0 +1,31 @@
+format american-network/1
+name american-network-v1 attempt 7
+dataset american-option-v2
+attempt 7
+selected_step second order 5146
+source scripts/train_american_network.py
+commit 2f961053a2307b7a2d2d29f4b6a855def6a3594e
+limits configs/american_network_v1.toml 3f98c4714492dc8f04d210266b2724f56c569c971df285097fdf01fa776afc8d
+form corrects_shared_curve
+inputs ln(0.01+a+m) asinh((b-a)/((a+m+0.001)*v)) ln(0.01+a) ln(0.02+v)
+input_low -4.60516833089564 -5.991470797049389 -4.60516833089564 -3.7891230063541643
+input_high 1.0075010811395702 4.09462222433053 1.0075010811395702 0.3496905382870809
+widths 4 32 32 7
+activation x/sqrt(1+x^2)
+number_format float32
+weights_sha256 9d61e51a2b0a810882363d491a85fdfaaca41cd5669d709924a1232fec4d78a7
+test_vectors_sha256 040ea909965debc89c7b86a15f1b37a42949405cfbd0d13db909050e037d5795
+largest_deviation 5.0
+stratum both -0.35 0.35 0.25 2.0 -0.01 0.08 0.0 0.05 0.15 0.5
+stratum both -0.7 0.7 0.0027397260273972603 0.019178082191780823 -0.01 0.08 0.0 0.05 0.05 1.0
+stratum both -0.7 0.7 0.019178082191780823 0.25 -0.01 0.08 0.0 0.05 0.1 0.8
+stratum both -0.45 0.45 2.0 3.0 -0.01 0.08 0.0 0.05 0.1 0.5
+stratum both -0.35 0.35 0.019178082191780823 3.0 -0.01 0.08 0.0 0.05 0.05 0.15
+stratum both -0.6 0.6 0.25 3.0 -0.01 0.08 0.0 0.05 0.5 0.8
+stratum both 0.35 0.7 0.5 3.0 -0.01 0.08 0.0 0.05 0.2 0.6
+stratum both -0.7 -0.35 0.5 3.0 -0.01 0.08 0.0 0.05 0.2 0.6
+stratum both -0.3 0.3 0.25 2.0 -0.02 0.0 0.0 0.05 0.15 0.5
+stratum both -0.3 0.3 0.25 2.0 0.0 0.08 0.05 0.12 0.15 0.5
+stratum both -0.3 0.3 0.25 2.0 0.08 0.12 0.0 0.02 0.15 0.5
+stratum call -0.3 0.3 0.25 2.0 0.0 0.08 0.0 0.0 0.15 0.5
+sha256 f8169a88c0302662654c84043d0bd2103330d01350bc65ba464d5ef5ca2df6e7
