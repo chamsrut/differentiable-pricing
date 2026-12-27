@@ -1,0 +1,527 @@
+#!/usr/bin/env python3
+"""Compare trained networks with every other pricer in speed, at equal error (gate 4 of task 10B).
+
+    python3 scripts/benchmark_american_network.py ATTEMPT [ATTEMPT]...
+
+One program times all pricers in turn on one core, so nothing else may be running. A rival counts
+only if its errors on the same contracts are no larger than those of the network. ALO has every
+improvement that the network's pricer has, and a search over its four settings looks for the fastest
+one. All errors are against the reference. This takes about 20 minutes, and every network gets an
+entry in the record of task 10B.
+"""
+
+from __future__ import annotations
+
+import argparse
+import itertools
+import json
+import math
+import sys
+import time
+from collections.abc import Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Final, NamedTuple
+
+import numpy as np
+from differentiable_pricing.ml.american_network_data import CONTRACT, LABELS
+from differentiable_pricing.ml.american_network_record import find_entries
+from generate_american_dataset import ROOT, as_json, cpu_model, digest
+from generate_american_dataset import write as write_file
+from measure_american_network import (
+    PROCESSES,
+    REFERENCE,
+    Programs,
+    about_network,
+    attempt_folder,
+    compare_with_limits,
+    errors,
+    farthest_spot,
+    load_config,
+    read_csv,
+    record_gate,
+    require_clean_tree,
+    summary,
+    writable,
+)
+
+BASELINES: Final = ROOT / "docs/results/american_baselines_results_v1.json"
+STRESS_LIST: Final = ROOT / "cpp/fast/data/stress.csv"
+
+# ALO's settings: nodes, iterations, boundary points, and price points.
+ALO_SEARCH: Final = ((4, 5, 6, 7, 8, 10, 12, 16), range(1, 7), (4, 8, 16), (7, 15, 23, 31))
+# How a rival gets from the quick times of the search into the full comparison.
+CLOSE_IN_TIME: Final = 1.1
+MOST_PER_COMPARISON: Final = 4
+# The chart shows the fastest ALO at each of these errors.
+CHART_ERRORS: Final = (1e-5, 3e-6, 1e-6, 3e-7, 1e-7)
+# A table is as good as a network if it meets the same limits and needs at most this much more time.
+AS_GOOD: Final = 1.1
+
+# The errors of a slow pricer are measured on fewer contracts: as many as one core prices in this
+# many seconds, but at least the second number.
+ERROR_SECONDS: Final = 10.0
+FEWEST_CONTRACTS: Final = 200
+
+# The labels of the whole dataset took this many seconds on four cores (task 10A).
+LABEL_SECONDS: Final = 205.0
+
+
+class Pricer(NamedTuple):
+    method: str
+    setting: str
+
+
+class Kind(NamedTuple):
+    """What is timed, one contract at a time."""
+
+    title: str
+    time: str  # its name in the output of dp_time
+    errors: int  # how many of the errors in price, delta, and vega must be no larger
+
+
+KINDS: Final = (
+    Kind("price", "one_price_ns", 1),
+    Kind("price, delta, and vega", "one_with_greeks_ns", 3),
+)
+LISTS: Final = ("random", "near_boundary")
+TABLES: Final = tuple(
+    Pricer("Boundary table", size) for size in ("30x15x12", "40x20x16", "60x30x24", "80x40x32")
+)
+ALO_NAMES: Final = ("ALO", "Improved ALO")
+
+
+def improved_alo() -> list[Pricer]:
+    """Every setting of the search."""
+    return [
+        Pricer("Improved ALO", "/".join(map(str, setting)))
+        for setting in itertools.product(*ALO_SEARCH)
+    ]
+
+
+def baselines() -> dict[Pricer, float]:
+    """The pricers of task 10A, and the nanoseconds that each needed with delta and vega."""
+    lines = json.loads(BASELINES.read_text())["times"]["random"][1:]
+    return {
+        Pricer(line["method"], line["setting"]): line["one_with_greeks_ns"]["median"]
+        for line in lines
+    }
+
+
+# --- Contracts ------------------------------------------------------------------------------------
+
+
+def make_chains(contracts: np.ndarray, config: Mapping[str, Any]) -> np.ndarray:
+    """For each contract, a chain with the same maturity: half a batch of strikes, as put and call.
+
+    A chain fills a batch, and its strikes cover the moneyness of the dataset.
+    """
+    batch = config["speed"]["batch"]
+    lines = np.repeat(contracts[:, None], batch, axis=1)
+    places = np.tile(np.linspace(-1.0, 1.0, batch // 2), 2)
+    lines["strike"] = lines["spot"] * np.exp(places * farthest_spot(contracts, config)[:, None])
+    lines["type"] = np.repeat([0.0, 1.0], batch // 2)
+    return lines.ravel()
+
+
+def make_lists(
+    config: Mapping[str, Any], programs: Programs, networks: Sequence[Pricer]
+) -> tuple[dict[str, np.ndarray], dict[str, float]]:
+    """Random contracts, as many near the boundary, and chains.
+
+    A network that has the spot as an input does not cover every contract near the boundary. Those
+    are left out for all pricers. The second result is their share for each network.
+    """
+    count = config["speed"]["contracts"]
+    # About half of them have a boundary, and one close enough to the strike.
+    drawn = programs.draw(math.ceil(2.5 * count), config["speed"]["seed"], config)
+    random = drawn[:count]
+    near = programs.move_near_boundary(drawn, config, len(drawn))
+    covered = np.ones(len(near), dtype=bool)
+    left_out = {}
+    for network in networks:
+        if not bool((programs.price(*network, random)[:, 3] == 1.0).all()):
+            raise ValueError("a network does not cover all contracts of its own range")
+        found = programs.price(*network, near)[:, 3] == 1.0
+        left_out[network.setting] = float((~found).mean())
+        covered &= found
+    near = near[covered][:count]
+    if len(random) < count or len(near) < count:
+        raise ValueError("too few contracts for a fair comparison")
+    # Some tables of task 10A do not cover negative rates.
+    chains = make_chains(random[random["rate"] > 0.0][: math.ceil(count / 256)], config)
+    return {"random": random, "near_boundary": near, "chains": chains}, left_out
+
+
+# --- Errors ---------------------------------------------------------------------------------------
+
+
+def rmse(found: np.ndarray) -> np.ndarray:
+    return np.sqrt(np.mean(found * found, axis=0))
+
+
+def as_accurate(rival: np.ndarray, network: np.ndarray, count: int) -> bool:
+    """Whether the first ``count`` errors of a rival are no larger than those of a network.
+
+    Both hold errors in price, delta, and vega, and NaN for contracts without a result. Only the
+    contracts that both have priced count.
+    """
+    both = ~np.isnan(rival[:, 0]) & ~np.isnan(network[:, 0])
+    if not bool(both.any()):
+        return False
+    return bool((rmse(rival[both, :count]) <= rmse(network[both, :count])).all())
+
+
+def measured_errors(
+    programs: Programs, pricer: Pricer, rows: np.ndarray, reference: np.ndarray, count: int
+) -> np.ndarray:
+    """The errors for the first ``count`` contracts, and NaN where the pricer gives no result."""
+    results = programs.price(*pricer, rows[:count])
+    covered = results[:, 3] == 1.0
+    if not bool(np.isfinite(results[covered, :3]).all()):
+        raise ValueError(f"{pricer.method} {pricer.setting} gave something that is not a number")
+    found = np.full((len(rows), len(LABELS)), np.nan)
+    found[:count][covered] = errors(
+        rows[:count][covered], results[covered], reference[:count][covered]
+    )
+    return found
+
+
+def contracts_for_errors(nanoseconds: float, available: int) -> int:
+    affordable = ERROR_SECONDS * 1e9 / nanoseconds
+    return int(min(max(affordable, FEWEST_CONTRACTS), available))
+
+
+# --- Times ----------------------------------------------------------------------------------------
+
+
+def idle_share(seconds: float = 1.0) -> float:
+    """How much of the machine nothing is using right now."""
+
+    def read() -> tuple[int, int]:
+        ticks = [int(value) for value in Path("/proc/stat").read_text().split("\n")[0].split()[1:]]
+        return ticks[3], sum(ticks[:8])
+
+    idle, total = read()
+    time.sleep(seconds)
+    idle_later, total_later = read()
+    return (idle_later - idle) / (total_later - total)
+
+
+def time_pricers(
+    programs: Programs,
+    pricers: Iterable[Pricer],
+    rows: np.ndarray,
+    rounds: int,
+    seconds: float,
+    calls: str,
+) -> tuple[dict[str, Any], dict[Pricer, dict[str, Any]]]:
+    """The machine, and what dp_time says about every pricer."""
+    arguments = [rounds, seconds, calls, *itertools.chain.from_iterable(pricers)]
+    output = programs.output("dp_time", arguments, rows).decode()
+    machine, *lines = (json.loads(line) for line in output.splitlines())
+    return machine, {Pricer(line["method"], line["setting"]): line for line in lines}
+
+
+# --- The search over ALO's settings ---------------------------------------------------------------
+
+
+def search_alo(
+    programs: Programs,
+    settings: Sequence[Pricer],
+    lists: Mapping[str, np.ndarray],
+    references: Mapping[str, np.ndarray],
+) -> dict[Pricer, dict[str, np.ndarray]]:
+    """The errors in price, delta, and vega of every setting on both lists, as RMSE."""
+    programs.path("dp_price")
+
+    def one(pricer: Pricer) -> dict[str, np.ndarray]:
+        found = {}
+        for name in LISTS:
+            results = programs.run("dp_price", pricer, lists[name], 4)
+            found[name] = rmse(errors(lists[name], results, references[name]))
+        return found
+
+    with ThreadPoolExecutor(PROCESSES) as pool:
+        return dict(zip(settings, pool.map(one, settings), strict=True))
+
+
+def worth_timing(
+    found: Mapping[Pricer, Mapping[str, np.ndarray]],
+    times: Mapping[Pricer, Mapping[str, Any]],
+    networks: Iterable[Mapping[str, np.ndarray]],
+) -> list[Pricer]:
+    """The settings that may be the fastest in some comparison, and those for the chart.
+
+    ``networks`` holds the RMSEs of each network on both lists.
+    """
+    chosen: set[Pricer] = set()
+
+    def by_time(name: str, kind: Kind, limits: np.ndarray) -> list[tuple[float, Pricer]]:
+        good = [p for p, values in found.items() if (values[name][: len(limits)] <= limits).all()]
+        return sorted((times[pricer][kind.time]["median"], pricer) for pricer in good)
+
+    for limits, name, kind in itertools.product(networks, LISTS, KINDS):
+        good = by_time(name, kind, limits[name][: kind.errors])
+        close = [pricer for ns, pricer in good if ns <= CLOSE_IN_TIME * good[0][0]]
+        chosen.update(close[:MOST_PER_COMPARISON])
+    for level in CHART_ERRORS:
+        chosen.update(pricer for _, pricer in by_time("random", KINDS[0], np.array([level]))[:1])
+    return sorted(chosen)
+
+
+# --- Gate 4 ---------------------------------------------------------------------------------------
+
+
+def judge(
+    network: Pricer,
+    found: Mapping[Pricer, Mapping[str, np.ndarray]],
+    times: Mapping[str, Mapping[Pricer, Mapping[str, Any]]],
+    config: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Gate 4 for one network, and the rivals behind it."""
+    speed = config["speed"]
+    checks: dict[str, dict[str, Any]] = {}
+    rivals: dict[str, dict[str, Any]] = {}
+
+    def nanoseconds(pricer: Pricer, name: str, kind: Kind) -> float:
+        return float(times[name][pricer][kind.time]["median"])
+
+    def fastest(pricers: Iterable[Pricer], name: str, kind: Kind) -> dict[str, Any] | None:
+        """The fastest one of those whose errors are no larger than the network's."""
+        good = [
+            (nanoseconds(pricer, name, kind), pricer)
+            for pricer in pricers
+            if as_accurate(found[pricer][name], found[network][name], kind.errors)
+        ]
+        if not good:
+            return None
+        ns, pricer = min(good)
+        return {
+            "method": pricer.method,
+            "setting": pricer.setting,
+            "ns": ns,
+            "times_the_network": ns / nanoseconds(network, name, kind),
+            "rmse": rmse(found[pricer][name][~np.isnan(found[pricer][name][:, 0])]).tolist(),
+        }
+
+    def at_least(value: float, least: float) -> dict[str, Any]:
+        return {"value": value, "at_least": least, "passed": value >= least}
+
+    groups = {
+        "ALO": [p for p in found if p.method in ALO_NAMES],
+        "another baseline": [
+            p
+            for p in found
+            if p.method not in (*ALO_NAMES, "Network", "Boundary table", "Interpolation table")
+        ],
+        "interpolation table": [p for p in found if p.method == "Interpolation table"],
+        "table inside the design": [p for p in found if p.method == "Boundary table"],
+    }
+    for name in LISTS:
+        own = nanoseconds(network, name, KINDS[0])
+        most = speed["most_nanoseconds"]
+        checks[f"{name}: ns for one price"] = {"value": own, "limit": most, "passed": own <= most}
+        for kind in KINDS:
+            title = f"{name}: {kind.title}"
+            rivals[title] = {
+                "network_ns": nanoseconds(network, name, kind),
+                "network_rmse": rmse(found[network][name]).tolist(),
+                **{group: fastest(pricers, name, kind) for group, pricers in groups.items()},
+            }
+            for group, least in (("ALO", speed["least_speedup"]), ("another baseline", 1.0)):
+                rival = rivals[title][group]
+                # Without a rival that is as accurate, the network is the fastest by definition.
+                ratio = math.inf if rival is None else rival["times_the_network"]
+                checks[f"{title}: times as fast as {group}"] = at_least(ratio, least)
+    return {
+        "checks": checks,
+        "passed": all(check["passed"] for check in checks.values()),
+        "rivals": rivals,
+        "tables_as_good": [
+            table.setting
+            for table in groups["table inside the design"]
+            if nanoseconds(table, "random", KINDS[0])
+            <= AS_GOOD * nanoseconds(network, "random", KINDS[0])
+            and meets_limits(found[table], config)
+        ],
+    }
+
+
+def meets_limits(found: Mapping[str, np.ndarray], config: Mapping[str, Any]) -> bool:
+    """Whether a pricer meets the error limits of gate 3 on these lists."""
+    return all(
+        check["passed"]
+        for name, limits in (("random", "all"), ("near_boundary", "near_boundary"))
+        for check in compare_with_limits(summary(found[name]), config["limits"][limits]).values()
+    )
+
+
+def break_even(network_ns: float, rival_ns: float, training_seconds: float) -> float:
+    """After how many prices the time for labels and training is saved, on the same cores."""
+    if rival_ns <= network_ns:
+        return math.inf
+    return PROCESSES * (LABEL_SECONDS + training_seconds) / ((rival_ns - network_ns) * 1e-9)
+
+
+def outside_the_trained_range(programs: Programs, network: Pricer) -> dict[str, Any]:
+    """How many contracts of the stress list ALO has to price, and how long that takes."""
+    stress = read_csv(STRESS_LIST, CONTRACT)
+    covered = programs.price(*network, stress)[:, 3] == 1.0
+    result: dict[str, Any] = {"contracts": len(stress), "left_to_alo": int((~covered).sum())}
+    for title, chosen in (("covered", covered), ("left to ALO", ~covered)):
+        if bool(chosen.any()):
+            _, times = time_pricers(programs, [network], stress[chosen], 5, 0.02, "one")
+            result[title] = {kind.time: times[network][kind.time]["median"] for kind in KINDS}
+    return result
+
+
+# --- The whole comparison -------------------------------------------------------------------------
+
+
+def compare(
+    config: Mapping[str, Any],
+    programs: Programs,
+    networks: Sequence[Pricer],
+    settings: Sequence[Pricer],
+    slow: Mapping[Pricer, float],
+) -> tuple[dict[str, Any], dict[Pricer, dict[str, Any]]]:
+    """The errors and times of all pricers, and the verdict on each network."""
+    speed = config["speed"]
+    lists, left_out = make_lists(config, programs, networks)
+    references = {name: programs.price(*REFERENCE, lists[name]) for name in LISTS}
+    print("the contracts and their reference prices are ready", flush=True)
+
+    found: dict[Pricer, dict[str, np.ndarray]] = {}
+    for pricer in (*networks, *TABLES, *slow):
+        found[pricer] = {
+            name: measured_errors(
+                programs,
+                pricer,
+                lists[name],
+                references[name],
+                contracts_for_errors(slow.get(pricer, 1.0), len(lists[name])),
+            )
+            for name in LISTS
+        }
+    searched = search_alo(programs, settings, lists, references)
+    print(f"the errors of {len(found) + len(searched)} pricers are measured", flush=True)
+
+    idle = [idle_share()]
+    if idle[0] < 0.97:
+        raise RuntimeError("something else is running, so the times would be wrong")
+    _, quick = time_pricers(programs, settings, lists["random"][:2000], 3, 0.01, "one")
+    limits = [{name: rmse(found[network][name]) for name in LISTS} for network in networks]
+    for pricer in worth_timing(searched, quick, limits):
+        found[pricer] = {
+            name: measured_errors(programs, pricer, lists[name], references[name], len(lists[name]))
+            for name in LISTS
+        }
+    print(f"{len(found)} pricers are timed in full", flush=True)
+
+    idle.append(idle_share())
+    times = {}
+    for name, calls in (("random", "both"), ("near_boundary", "one"), ("chains", "batch")):
+        machine, times[name] = time_pricers(
+            programs, found, lists[name], speed["rounds"], 0.05, calls
+        )
+    idle.append(idle_share())
+
+    report = {
+        "machine": {key: machine[key] for key in ("cpu", "compiler", "flags", "batch", "rounds")},
+        "idle_share": idle,
+        "contracts": {name: len(rows) for name, rows in lists.items()},
+        "left_out_near_the_boundary": left_out,
+        "pricers": [
+            {
+                "method": pricer.method,
+                "setting": pricer.setting,
+                "errors": {
+                    name: summary(values[~np.isnan(values[:, 0])])
+                    for name, values in found[pricer].items()
+                },
+                "times": {name: times[name][pricer] for name in times},
+            }
+            for pricer in found
+        ],
+        "alo_search": [
+            {
+                "setting": pricer.setting,
+                "rmse": {name: values.tolist() for name, values in searched[pricer].items()},
+                "quick_ns": {kind.time: quick[pricer][kind.time]["median"] for kind in KINDS},
+            }
+            for pricer in settings
+        ],
+    }
+    verdicts = {
+        network: {
+            **judge(network, found, times, config),
+            "outside_the_trained_range": outside_the_trained_range(programs, network),
+        }
+        for network in networks
+    }
+    return report, verdicts
+
+
+def print_checks(checks: Mapping[str, Mapping[str, Any]]) -> None:
+    for name, check in checks.items():
+        verdict = "passed" if check["passed"] else "FAILED"
+        bound = "at_least" if "at_least" in check else "limit"
+        words = bound.replace("_", " ")
+        print(f"{verdict}: {name}: {check['value']:.4g}, {words} {check[bound]:g}")
+
+
+def main(arguments: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("attempts", type=int, nargs="+")
+    attempts = sorted(set(parser.parse_args(arguments).attempts))
+
+    config = load_config()
+    commit = require_clean_tree(config)
+    output = ROOT / config["output"]
+    record = ROOT / config["record"]
+    programs = Programs(output / "programs")
+    networks = {
+        Pricer("Network", str(attempt_folder(config, attempt) / "model")): attempt
+        for attempt in attempts
+    }
+    report, verdicts = compare(config, programs, list(networks), improved_alo(), baselines())
+    report = {
+        "attempts": attempts,
+        "commit": commit,
+        "config_sha256": config["sha256"],
+        "programs": programs.digests,
+        "cpu": cpu_model(),
+        **writable(report),
+    }
+    content = as_json(report)
+    path = output / f"speed-{digest(content)[:12]}.json"
+    write_file(path, content)
+    all_passed = True
+    for network, attempt in networks.items():
+        verdict = verdicts[network]
+        finished = find_entries(record, "attempt_finished", attempt=attempt)[-1]
+        for title, rivals in verdict["rivals"].items():
+            for name in ("ALO", "table inside the design"):
+                if rivals[name] is not None:
+                    rivals[name]["break_even_prices"] = break_even(
+                        rivals["network_ns"], rivals[name]["ns"], finished["seconds"]
+                    )
+            print(f"attempt {attempt}, {title}: {rivals['network_ns']:.0f} ns, {rivals['ALO']}")
+        print_checks(verdict["checks"])
+        about = {
+            **about_network(config, attempt),
+            "compared_with": [other for other in attempts if other != attempt],
+            "comparison": path.name,
+            "comparison_sha256": digest(content),
+        }
+        folder = attempt_folder(config, attempt)
+        good = record_gate(config, programs, commit, 4, folder / "speed.json", about, verdict)
+        all_passed = all_passed and good
+    sys.exit(0 if all_passed else 1)
+
+
+if __name__ == "__main__":
+    main()
