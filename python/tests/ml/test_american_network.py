@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import itertools
 import math
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import time
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
+from types import SimpleNamespace
 
 import american_network_models as models
 import numpy as np
@@ -373,15 +375,24 @@ def test_a_stopped_run_continues_with_the_same_steps() -> None:
     assert torch.equal(whole.state.parameters, second.state.parameters)
 
 
+@pytest.fixture
+def steady_clock(monkeypatch) -> None:
+    """Whenever a run looks at the clock, a second has passed, however busy the computer is."""
+    seconds = itertools.count()
+    clock = SimpleNamespace(monotonic=lambda: float(next(seconds)))
+    monkeypatch.setattr(training_module, "time", clock)
+
+
+@pytest.mark.usefixtures("steady_clock")
 def test_a_stopped_run_continues_in_the_second_phase() -> None:
     """The mean curvature is not saved, so the steps differ. They must still improve the network."""
     first = small_trainer("corrects_first_guess")
-    first.settings = replace(SETTINGS, seconds=1.5)
+    first.settings = replace(SETTINGS, seconds=30.0)
     first.run(lambda line: None, lambda state: None)
     saved = first.state
     assert saved.step >= 2
     second = small_trainer("corrects_first_guess", seed=99)
-    second.settings = replace(SETTINGS, seconds=saved.seconds + 1.5)
+    second.settings = replace(SETTINGS, seconds=saved.seconds + 10.0)
     second.resume(replace(saved, history=[]))
     lines: list[dict] = []
     second.run(lines.append, lambda state: None)
@@ -391,10 +402,11 @@ def test_a_stopped_run_continues_in_the_second_phase() -> None:
     assert lines[-1]["loss"] < 2.0 * saved.history[-1]["loss"]
 
 
+@pytest.mark.usefixtures("steady_clock")
 def test_the_best_step_on_the_validation_set_is_kept() -> None:
     trainer = small_trainer("corrects_first_guess")
     lines = []
-    trainer.settings = replace(SETTINGS, seconds=3.0)
+    trainer.settings = replace(SETTINGS, seconds=30.0)
     trainer.run(lines.append, lambda state: None)
     state = trainer.state
     found = [line["validation_price_rmse"] for line in lines]
