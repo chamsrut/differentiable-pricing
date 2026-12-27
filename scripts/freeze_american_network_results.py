@@ -172,22 +172,47 @@ def price_and_time(pricer: Mapping[str, Any]) -> tuple[float, float]:
     )
 
 
+def front(points: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
+    """The settings, as time and error, that no faster one beats. The fastest comes first."""
+    found: list[tuple[float, float]] = []
+    for time, error in sorted(points):
+        if not found or error < found[-1][1]:
+            found.append((time, error))
+    return found
+
+
 def complexity(speed: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """What a smaller error costs, for every method with at least four settings."""
-    methods: dict[str, list[tuple[float, float]]] = {}
+    """What a smaller error costs, for every method with at least four settings worth using.
+
+    A setting that is slower and less accurate than another one says nothing about the method, and
+    neither do settings with almost the same error. The settings of the improved ALO come from the
+    whole search, with the quick times of that search.
+    """
+    methods: dict[str, list[tuple[float, float]]] = {
+        "Improved ALO": [
+            (line["quick_ns"]["one_price_ns"], line["rmse"]["random"][0])
+            for line in speed["alo_search"]
+        ]
+    }
     for pricer in speed["pricers"]:
-        if pricer["method"] != "Network":
-            methods.setdefault(pricer["method"], []).append(price_and_time(pricer))
-    return [
-        {
-            "method": method,
-            "settings": len(points),
-            "exponent": exponent(points),
-            "half_the_error_costs_times": 2.0 ** exponent(points),
-        }
-        for method, points in methods.items()
-        if len(points) >= 4
-    ]
+        if pricer["method"] not in ("Network", "Improved ALO"):
+            error, ns = price_and_time(pricer)
+            methods.setdefault(pricer["method"], []).append((ns, error))
+    found = []
+    for method, points in methods.items():
+        useful = front(points)
+        if len(useful) >= 4 and useful[0][1] >= 4.0 * useful[-1][1]:
+            power = exponent((error, ns) for ns, error in useful)
+            found.append(
+                {
+                    "method": method,
+                    "settings": len(useful),
+                    "errors_from_to": [useful[0][1], useful[-1][1]],
+                    "exponent": power,
+                    "half_the_error_costs_times": 2.0**power,
+                }
+            )
+    return found
 
 
 def summarize(sources: Sources) -> dict[str, Any]:
@@ -317,15 +342,6 @@ class Panel:
         middle = (self.left + self.right) / 2
         parts.append(text(middle, BOTTOM + 47, "Median time per price", 13, "middle", MUTED))
         return parts
-
-
-def front(points: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
-    """The settings that no faster one beats, as microseconds and errors, the fastest first."""
-    found: list[tuple[float, float]] = []
-    for microseconds, error in sorted(points):
-        if not found or error < found[-1][1]:
-            found.append((microseconds, error))
-    return found
 
 
 # Where each method is named: which of its points on the front, the offset of the text, its side.

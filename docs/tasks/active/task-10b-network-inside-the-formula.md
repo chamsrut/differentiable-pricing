@@ -463,11 +463,15 @@ command was `python3 scripts/check_american_labels.py`.
 - **Weight edits.** Solving the last layer takes minutes. Its rival is the same network with
   as many minutes of ordinary training. Removing neurons gets half the time of a training
   run. Its rival gets the other half, and it is the network that had the smaller size from
-  the start. So both have the same size and the same training time behind them.
+  the start. So both have the same size and the same training time behind them. The rival
+  keeps its first weights if more training does not help.
 - **Speed.** The errors behind "equal error" are measured against the reference, on the
   contracts that are timed. The list near the boundary has 100,000 contracts, like the
   random one. The comparison stops without a result if other programs use more than 3% of
   the machine at any time.
+  With delta and vega, the report also names the fastest ALO whose price error alone is
+  equal. Otherwise a slightly larger error in vega could hide a rival that is as good in
+  practice. This is not a part of gate 4.
 - **Final evaluation.** If it is stopped after the final set is opened, the same command
   on the same machine goes on. It reads the final files only once and computes nothing
   twice. A start that is recorded on any branch of GitHub stops a start elsewhere.

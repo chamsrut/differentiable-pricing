@@ -119,6 +119,25 @@ def test_a_rival_needs_accurate_greeks_only_where_they_are_timed() -> None:
     assert failed(verdict) == {f"{name}: price: times as fast as ALO" for name in LISTS}
 
 
+def test_a_rival_with_the_same_price_error_is_reported_whatever_its_greeks() -> None:
+    # Five percent more error in vega means nothing in practice, but the gate excludes this rival.
+    close = (found_errors(1e-6, vega=1.05e-5), times_of(910.0, 2000.0))
+    verdict = judged(
+        {
+            Pricer("Improved ALO", "7/4/8/15"): ACCURATE_ALO,
+            Pricer("Improved ALO", "5/2/8/15"): close,
+        }
+    )
+    assert not failed(verdict)
+    assert not any(speed.EQUAL_PRICE.title in name for name in verdict["checks"])
+    for name in LISTS:
+        with_greeks = verdict["rivals"][f"{name}: price, delta, and vega"]["ALO"]
+        assert with_greeks["setting"] == "7/4/8/15"
+        close_one = verdict["rivals"][f"{name}: {speed.EQUAL_PRICE.title}"]["ALO"]
+        assert (close_one["setting"], close_one["ns"]) == ("5/2/8/15", 2000.0)
+        assert close_one["times_the_network"] == pytest.approx(2000.0 / 1800.0)
+
+
 def test_a_slow_network_fails() -> None:
     verdict = speed.judge(
         NETWORK,
@@ -157,7 +176,7 @@ def test_the_search_keeps_the_fastest_settings_that_are_accurate_enough() -> Non
     times = {setting(i): times_of(500.0 * 1.02**i, 1500.0 * 1.02**i) for i in range(count)}
     network = dict.fromkeys(LISTS, np.array([1.001e-5 * 0.9**20, 1.001e-3 * 0.9**30, 1e-3]))
     chosen = speed.worth_timing(found, times, [network])
-    # The price alone needs setting 20, and delta needs setting 30. Four of each are timed.
+    # The price needs setting 20, and delta needs setting 30. Four of each are timed.
     assert {setting(i) for i in (*range(20, 24), *range(30, 34))} <= set(chosen)
     chart = {next(i for i in range(count) if 1e-5 * 0.9**i <= x) for x in speed.CHART_ERRORS[:-2]}
     assert {setting(i) for i in chart} <= set(chosen)
@@ -326,8 +345,12 @@ def test_a_result_that_is_not_a_number_is_an_error() -> None:
             return results
 
     rows = models.random_contracts(2, seed=32)
-    with pytest.raises(ValueError, match="not a number"):
-        speed.measured_errors(Broken(), Pricer("ALO", "x"), rows, np.zeros((len(rows), 4)), 20)
+    reference = np.zeros((len(rows), 4))
+    with pytest.raises(ValueError, match="no number for 1 contracts"):
+        speed.measured_errors(Broken(), Pricer("ALO", "x"), rows, reference, 20)
+    # Only the project's old PDE solver may fail to converge.
+    found = speed.measured_errors(Broken(), Pricer("Existing PDE", "x"), rows, reference, 20)
+    assert np.flatnonzero(np.isnan(found[:20, 0])).tolist() == [5]
 
 
 def test_every_network_gets_an_entry_from_the_same_comparison(

@@ -91,11 +91,16 @@ KINDS: Final = (
     Kind("price", "one_price_ns", 1),
     Kind("price, delta, and vega", "one_with_greeks_ns", 3),
 )
+# Not a part of the gate, but reported: a slightly larger error in vega could otherwise exclude a
+# rival that is as good in practice.
+EQUAL_PRICE: Final = Kind("price, delta, and vega, at equal price error", "one_with_greeks_ns", 1)
 LISTS: Final = ("random", "near_boundary")
 TABLES: Final = tuple(
     Pricer("Boundary table", size) for size in ("30x15x12", "40x20x16", "60x30x24", "80x40x32")
 )
 ALO_NAMES: Final = ("ALO", "Improved ALO")
+# Its iteration does not always converge. It is judged on the other contracts, to its advantage.
+MAY_FAIL: Final = "Existing PDE"
 
 
 def improved_alo() -> list[Pricer]:
@@ -185,8 +190,13 @@ def measured_errors(
     """The errors for the first ``count`` contracts, and NaN where the pricer gives no result."""
     results = programs.price(*pricer, rows[:count])
     covered = results[:, 3] == 1.0
-    if not bool(np.isfinite(results[covered, :3]).all()):
-        raise ValueError(f"{pricer.method} {pricer.setting} gave something that is not a number")
+    priced = np.isfinite(results[:, :3]).all(axis=1)
+    if missing := int((covered & ~priced).sum()):
+        found = f"{pricer.method} {pricer.setting} gave no number for {missing} contracts"
+        if pricer.method != MAY_FAIL:
+            raise ValueError(found)
+        print(found, flush=True)
+        covered &= priced
     found = np.full((len(rows), len(LABELS)), np.nan)
     found[:count][covered] = errors(
         rows[:count][covered], results[covered], reference[:count][covered]
@@ -283,7 +293,7 @@ def worth_timing(
         good = [p for p, values in found.items() if (values[name][: len(limits)] <= limits).all()]
         return sorted((times[pricer][kind.time]["median"], pricer) for pricer in good)
 
-    for limits, name, kind in itertools.product(networks, LISTS, KINDS):
+    for limits, name, kind in itertools.product(networks, LISTS, (*KINDS, EQUAL_PRICE)):
         good = by_time(name, kind, limits[name][: kind.errors])
         close = [pricer for ns, pricer in good if ns <= CLOSE_IN_TIME * good[0][0]]
         chosen.update(close[:MOST_PER_COMPARISON])
@@ -344,13 +354,15 @@ def judge(
         own = nanoseconds(network, name, KINDS[0])
         most = speed["most_nanoseconds"]
         checks[f"{name}: ns for one price"] = {"value": own, "limit": most, "passed": own <= most}
-        for kind in KINDS:
+        for kind in (*KINDS, EQUAL_PRICE):
             title = f"{name}: {kind.title}"
             rivals[title] = {
                 "network_ns": nanoseconds(network, name, kind),
                 "network_rmse": rmse(found[network][name]).tolist(),
                 **{group: fastest(pricers, name, kind) for group, pricers in groups.items()},
             }
+            if kind is EQUAL_PRICE:
+                continue
             for group, least in (("ALO", speed["least_speedup"]), ("another baseline", 1.0)):
                 rival = rivals[title][group]
                 # Without a rival that is as accurate, the network is the fastest by definition.

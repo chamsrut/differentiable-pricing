@@ -51,6 +51,15 @@ def speed_report() -> dict:
             pricer("Boundary table", "30x15x12", 590.0, 6e-7, TABLE_MB),
             pricer("Improved ALO", "7/4/8/15", 1500.0, 4e-7),
             *trees,
+            # Slower and less accurate than another setting, so it says nothing about the method.
+            pricer("Existing tree", "bad", 900_000.0, 1e-4),
+            # These say nothing either, because their errors are almost the same.
+            *(pricer("Interpolation table", str(n), 200.0 + n, 9e-6 - 1e-6 * n) for n in range(5)),
+        ],
+        # Half the error costs twice the time. Every third setting is a bad one.
+        "alo_search": [
+            {"rmse": {"random": [1e-5 / 2**n + (n % 3 == 1)]}, "quick_ns": {"one_price_ns": 2.0**n}}
+            for n in range(12)
         ],
         "networks": [
             {
@@ -227,8 +236,11 @@ def test_the_summary_lists_every_attempt_and_edit(folder):
 
 
 def test_the_cost_of_half_the_error(folder):
-    (tree,) = folder.summary()["complexity"]
+    alo, tree = folder.summary()["complexity"]
+    assert (alo["method"], alo["settings"]) == ("Improved ALO", 8)
+    assert alo["half_the_error_costs_times"] == pytest.approx(2.0)
     assert (tree["method"], tree["settings"]) == ("Existing tree", 5)
+    assert tree["errors_from_to"] == [1e-3, 1e-3 / 16]
     assert tree["exponent"] == pytest.approx(2.0)
     assert tree["half_the_error_costs_times"] == pytest.approx(4.0)
 

@@ -37,6 +37,7 @@ import numpy as np
 from benchmark_american_network import TABLES, Pricer, baselines
 from differentiable_pricing.ml.american_network_data import LABELS, read_partition
 from differentiable_pricing.ml.american_network_record import add_entry, find_entries
+from freeze_american_network_results import SPEED
 from generate_american_dataset import ROOT, as_json, cpu_model, digest
 from generate_american_dataset import write as write_file
 from measure_american_network import (
@@ -281,8 +282,22 @@ def other_pricers() -> dict[Pricer, float]:
     """Every rival with a rough time per contract in nanoseconds, the fastest first."""
     known = baselines()
     del known[LEFT_OUT]
-    known.update(dict.fromkeys((*TABLES, *IMPROVED_ALO), 5e3))
+    known.update(dict.fromkeys((*TABLES, *IMPROVED_ALO, *rivals_in_gate_4()), 5e3))
     return dict(sorted(known.items(), key=lambda pair: pair[1]))
+
+
+def rivals_in_gate_4() -> list[Pricer]:
+    """The settings of ALO that were the closest rivals in the speed comparison."""
+    path = ROOT / SPEED
+    if not path.exists():  # before the choice, for a rehearsal
+        return []
+    rivals = [
+        rivals["ALO"]
+        for network in json.loads(path.read_bytes())["networks"]
+        for rivals in network["rivals"].values()
+    ]
+    found = {Pricer(rival["method"], rival["setting"]) for rival in rivals if rival is not None}
+    return sorted(pricer for pricer in found if pricer.method == "Improved ALO")
 
 
 def evaluate_rival(

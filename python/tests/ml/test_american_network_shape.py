@@ -142,6 +142,16 @@ def test_a_planted_mistake_is_found(size: float) -> None:
     assert bool((broken["above its upper bound"] >= 0.999 * size).all())
 
 
+def test_a_violation_is_a_fraction_of_the_spot() -> None:
+    contracts = models.random_contracts(1, seed=5)[:4]
+    contracts["dividend_yield"], contracts["maturity"] = 0.12, 2.0
+    lines = np.repeat(contracts[:, None], 3, axis=1)
+    floors = np.zeros(lines.shape)
+    prices = lines["spot"] * (0.1 + np.array([0.0, 1e-3, 1e-3 - 0.9e-6]))
+    broken = shape.rules(lines, prices, floors, "volatility")
+    np.testing.assert_allclose(broken["falls with volatility"].max(axis=1), 0.9e-6, rtol=1e-6)
+
+
 def test_a_price_must_rise_where_the_vega_is_visible() -> None:
     vegas = np.array([[0.0, 0.002, 0.002, 0.002, 0.0005]])
     assert shape.flat_steps(np.array([[1.0, 1.0, 1.1, 1.2, 1.2]]), vegas, 0.001) == (2, 0)

@@ -192,7 +192,7 @@ def study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
         4: {"random: ns for one price": {"value": 600.0}},
     }
     comparison = clone / "artifacts/study/speed.json"
-    comparison.write_text("the times of all pricers\n")
+    comparison.write_text('{"networks": []}\n')
     speed = {"comparison": comparison.name}
     speed["comparison_sha256"] = measure.digest(comparison.read_bytes())
     for gate in (2, 3, 4, 5):
@@ -253,6 +253,21 @@ def test_the_second_holdout_is_for_the_chosen_network_and_only_once(study: dict)
     assert result["checks"]["all"]["price_rmse"]["value"] == pytest.approx(1e-6)
     with pytest.raises(PartitionError, match="already used"):
         use_second_holdout(study, programs)
+
+
+def test_the_closest_rivals_in_gate_4_are_in_the_final_evaluation(study: dict) -> None:
+    before = evaluation.other_pricers()
+    assert Pricer("Improved ALO", "6/3/8/15") not in before
+    rivals = {
+        "random: price": {"ALO": {"method": "Improved ALO", "setting": "6/3/8/15"}},
+        "near_boundary: price": {"ALO": {"method": "ALO", "setting": "7/4/8/16"}},
+        "random: price, delta, and vega": {"ALO": None},
+    }
+    path = measure.ROOT / measure.SPEED
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({"networks": [{"attempt": 2, "rivals": rivals}]}))
+    after = evaluation.other_pricers()
+    assert set(after) - set(before) == {Pricer("Improved ALO", "6/3/8/15")}
 
 
 def test_the_choice_keeps_the_speed_comparison_behind_it(study: dict) -> None:

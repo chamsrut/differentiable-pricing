@@ -185,13 +185,20 @@ class Workshop:
     def train(
         self, name: str, network: Network, seconds: float, generator: torch.Tensor | None = None
     ) -> State:
-        """Ordinary training for this long. A stopped run continues from the file ``name``."""
+        """Ordinary training for this long. A stopped run continues from the file ``name``.
+
+        The best weights may be the first ones, because more training does not always help.
+        """
         trainer = self.trainer(network, seconds)
         path = self.folder / f"{name}.pt"
         if path.exists():
             trainer.resume(load_state(path))
-        elif generator is not None:
-            trainer.generator.set_state(generator)
+        else:
+            if generator is not None:
+                trainer.generator.set_state(generator)
+            before = {"step": "before", "validation_price_rmse": trainer.validate("before")}
+            trainer.state.history.append(before)
+            report(before)
         if trainer.state.seconds < seconds:
             trainer.run(report, lambda state: save_state(path, state))
             # The last step ended a little before the time was over. Without this, a run that

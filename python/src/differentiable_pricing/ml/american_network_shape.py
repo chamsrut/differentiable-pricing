@@ -95,8 +95,6 @@ def rules(lines: np.ndarray, prices: np.ndarray, floors: np.ndarray, moving: str
     ``floors`` is the largest of the European price and the value of exercising.
     """
     call = lines["type"] == 1.0
-    # Errors are measured in units of spot * exp(-yield * maturity). This is never larger.
-    unit = lines["spot"] * np.minimum(1.0, np.exp(-lines["dividend_yield"] * lines["maturity"]))
     most = np.where(
         call,
         lines["spot"],
@@ -108,7 +106,7 @@ def rules(lines: np.ndarray, prices: np.ndarray, floors: np.ndarray, moving: str
         broken["above a straight line"] = above_chords(lines["spot"], prices)
     else:
         broken["falls with volatility"] = falls(prices)
-    return {name: amount / unit for name, amount in broken.items()}
+    return {name: amount / lines["spot"] for name, amount in broken.items()}
 
 
 def flat_steps(prices: np.ndarray, vegas: np.ndarray, smallest: float) -> tuple[int, int]:

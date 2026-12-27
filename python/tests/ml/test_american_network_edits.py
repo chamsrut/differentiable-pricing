@@ -411,6 +411,25 @@ def test_a_stopped_edit_continues_and_cannot_change(
     assert events == ["attempt_started", "attempt_continued", "attempt_finished"]
 
 
+def test_more_training_never_makes_a_network_worse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    network, examples = trained(FORMS[0])
+    config = {"limits": measure.load_config()["limits"], "training": small_training()}
+    workshop = script.Workshop(config, FORMS[0], examples, examples, len(examples), 1, tmp_path)
+
+    def bad_step(trainer: script.Trainer) -> dict:
+        trainer.state.step += 1
+        trainer.state.parameters = trainer.state.parameters * 1.5
+        return {}
+
+    monkeypatch.setattr(script.Trainer, "second_order_step", bad_step)
+    state = workshop.train("rival", network, 0.2)
+    assert len(state.history) > 1 and state.best_step == state.history[0]["step"] == "before"
+    assert torch.equal(script.with_best(network, state).parameters, network.parameters)
+    assert state.history[1]["validation_price_rmse"] > state.best_rmse
+
+
 def test_a_training_that_is_over_stays_over(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -437,7 +456,7 @@ def test_a_training_that_is_over_stays_over(
     first = workshop.train("trained", network, 2.8)
     saved = (tmp_path / "trained.pt").read_bytes()
     again = workshop.train("trained", network, 2.8)
-    assert len(steps) == 2 and len(first.history) == len(again.history) == 2
+    assert len(steps) == 2 and len(first.history) == len(again.history) == 3
     assert (tmp_path / "trained.pt").read_bytes() == saved
 
 
