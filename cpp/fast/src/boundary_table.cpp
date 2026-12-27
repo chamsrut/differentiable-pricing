@@ -127,19 +127,20 @@ class BoundaryTable final : public BoundarySource {
     };
 
     // What the entries are added to: the first guess, or a simple curve with the right value at
-    // expiry, which is that of attempt 3 of task 10B.
+    // expiry. Attempt 3 of task 10B uses the same curve.
     [[nodiscard]] Vs base(const Scaled& put, const float expiry, const std::size_t moment) const {
         const Vs left = load_vector<Vs>(&left_[moment]);
         return first_guess_ ? FirstGuess<Vs>(put, left, load_vector<Vs>(&per_left_[moment]))
                                   .gaps(first_guess_steps)
                             : (square_root(left * left + expiry * expiry) + expiry) * 0.5F;
     }
-    // Only the simple curve needs it.
+    // Only the simple curve needs it. With a low volatility and a short maturity, the gap can be
+    // hundreds of standard deviations wide. The limit only keeps it finite.
     [[nodiscard]] float gap_at_expiry(const Scaled& put) const {
         return first_guess_ || put.yield <= put.rate
                    ? 0.0F
                    : static_cast<float>(
-                         std::min(logarithm(put.yield / put.rate) * put.per_deviation, 30.0));
+                         std::min(logarithm(put.yield / put.rate) * put.per_deviation, 1000.0));
     }
 
     void fill(Grid& grid, const bool negative, const BoundarySource& solver) {

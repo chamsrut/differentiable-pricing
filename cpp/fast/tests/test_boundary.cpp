@@ -298,6 +298,21 @@ void test_the_tables() {
     }
 }
 
+// Here the boundary is 90 standard deviations from the strike, and the spot only 36. Whoever
+// exercises now loses 0.3% of the spot.
+void test_a_table_finds_a_boundary_far_from_the_strike() {
+    const Contract contract{OptionType::call, {130.82, 68.567, 0.1312, 0.076741, 0.015086, 0.05}};
+    const auto& [spot, strike, maturity, rate, yield, volatility] = contract.input;
+    const double held =
+        dp::black_scholes(contract.type, {spot, strike, maturity, rate, yield, volatility}).price;
+    expect_true(held > spot - strike + 0.003 * spot, "exercising now loses money");
+    for (const bool first_guess : {true, false}) {
+        BoundaryPricer pricer(dp::fast::boundary_table({8, 8, 8}, first_guess));
+        expect_near(greeks(pricer, contract).price, held, 1e-9 * spot,
+                    first_guess ? "with the first guess" : "without the first guess");
+    }
+}
+
 void test_bad_input_is_rejected() {
     const auto throws = [](const auto& action, const std::string& message) {
         expect_throws<std::invalid_argument>(action, message);
@@ -396,6 +411,8 @@ int main() {
         {"no early exercise means the European price",
          test_no_early_exercise_means_the_european_price},
         {"the tables", test_the_tables},
+        {"a table finds a boundary far from the strike",
+         test_a_table_finds_a_boundary_far_from_the_strike},
         {"bad input is rejected", test_bad_input_is_rejected},
         {"quick functions", test_quick_functions},
         {"SHA-256", test_sha256},

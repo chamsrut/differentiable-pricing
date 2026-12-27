@@ -219,11 +219,21 @@ authoritative for them.
 
 **Task 10B, in the order of its run protocol.** The project owner approved
 [its settings](tasks/active/task-10b-network-inside-the-formula.md) before any network was
-trained (DEC-055), so they no longer change. The two label checks and gate 1 passed.
-Attempt 1, the smallest network, met every error limit, so the early stop cannot apply
-any more. The other attempts run one after another. After them come the shape checks, the
-speed comparison, the choice of one network, and the second holdout. Then the project
-owner starts the final evaluation, which no agent may do.
+trained (DEC-055), so they no longer change. The two label checks and gate 1 passed. So far:
+
+- **Attempts 1 and 2** (1,447 and 4,935 weights) meet every error limit and have no material
+  shape violation, so the early stop cannot apply any more. The larger one is not more
+  accurate.
+- **Attempt 3**, which does without the first guess, failed gates 3 and 5. One contract next
+  to the boundary is off by 1.1e-4 of spot instead of 1e-4. And its form goes wrong where
+  the boundary is more than 30 standard deviations from the strike.
+- **A stronger rival came out of attempt 3**: a table that holds the whole boundary. In rough
+  timings it is faster than every network, so the report will probably have to say that a
+  table is as good (gate 4 does not depend on it).
+
+The other attempts run one after another. After them come the speed comparison, the choice of
+one network, and the second holdout. Then the project owner starts the final evaluation,
+which no agent may do.
 
 [The record of attempts](american-network-attempts.jsonl) says what was run and what came
 out. An attempt that started but did not finish may start again with the same command. The
