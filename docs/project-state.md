@@ -259,12 +259,11 @@ One large rented CPU machine is planned for the training prices and the training
 or for $4.32 without the risk that it is taken away (prices of 27 December 2026).
 
 - The project owner approves every rental before it starts.
-- Only synthetic data goes there, never market data.
 - A spot machine can be stopped at any time. So a run saves its state often, and the state is
   copied off the machine.
 - A short test comes first. It has to show how the machine is controlled, and how much faster it
   really is. From the cloud session, Verda's API can be reached, but SSH cannot.
-- Step 2 stays on its four cores, so that all its attempts run under the same conditions.
+- Verda is for step 3 only. Step 2 stays on the machine of the cloud session.
 
 Three tests would show whether the work is good enough for a paper, or useful to a trading
 desk. They are aims, not limits. The specification of each step sets its own limits.
