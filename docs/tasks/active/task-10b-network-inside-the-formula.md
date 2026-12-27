@@ -453,7 +453,10 @@ command was `python3 scripts/check_american_labels.py`.
 | A check on the first holdout | `python3 scripts/measure_american_network.py holdout_1 ATTEMPT` |
 | The choice | `python3 scripts/measure_american_network.py choose` |
 | Gate 6 | `python3 scripts/measure_american_network.py holdout_2` |
+| A rehearsal of gate 7 on validation data | `python3 scripts/evaluate_american_network.py --rehearse` |
 | Gate 7, only by the project owner | `python3 scripts/evaluate_american_network.py --final` |
+| A summary and a chart for a review | `python3 scripts/freeze_american_network_results.py --draft FOLDER` |
+| The frozen copy, after that review | The same script with `--freeze`, then `--check` |
 
 **Details that the plan left open.** They were settled before any of these results existed.
 
@@ -463,6 +466,10 @@ command was `python3 scripts/check_american_labels.py`.
   the start. So both have the same size and the same training time behind them.
 - **Speed.** The errors behind "equal error" are measured against the reference, on the
   contracts that are timed. The list near the boundary has 100,000 contracts, like the
-  random one.
+  random one. The comparison stops without a result if other programs use more than 3% of
+  the machine at any time.
+- **Final evaluation.** If it is stopped after the final set is opened, the same command
+  on the same machine goes on. It reads the final files only once and computes nothing
+  twice. A start that is recorded on any branch of GitHub stops a start elsewhere.
 - **Choice.** "Within 10%" counts from the fastest network. The times are those of one
   price alone, on random contracts, from one run that times all networks together.
