@@ -14,6 +14,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 
 import benchmark_american_network as speed
+import freeze_american_network_results as freeze
 import measure_american_network as measure
 from benchmark_american_network import KINDS, LISTS, Pricer
 from differentiable_pricing.ml.american_network_record import add_entry, read_record
@@ -371,7 +372,19 @@ def test_every_network_gets_an_entry_from_the_same_comparison(
     assert first["comparison_sha256"] == second["comparison_sha256"]
     content = (tmp_path / first["comparison"]).read_bytes()
     assert measure.digest(content) == first["comparison_sha256"]
-    assert len(json.loads(content)["alo_search"]) == 2
+    comparison = json.loads(content)
+    assert len(comparison["alo_search"]) == 2
+    # The committed copy names the networks without a path of this machine, and the freeze script
+    # of the results can read it.
+    names = [line["setting"] for line in comparison["pricers"] if line["method"] == "Network"]
+    assert sorted(names) == ["attempt 1", "attempt 2"] and str(tmp_path).encode() not in content
+    assert sorted(comparison["left_out_near_the_boundary"]) == ["attempt 1", "attempt 2"]
+    assert [line["attempt"] for line in comparison["networks"]] == [1, 2]
+    for line in comparison["pricers"]:
+        error, ns = freeze.price_and_time(line)
+        assert error >= 0.0 and ns > 0.0
+    for line in comparison["networks"]:
+        assert {"rivals", "tables_as_good", "outside_the_trained_range"} < set(line)
     report = json.loads((tmp_path / "attempt-01/speed.json").read_text())
     rival = report["rivals"]["random: price"]["ALO"]
     assert rival["setting"] in {pricer.setting for pricer in settings}

@@ -12,9 +12,9 @@
 network. ``accuracy`` is gates 2 and 3 for a trained network: whether C++ and Python agree, and the
 errors on the validation set. ``shape`` is gate 5: whether its prices move with the spot and the
 volatility as they must. ``holdout_1`` is a check along the way. ``choose`` picks one network by the
-rule of the specification and copies it to cpp/fast/models. ``holdout_2`` is gate 6 for that
-network, and it works only once. Each takes a minute or two on four cores and adds its result to the
-record of task 10B.
+rule of the specification, and copies its model to cpp/fast/models and the speed comparison to docs.
+``holdout_2`` is gate 6 for that network, and it works only once. Each takes a minute or two on four
+cores and adds its result to the record of task 10B.
 
 All prices come from the C++ programs, so the errors include their rounding. The other scripts of
 task 10B use the functions below.
@@ -55,6 +55,7 @@ from differentiable_pricing.ml.american_network_shape import (
     switches,
     volatility_lines,
 )
+from freeze_american_network_results import SPEED
 from generate_american_dataset import (
     ALO,
     COLUMNS,
@@ -708,13 +709,19 @@ def choose_network(config: Mapping[str, Any]) -> tuple[dict[str, Any], list[dict
 
 
 def choose(config: Mapping[str, Any], commit: str) -> None:
-    """Records the choice, which is final, and copies the model to where it is committed."""
+    """Records the choice, which is final, and copies the files behind it to where Git has them."""
     record = ROOT / config["record"]
     if find_entries(record, "choice"):
         raise ValueError("the choice was already made")
     chosen, good = choose_network(config)
     if about_network(config, chosen["attempt"])["model_sha256"] != chosen["model_sha256"]:
         raise ValueError(f"the model file of attempt {chosen['attempt']} is not the measured one")
+    speed = last_result(config, 4, chosen["model_sha256"])
+    assert speed is not None
+    comparison = (ROOT / config["output"] / speed["comparison"]).read_bytes()
+    if digest(comparison) != speed["comparison_sha256"]:
+        raise ValueError("the speed comparison is not the recorded one")
+    write_file(ROOT / SPEED, comparison)
     shutil.copytree(attempt_folder(config, chosen["attempt"]) / "model", CHOSEN, dirs_exist_ok=True)
     about = {"commit": commit, "config_sha256": config["sha256"], "passed_gates_3_to_5": good}
     add_entry(record, "choice", {**chosen, **about}, once={})

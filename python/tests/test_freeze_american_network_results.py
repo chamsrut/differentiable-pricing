@@ -1,0 +1,260 @@
+"""The freeze script of task 10B: what it says, and that --check notices any change."""
+
+import importlib.util
+import json
+import shutil
+import xml.etree.ElementTree as ElementTree
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+ERRORS = ("price_rmse", "price_p99", "price_max", "delta_rmse", "vega_rmse")
+TABLE_MB = 700_000
+
+
+@pytest.fixture
+def freeze(monkeypatch) -> ModuleType:
+    scripts = ROOT / "scripts"
+    monkeypatch.syspath_prepend(str(scripts))
+    path = scripts / "freeze_american_network_results.py"
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def pricer(method: str, setting: str, ns: float, error: float, bytes_: int = 0) -> dict:
+    errors = {"price": {"rmse": error}}
+    times = {"one_price_ns": {"median": ns}, "bytes": bytes_}
+    places = ("random", "near_boundary")
+    return {
+        "method": method,
+        "setting": setting,
+        "errors": dict.fromkeys(places, errors),
+        "times": dict.fromkeys(places, times),
+    }
+
+
+def speed_report() -> dict:
+    """A comparison in which a tree needs four times the time for half the error."""
+    trees = [pricer("Existing tree", str(n), 1000.0 * 4**n, 1e-3 / 2**n) for n in range(5)]
+    return {
+        "cpu": "CPU",
+        "machine": {"compiler": "GCC", "flags": "-O3"},
+        "contracts": {"random": 20000},
+        "pricers": [
+            pricer("Network", "attempt 1", 630.0, 6e-7, 2000),
+            pricer("Network", "attempt 3", 700.0, 5e-7, 2200),
+            pricer("Boundary table", "30x15x12", 590.0, 6e-7, TABLE_MB),
+            pricer("Improved ALO", "7/4/8/15", 1500.0, 4e-7),
+            *trees,
+        ],
+        "networks": [
+            {
+                "attempt": attempt,
+                "rivals": {"random: price": {"network_ns": ns, "ALO": None}},
+                "tables_as_good": ["30x15x12"],
+                "outside_the_trained_range": {"left_to_alo": 3},
+            }
+            for attempt, ns in ((1, 630.0), (3, 700.0))
+        ],
+    }
+
+
+def final_report(freeze: ModuleType, model: str) -> dict:
+    pairs = ("network against reference", "network against labels", "labels against reference")
+    found = {pair: {"all": {"price": {"rmse": 6e-7}}, "by_type": {}} for pair in pairs}
+    return {
+        "model_sha256": model,
+        "contracts": 200000,
+        "all": {"left_to_alo": 0, **found},
+        "near_boundary": {"left_to_alo": 5, **found},
+        "checks": {"price_rmse": {"value": 6e-7, "limit": 3e-6, "passed": True}},
+        "rivals": [
+            {"method": "ALO", "setting": "5/2/8/16", "errors": {}},
+            {"method": "Existing PDE", "setting": "50x25", "failed": "its program ended"},
+        ],
+    }
+
+
+class Folder:
+    """A small copy of the repository that holds made-up results."""
+
+    def __init__(self, freeze: ModuleType, root: Path) -> None:
+        self.freeze = freeze
+        self.root = root
+        for name in (freeze.CONFIG, freeze.RECORD, freeze.SPEED, f"{freeze.MODEL}/manifest.txt"):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / freeze.CONFIG, root / freeze.CONFIG)
+        self.config = freeze.digest((root / freeze.CONFIG).read_bytes())
+        (root / freeze.MODEL / "manifest.txt").write_text("the chosen model\n")
+        self.model = freeze.digest(b"the chosen model\n")
+        comparison = freeze.compact_json(speed_report())
+        (root / freeze.SPEED).write_bytes(comparison)
+        self.lines: list[dict] = []
+        self.fill(freeze.digest(comparison))
+        self.save()
+
+    def add(self, event: str, **values) -> dict:
+        about = {"utc": "2026-12-27 00:00:00", "commit": "0" * 40, "config_sha256": self.config}
+        self.lines.append({"event": event, **about, **values})
+        return self.lines[-1]
+
+    def gate(self, gate: int, passed: bool = True, **values) -> dict:
+        return self.add("gate", gate=gate, passed=passed, **{"checks": {}, **values})
+
+    def start(self, attempt: int, kind: str = "training", **values) -> None:
+        network = {"form": "corrects_first_guess", "hidden": [32, 32], "reason": "a try"}
+        self.add("attempt_started", attempt=attempt, kind=kind, **network, **values)
+
+    def finish(self, attempt: int, model: str, **values) -> None:
+        about = {"weights": 1447, "seconds": 9000, "model_sha256": model}
+        self.add("attempt_finished", attempt=attempt, **about, **values)
+
+    def fill(self, comparison: str) -> None:
+        self.gate(1)
+        self.start(1)
+        self.finish(1, self.model)
+        errors = {name: {"value": 6e-7, "limit": 3e-6, "passed": True} for name in ERRORS}
+        self.gate(2, model_sha256=self.model)
+        self.gate(3, model_sha256=self.model, checks={"all": errors, "near_boundary": errors})
+        self.start(2)  # it was stopped and never came back
+        self.start(3, kind="weight edit", edit="last-layer", parent=1, rival=1)
+        scores = {
+            name: {"all": {"price_rmse": value}}
+            for name, value in (("edited", 5e-7), ("trained", 6e-7), ("parent", 7e-7))
+        }
+        self.finish(3, "another model", seconds_of_the_edit=60, scores=scores)
+        self.gate(3, passed=False, model_sha256="another model", checks={"all": errors})
+        self.gate(5, model_sha256=self.model)
+        time = {"random: ns for one price": {"value": 630.0, "limit": 1000, "passed": True}}
+        # The first comparison met a busy machine. The second one counts.
+        self.gate(4, False, model_sha256=self.model, comparison_sha256="old", checks=time)
+        self.gate(4, model_sha256=self.model, comparison_sha256=comparison, checks=time)
+        self.add("choice", attempt=1, model_sha256=self.model)
+        self.gate(6, model_sha256=self.model)
+
+    def finish_the_evaluation(self, *, passed: bool = True) -> None:
+        self.gate(7, passed, model_sha256=self.model)
+        content = json.dumps(final_report(self.freeze, self.model)).encode()
+        (self.root / self.freeze.FINAL).write_bytes(content)
+        self.add("final_finished", report_sha256=self.freeze.digest(content))
+        self.save()
+
+    def save(self) -> None:
+        lines = "".join(json.dumps(line) + "\n" for line in self.lines)
+        (self.root / self.freeze.RECORD).write_text(lines)
+
+    def run(self, *arguments: str) -> None:
+        self.freeze.main(list(arguments), self.root)
+
+    def summary(self) -> dict:
+        return self.freeze.summarize(self.freeze.Sources(self.root))
+
+
+@pytest.fixture
+def folder(freeze, tmp_path) -> Folder:
+    return Folder(freeze, tmp_path / "copy")
+
+
+def test_a_draft_comes_before_the_final_evaluation_but_a_frozen_copy_does_not(folder, tmp_path):
+    folder.run("--draft", str(tmp_path / "draft"))
+    summary = json.loads((tmp_path / "draft/american_network_results_v1.json").read_text())
+    assert summary["outcome"] == "not finished" and summary["final"] is None
+    assert (tmp_path / "draft/american_network_error_time.svg").exists()
+    for command in ("--freeze", "--check"):
+        with pytest.raises(SystemExit, match="has not finished"):
+            folder.run(command)
+    assert not (folder.root / folder.freeze.RESULTS).exists()
+
+
+def test_any_change_after_freezing_is_noticed(folder):
+    folder.finish_the_evaluation()
+    folder.run("--freeze")
+    folder.run("--check")
+    freeze = folder.freeze
+    names = (freeze.RESULTS, freeze.CHART, freeze.RECORD, freeze.SPEED, freeze.FINAL)
+    for name in (*names, freeze.CONFIG, f"{freeze.MODEL}/manifest.txt"):
+        path = folder.root / name
+        before = path.read_bytes()
+        changed = before.replace(b"630.0", b"630.1", 1)
+        path.write_bytes(changed if changed != before else before + b" ")
+        with pytest.raises(SystemExit):
+            folder.run("--check")
+        path.write_bytes(before)
+    folder.run("--check")
+
+
+@pytest.mark.parametrize(("passed", "outcome"), [(True, "go"), (False, "no-go")])
+def test_the_outcome_needs_every_gate(folder, passed, outcome):
+    folder.finish_the_evaluation(passed=passed)
+    summary = folder.summary()
+    assert summary["outcome"] == outcome
+    assert [gate["gate"] for gate in summary["gates"]] == [1, 2, 3, 4, 5, 6, 7]
+    # The first result of gate 4 stays visible.
+    assert [gate["times_measured"] for gate in summary["gates"]] == [1, 1, 1, 2, 1, 1, 1]
+    assert summary["final"]["rivals_that_failed"] == ["Existing PDE 50x25"]
+
+
+def test_a_gate_without_a_result_is_not_a_go(folder):
+    folder.finish_the_evaluation()
+    folder.lines = [line for line in folder.lines if line.get("gate") != 6]
+    folder.save()
+    assert folder.summary()["outcome"] == "no-go"
+
+
+def test_the_summary_lists_every_attempt_and_edit(folder):
+    summary = folder.summary()
+    first, second, third = summary["attempts"]
+    assert first["errors"]["near_boundary"] == dict.fromkeys(ERRORS, 6e-7)
+    assert (first["ns"], first["accurate"], first["fast"], first["right_shape"]) == (
+        630.0,
+        True,
+        True,
+        True,
+    )
+    assert (second["attempt"], second["finished"]) == (2, False)
+    assert third["accurate"] is False and "ns" not in third
+    (edit,) = summary["weight_edits"]
+    assert (edit["edit"], edit["parent"], edit["better_than_training"]) == ("last-layer", 1, True)
+    assert summary["chosen"]["weights"] == 1447
+    assert summary["tables_as_good"] == ["30x15x12"]
+    assert summary["bytes"]["Boundary table 30x15x12"] == TABLE_MB
+    assert summary["meets_the_limits_of_the_roadmap"] == {"price_rmse": True, "ns": True}
+
+
+def test_the_cost_of_half_the_error(folder):
+    (tree,) = folder.summary()["complexity"]
+    assert (tree["method"], tree["settings"]) == ("Existing tree", 5)
+    assert tree["exponent"] == pytest.approx(2.0)
+    assert tree["half_the_error_costs_times"] == pytest.approx(4.0)
+
+
+@pytest.mark.parametrize(
+    ("event", "name", "message"),
+    [
+        ("choice", "model_sha256", "not the chosen one"),
+        ("gate", "comparison_sha256", "not the one behind the choice"),
+        ("attempt_started", "config_sha256", "another configuration"),
+        ("final_finished", "report_sha256", "not the recorded one"),
+    ],
+)
+def test_files_that_do_not_belong_together_are_refused(folder, tmp_path, event, name, message):
+    folder.finish_the_evaluation()
+    line = [line for line in folder.lines if line["event"] == event and name in line][-1]
+    line[name] = "something else"
+    folder.save()
+    with pytest.raises(SystemExit, match=message):
+        folder.run("--draft", str(tmp_path / "draft"))
+
+
+def test_the_chart_shows_the_chosen_network_only(folder):
+    freeze = folder.freeze
+    drawing = freeze.chart(freeze.Sources(folder.root)).decode()
+    ElementTree.fromstring(drawing)
+    assert drawing.count(f'r="7.0" fill="{freeze.NETWORK}"') == 2  # one dot in each panel
+    assert "20,000 random contracts" in drawing
+    assert "nan" not in drawing and "inf" not in drawing

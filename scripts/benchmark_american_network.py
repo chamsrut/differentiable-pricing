@@ -27,7 +27,8 @@ from typing import Any, Final, NamedTuple
 import numpy as np
 from differentiable_pricing.ml.american_network_data import CONTRACT, LABELS
 from differentiable_pricing.ml.american_network_record import find_entries
-from generate_american_dataset import ROOT, as_json, cpu_model, digest
+from freeze_american_network_results import compact_json
+from generate_american_dataset import ROOT, cpu_model, digest
 from generate_american_dataset import write as write_file
 from measure_american_network import (
     PROCESSES,
@@ -461,7 +462,14 @@ def compare(
                     name: summary(values[~np.isnan(values[:, 0])])
                     for name, values in found[pricer].items()
                 },
-                "times": {name: times[name][pricer] for name in times},
+                "times": {
+                    name: {
+                        key: value
+                        for key, value in found_times[pricer].items()
+                        if key not in Pricer._fields
+                    }
+                    for name, found_times in times.items()
+                },
             }
             for pricer in found
         ],
@@ -514,27 +522,41 @@ def main(arguments: list[str] | None = None) -> None:
         networks[Pricer("Network", str(attempt_folder(config, attempt) / "model"))] = attempt
         seconds[attempt] = found[-1]["seconds"]
     report, verdicts = compare(config, programs, list(networks), improved_alo(), baselines())
-    report = {
-        "attempts": attempts,
-        "commit": commit,
-        "config_sha256": config["sha256"],
-        "programs": programs.digests,
-        "cpu": cpu_model(),
-        **writable(report),
-    }
-    content = as_json(report)
-    path = output / f"speed-{digest(content)[:12]}.json"
-    write_file(path, content)
-    all_passed = True
     for network, attempt in networks.items():
-        verdict = verdicts[network]
-        for title, rivals in verdict["rivals"].items():
+        for title, rivals in verdicts[network]["rivals"].items():
             for name in ("ALO", "table inside the design"):
                 if rivals[name] is not None:
                     rivals[name]["break_even_prices"] = break_even(
                         rivals["network_ns"], rivals[name]["ns"], seconds[attempt]
                     )
             print(f"attempt {attempt}, {title}: {rivals['network_ns']:.0f} ns, {rivals['ALO']}")
+    names = {network.setting: f"attempt {attempt}" for network, attempt in networks.items()}
+    for line in report["pricers"]:
+        line["setting"] = names.get(line["setting"], line["setting"])
+    left_out = report["left_out_near_the_boundary"]
+    report["left_out_near_the_boundary"] = {names[path]: left_out[path] for path in left_out}
+    about_networks = ("rivals", "tables_as_good", "outside_the_trained_range")
+    content = compact_json(
+        {
+            "commit": commit,
+            "config_sha256": config["sha256"],
+            "programs": programs.digests,
+            "cpu": cpu_model(),
+            **writable(report),
+            "networks": [
+                {
+                    "attempt": attempt,
+                    **writable({name: verdicts[network][name] for name in about_networks}),
+                }
+                for network, attempt in networks.items()
+            ],
+        }
+    )
+    path = output / f"speed-{digest(content)[:12]}.json"
+    write_file(path, content)
+    all_passed = True
+    for network, attempt in networks.items():
+        verdict = verdicts[network]
         print_checks(verdict["checks"])
         about = {
             **about_network(config, attempt),

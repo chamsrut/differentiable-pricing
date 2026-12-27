@@ -191,8 +191,12 @@ def study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
         3: {"all": {"price_rmse": {"value": 1e-6}}},
         4: {"random: ns for one price": {"value": 600.0}},
     }
+    comparison = clone / "artifacts/study/speed.json"
+    comparison.write_text("the times of all pricers\n")
+    speed = {"comparison": comparison.name}
+    speed["comparison_sha256"] = measure.digest(comparison.read_bytes())
     for gate in (2, 3, 4, 5):
-        entry = {"gate": gate, "attempt": 2, "model_sha256": model, "comparison_sha256": "one"}
+        entry = {"gate": gate, "attempt": 2, "model_sha256": model, **speed}
         add_entry(record, "gate", {**entry, **made, "checks": checks.get(gate, {})})
     commit_all(clone, "gates 1 to 5")
     run_git(clone, "push", "--quiet", "--set-upstream", "origin", "HEAD")
@@ -249,6 +253,19 @@ def test_the_second_holdout_is_for_the_chosen_network_and_only_once(study: dict)
     assert result["checks"]["all"]["price_rmse"]["value"] == pytest.approx(1e-6)
     with pytest.raises(PartitionError, match="already used"):
         use_second_holdout(study, programs)
+
+
+def test_the_choice_keeps_the_speed_comparison_behind_it(study: dict) -> None:
+    comparison = measure.ROOT / "artifacts/study/speed.json"
+    before = comparison.read_bytes()
+    comparison.write_text("other times\n")
+    with pytest.raises(ValueError, match="not the recorded one"):
+        measure.choose(study, "a commit")
+    assert not find_entries(record_of(study), "choice") and not measure.CHOSEN.exists()
+    comparison.write_bytes(before)
+    measure.choose(study, "a commit")
+    assert (measure.ROOT / measure.SPEED).read_bytes() == before
+    assert (measure.CHOSEN / "manifest.txt").exists()
 
 
 def test_nothing_opens_the_second_holdout_too_early(
