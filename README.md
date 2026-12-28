@@ -276,18 +276,19 @@ Its error is fixed too, so it cannot be lowered by spending more time per price.
 | American neural-pricer feasibility pilot (task 9G) | **Complete — negative.** `validation_gates_failed` / `failure_to_learn`; final partition unconsumed |
 | Adaptive development loop (task 9H) | Archived exploratory; not a project result |
 | Roadmap step 1: fair C++ baselines and a data generator (task 10A) | **Complete** — results frozen, training labels accepted independently |
-| Roadmap step 2: a small network inside ALO's formula (task 10B) | In progress — two networks meet every error limit and shape rule; their speed is not measured yet |
+| Roadmap step 2: a small network inside ALO's formula (task 10B) | In progress — eight networks meet every error limit and shape rule; the official speed test is next |
 | Roadmap steps 3–5: cash dividends, real quotes, volatility surface | Not started |
-| Deterministic artifact export, native C++ inference | Not implemented |
+| Model file and native C++ inference for the American network | Built in task 10B; no network is accepted yet |
 | Swaption stages 3–4 | Not started |
 
 The current, authoritative state and the exact next task:
 [docs/project-state.md](docs/project-state.md).
 
-No generated dataset, weight file, raw study report, or market-derived artefact
-is checked in. The repository carries versioned snapshots under `docs/results/`
-and deterministic, CI-checked SVG figures under `docs/figures/` rendered from
-those snapshots alone.
+No generated dataset, raw study report, or market-derived artefact is checked in.
+The only weight files are those of task 10B: the models of its attempts in
+`cpp/fast/models/`, and a few tiny networks for tests. The repository carries
+versioned snapshots under `docs/results/` and deterministic, CI-checked SVG
+figures under `docs/figures/` rendered from those snapshots alone.
 
 ---
 
@@ -298,7 +299,8 @@ those snapshots alone.
   independent PDE mapping check at 21/21 rows and an exact
   European-to-American transfer lift at eight pinned probes — and then neither
   arm met the predeclared validation gates. That negative is frozen and is
-  never reinterpreted as a partial success.
+  never reinterpreted as a partial success. The networks of task 10B still
+  have to pass the official speed test and the final evaluation.
 - **One seed and one budget cannot establish a transfer hypothesis.** Task 9G's
   better transfer-arm validation RMSE is confounded by the arm-seeded epoch
   shuffle. A real claim needs at least five seeds and several label budgets.
@@ -309,8 +311,10 @@ those snapshots alone.
 - **Cross-engine agreement on the dataset is thin.** The 21-row PDE check is
   mapping-consistency evidence only — not a dataset-scale cross-check of
   250,000 labels, and not converged American-price truth.
-- **No latency claim for a network.** The classical pricers are timed, but no
-  network runs in C++ yet, so no measured speedup exists. FLOP and
+- **No official speed of a network yet.** The networks of task 10B run in C++.
+  They were compared with the classical pricers on a shared cloud machine
+  ([report](docs/american-network-speed-elsewhere.json)), but the test that
+  counts runs on a rented machine and is still to come. FLOP and
   memory-bandwidth arithmetic are plausibility checks, never latency results.
 - **In-envelope interpolation only.** No boundary, extrapolation/OOD, or
   scenario-shock partition has been built or evaluated.
@@ -318,8 +322,9 @@ those snapshots alone.
   reads three sessions of a proprietary archive read-only and produces no price,
   Greek, label, or calibrated value. Dividend amounts, borrow and carry, and
   corporate-action adjustments are unavailable in it.
-- **No production or deployment claim.** C++ artifact loading is not
-  implemented; the shipped inference core is `SmoothMlp` alone.
+- **No production or deployment claim.** The C++ pricer of task 10B loads a
+  network from a model file, but no network is accepted, and nothing here has
+  been hardened or monitored for production use.
 
 Full, decision-linked list: [docs/project-state.md](docs/project-state.md),
 "Current limitations and non-claims".

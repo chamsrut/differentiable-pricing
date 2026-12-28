@@ -125,16 +125,14 @@ session checked the labels with its own solver and accepted the method. Frozen:
 [results/american_dataset_v2_manifest.json](results/american_dataset_v2_manifest.json),
 [figures/american_baselines_error_time.svg](figures/american_baselines_error_time.svg).
 
-**Roadmap step 2 — in progress, no result yet (DEC-055).**
+**Roadmap step 2 — in progress (DEC-055).**
 [Task 10B](tasks/active/task-10b-network-inside-the-formula.md) puts a small network
-inside ALO's formula: it corrects a first guess of the exercise boundary, and the exact
-formula does the rest. In exploratory runs with a small table in the network's place, this
-was 2.7 times as fast as the best ALO at the same error. A trained network will probably
-be about twice as fast as ALO at an error of 1e-6. Beating the table is a long shot.
+inside ALO's formula: it corrects a first version of the exercise boundary, and the exact
+formula does the rest. The pricer runs in C++ from a model file. Eight trained networks meet
+every error limit and every shape rule on validation data. None is accepted yet: the official
+speed test, the second holdout, and the final evaluation are still to come.
 
-**Not built:** no accepted American neural surrogate; no deterministic C++-loadable model
-artifact; no native C++ inference path; no SPY dataset or surrogate. C++ deployment today
-is `SmoothMlp` inference only.
+**Not built:** no accepted American neural surrogate, and no SPY dataset or surrogate.
 
 ---
 
@@ -186,10 +184,10 @@ is `SmoothMlp` inference only.
   workflow divides by Vega, and Gamma gets one only if a future declared
   workflow makes Gamma-near-zero operationally relevant. Gamma is assessed on
   accuracy, sign/convexity behaviour, and crossover curvature (freeze v2.4, section 12).
-- **No latency claim for a network.** The times of the classical pricers are measured
-  (DEC-053), but no native inference path exists, so no measured speedup exists.
-  Memory-bandwidth and FLOP arithmetic are plausibility checks, never latency
-  results (freeze v2.4, section 11).
+- **No official speed of a network yet.** The times of the classical pricers are measured
+  (DEC-053). The networks of task 10B were compared with them on the shared machine of the
+  cloud session, where the limits do not count (DEC-058). Memory-bandwidth and FLOP arithmetic
+  are plausibility checks, never latency results (freeze v2.4, section 11).
 - **In-envelope interpolation only.** No boundary, extrapolation/OOD, or
   scenario-shock partition has been built or evaluated.
 - **No calibrated curve or volatility surface exists.** The real-market track
@@ -217,30 +215,44 @@ authoritative for them.
 
 ## Exact next task
 
-**Task 10B, in the order of its run protocol.** The project owner approved
+**Task 10B: the official speed test.** The project owner approved
 [its settings](tasks/active/task-10b-network-inside-the-formula.md) before any network was
-trained (DEC-055), so they no longer change. The two label checks and gate 1 passed. So far:
+trained (DEC-055), so they no longer change. The two label checks and gate 1 passed, and all
+ten planned attempts are done. Errors are typical price errors on the validation set, as a
+fraction of spot, with a limit of 3e-6:
 
-- **Attempts 1 and 2** (1,447 and 4,935 weights) meet every error limit and have no material
-  shape violation, so the early stop cannot apply any more. The larger one is not more
-  accurate.
-- **Attempt 3**, which does without the first guess, failed gates 3 and 5. One contract next
-  to the boundary is off by 1.1e-4 of spot instead of 1e-4. And its form goes wrong where
-  the boundary is more than 30 standard deviations from the strike.
-- **A stronger rival came out of attempt 3**: a table that holds the whole boundary. In rough
-  timings it is faster than every network, so the report will probably have to say that a
-  table is as good (gate 4 does not depend on it).
-- **Attempt 4**, the plain network with 8,705 weights, failed every error limit. Its typical
-  error is 8.5e-6, about 30 times that of attempt 1.
-- **Next are attempts 7 and 8** with a new design (DEC-057): one shared curve replaces the
-  first guess. Then the best design runs again with two other seeds (attempts 5 and 6), and
-  the weight edits follow.
+| Attempt | Design | Weights | Error | Gates 3 and 5 |
+|---|---|---:|---:|---|
+| 1 | First guess, 2 × 32 neurons | 1,447 | 2.9e-7 | Passed |
+| 2 | First guess, 2 × 64 | 4,935 | 3.1e-7 | Passed |
+| 3 | No first guess, 2 × 64 | 4,935 | 7.5e-7 | Failed near the boundary |
+| 4 | Plain network without the formula, 3 × 64 | 8,705 | 8.5e-6 | Failed every error limit |
+| 7 | Shared curve (DEC-057), 2 × 32 | 1,447 | 3.1e-7 | Passed |
+| 8 | Shared curve, 2 × 16 | 471 | 3.7e-7 | Passed |
+| 5, 6 | Attempt 7 with other seeds | 1,447 | 3.5e-7, 3.1e-7 | Passed |
+| 9 | Attempt 6 with an exact last layer | 1,447 | 3.1e-7 | Passed |
+| 10 | Attempt 6 without half of its neurons | 471 | 3.8e-7 | Passed |
 
-The attempts run one after another. After them come the speed comparison, the choice of
-one network, and the second holdout. The speed comparison counts on a rented Verda machine,
-which the project owner starts with `scripts/rented_speed_test.sh` (DEC-058). It also runs on the
-machine of the cloud session. At the end, the project owner starts the final evaluation, which no
-agent may do.
+- **The weight edits gained nothing.** On new contracts, an exact last layer cut the error of
+  attempt 6 by 0.4%, and ordinary training of the same length by 1.1%. Without half of its
+  neurons, attempt 6 is as accurate as attempt 8, which had that size from the start. With the
+  same extra training, attempt 8 has an 11% smaller error than the edited network.
+- **The speed on the shared cloud machine**, where the limits do not count (DEC-058): attempts 5
+  to 10 need 0.26 to 0.28 µs for one price. The fastest ALO that is at least as accurate needs
+  1.11 µs, which is 3.9 to 4.4 times as long.
+- **A table is as good.** In the network's place, a table of 5.5 MB needs 0.23 µs and is more
+  accurate than every network. Unless the official test says otherwise, the report has to say
+  this first. Gate 4 does not depend on it.
+
+What comes next, in this order:
+
+1. The project owner starts the speed test on a rented Verda machine with
+   `scripts/rented_speed_test.sh` (DEC-058). Until its results are back, nothing is added to
+   the record. The same test on the machine of the cloud session is in
+   [american-network-speed-elsewhere.json](american-network-speed-elsewhere.json).
+2. The choice of one network, and the second holdout.
+3. Reviews, and a rehearsal of the final evaluation.
+4. The project owner starts the final evaluation, which no agent may do.
 
 [The record of attempts](american-network-attempts.jsonl) says what was run and what came
 out. The models of all finished attempts are in `cpp/fast/models/american-network-v1-attempts/`
