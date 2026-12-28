@@ -454,6 +454,7 @@ def measure_model_file(
             return None
 
     results = price(model)
+    print("next come damaged copies of the model, and the program must refuse them", flush=True)
     refused = {}
     for name in ("manifest.txt", "weights.bin", "test_vectors.csv"):
         with tempfile.TemporaryDirectory() as folder:

@@ -316,7 +316,9 @@ def final_errors(report: Mapping[str, Any]) -> dict[str, Any]:
 
 NETWORK, ALO, TABLES, OTHERS = "#f47230", "#257de0", "#00b894", "#97a3b6"
 WIDTH, HEIGHT, TOP, BOTTOM = 1080, 576, 150, 508
-TIMES: Final = ("0.1 µs", "1 µs", "10 µs", "100 µs", "1 ms", "10 ms", "0.1 s")
+# In microseconds. The close-up shows those that fit around the network's own time.
+TIMES: Final = {0.1: "0.1 µs", 1: "1 µs", 10: "10 µs", 100: "100 µs", 1e3: "1 ms", 1e4: "10 ms"}
+CLOSER_TIMES: Final = {**TIMES, 0.03: "0.03 µs", 0.3: "0.3 µs", 3: "3 µs", 30: "30 µs"}
 COLORS: Final = {
     "Network": NETWORK,
     "ALO": ALO,
@@ -351,12 +353,14 @@ class Panel:
             and self.errors[0] <= error <= self.errors[1]
         )
 
-    def axes(self, title: str, ticks: Iterable[tuple[float, str]]) -> list[str]:
+    def axes(self, title: str, ticks: Mapping[float, str]) -> list[str]:
         parts = [
             f'<text x="{self.left}" y="{TOP - 16}" font-size="15" font-weight="600" '
             f'fill="{INK}">{title}</text>'
         ]
-        for microseconds, name in ticks:
+        for microseconds, name in ticks.items():
+            if not self.times[0] <= microseconds <= self.times[1]:
+                continue
             x = self.across(microseconds)
             parts.append(line(x, TOP, x, BOTTOM, GRID))
             parts.append(text(x, BOTTOM + 21, name, 12, "middle", MUTED))
@@ -385,12 +389,12 @@ OVERVIEW: Final[dict[str, Label]] = {
 }
 CLOSE_UP: Final[dict[str, Label]] = {
     "QD+": (0, 0, -11, "middle", "QD+"),
-    "Extrapolated tree": (0, 10, -8, "start", "Best tree"),
+    "Extrapolated tree": (1, -6, 20, "end", "Best tree"),
     "ALO": (3, 11, 1, "start", "ALO from step 1"),
-    "Improved ALO": (-1, 0, 21, "middle", "Improved ALO"),
-    "Interpolation table": (-1, -8, 18, "middle", "Table of prices"),
-    "Boundary table": (-1, 6, 20, "start", "Table in the network's place"),
-    "Network": (0, -13, 5, "end", "Network"),
+    "Improved ALO": (2, -11, 8, "end", "Improved ALO"),
+    "Interpolation table": (0, 10, 4, "start", "Table of prices"),
+    "Boundary table": (2, 15, 27, "middle", "Table in the network's place"),
+    "Network": (0, 13, 5, "start", "Network"),
 }
 
 
@@ -438,8 +442,10 @@ def marks(
 def chart(sources: Sources) -> bytes:
     """Error against time per price on random contracts, one price at a time."""
     speed, attempt = sources.speed, sources.entries("choice")[0]["attempt"]
-    every = Panel((92, 520), (0.05, 1e6), (1e-9, 2e-2))
-    fastest = Panel((640, 1050), (0.2, 20.0), (1e-8, 1e-3))
+    own = next(p for p in speed["pricers"] if p["setting"] == f"attempt {attempt}")
+    microseconds = price_and_time(own)[1] / 1e3
+    every = Panel((92, 520), (0.02, 1e5), (1e-9, 2e-2))
+    fastest = Panel((640, 1050), (0.4 * microseconds, 20 * microseconds), (5e-8, 1e-3))
     contracts = speed["contracts"]["random"]
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" role="img">',
@@ -466,12 +472,9 @@ def chart(sources: Sources) -> bytes:
         parts.append(f'<circle cx="{x + 5:.0f}" cy="94" r="5" fill="{color}"/>')
         parts.append(text(x + 17, 99, name, 13, fill=MUTED))
         x += 48.0 + 7.0 * len(name)
-    parts += every.axes(
-        "All pricers",
-        ((10.0**power, name) for power, name in zip(range(-1, 6), TIMES, strict=True)),
-    )
+    parts += every.axes("All pricers", TIMES)
     parts += marks(every, speed, OVERVIEW, attempt)
-    parts += fastest.axes("Closer up", ((0.3, "0.3 µs"), (1, "1 µs"), (3, "3 µs"), (10, "10 µs")))
+    parts += fastest.axes("Closer up", CLOSER_TIMES)
     parts += marks(fastest, speed, CLOSE_UP, attempt)
     parts.append(
         f'<text transform="translate(26 {(TOP + BOTTOM) / 2:.0f}) rotate(-90)" font-size="13" '
