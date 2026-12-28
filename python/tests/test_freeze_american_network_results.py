@@ -364,7 +364,7 @@ def test_the_chart_shows_the_chosen_network_only(folder):
     drawing = freeze.chart(freeze.Sources(folder.root)).decode()
     ElementTree.fromstring(drawing)
     assert drawing.count(f'r="7.0" fill="{freeze.NETWORK}"') == 2  # one dot in each panel
-    assert "20,000 random contracts" in drawing
+    assert "Up to 20,000 random contracts" in drawing
     assert "nan" not in drawing and "inf" not in drawing
 
 

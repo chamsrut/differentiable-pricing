@@ -443,7 +443,7 @@ Every gate passed, so step 2 is a go. Errors are fractions of the discounted spo
 committed:
 
 - [the summary of all results](../../results/american_network_results_v1.json) and
-  [the chart](../../figures/american_network_error_time.svg), both frozen (DEC-060)
+  [the chart](../../figures/american_network_error_time.svg), both frozen (DEC-060, DEC-061)
 - [the record of all attempts](../../american-network-attempts.jsonl)
 - [the speed comparison](../../american-network-speed.json) and
   [the same one on a slower machine](../../american-network-speed-elsewhere.json)

@@ -493,7 +493,8 @@ def chart(sources: Sources) -> bytes:
         text(
             36,
             68,
-            f"{contracts:,} random contracts, one core of an {speed['cpu']}. Lower left is better.",
+            f"Up to {contracts:,} random contracts, one core of an {speed['cpu']}. "
+            "Lower left is better.",
             14,
             fill=MUTED,
         ),

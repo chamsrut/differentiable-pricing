@@ -1789,3 +1789,15 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
   [project-state.md](project-state.md), DEC-050, DEC-055, DEC-058, DEC-059
+
+### DEC-061 — Correct the subtitle of the chart of task 10B
+
+- **Status:** Active
+- **Context:** The frozen chart said 100,000 random contracts. Only the fast pricers got all of
+  them (DEC-060).
+- **Decision:** The subtitle now says "Up to 100,000 random contracts". The project owner approved
+  the change and freezing the chart again. Nothing else in it changed, and the summary is the same
+  file as before.
+- **Authoritative links:** [the chart](figures/american_network_error_time.svg),
+  [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
+  DEC-060

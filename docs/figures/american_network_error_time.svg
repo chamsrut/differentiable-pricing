@@ -3,7 +3,7 @@
 <style>text { font-family: Inter, ui-sans-serif, system-ui, sans-serif; }</style>
 <rect width="1080" height="576" rx="18" fill="#ffffff"/>
 <text x="36" y="42" font-size="23" font-weight="700" fill="#172033">The network against every other pricer, one American option at a time</text>
-<text x="36.0" y="68.0" font-size="14" text-anchor="start" fill="#536078">100,000 random contracts, one core of an AMD EPYC 9655 96-Core Processor. Lower left is better.</text>
+<text x="36.0" y="68.0" font-size="14" text-anchor="start" fill="#536078">Up to 100,000 random contracts, one core of an AMD EPYC 9655 96-Core Processor. Lower left is better.</text>
 <circle cx="41" cy="94" r="5" fill="#f47230"/>
 <text x="53.0" y="99.0" font-size="13" text-anchor="start" fill="#536078">Network inside the formula</text>
 <circle cx="271" cy="94" r="5" fill="#257de0"/>
