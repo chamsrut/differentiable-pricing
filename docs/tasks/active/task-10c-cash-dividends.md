@@ -1,0 +1,462 @@
+# Task 10C: Cash dividends
+
+## Status
+
+`Active`. The project owner approved the design and the [open values](#open-values) before any
+network was trained (DEC-063). The solver for the training prices comes first, then the pricer and
+its rivals, and a first speed comparison. No dataset exists yet, and no machine has been rented for
+this task.
+
+This is step 3 of
+[../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
+(DEC-050).
+
+## Objective
+
+Answer one question about American options on stocks that pay cash dividends: **can a small network,
+served in C++, price them faster than the best other method at the same error?** The other methods
+include a table that was made for a single stock, and a classical method that shares its work
+between the strikes of a stock.
+
+- **Go:** a network passes every gate below, including the final set, which nobody has opened
+  before.
+- **No-go:** a speed limit is out of reach, the declared attempts run out, or the chosen network
+  fails on the second holdout or on the final set.
+
+Both are valid results, and both are reported.
+
+## Motivation
+
+In step 2 a lookup table was as good as the network, because the job had only three inputs. With
+cash dividends, the exercise boundary also depends on the size and the date of every dividend. A
+table for all of that would be far too large. A table can still cover one stock, but it has to be
+filled again whenever a rate, the borrow cost, or an expected dividend changes. A network is trained
+once, for all stocks.
+
+SPY and most US stocks pay cash dividends, so steps 4 and 5 need this pricer. This step also settles
+the open condition of step 2 (DEC-062): the price must not fall where the pricer switches to another
+method.
+
+## Authoritative inputs
+
+- [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md),
+  sections 3 to 13, 16, and 17. It wins over this file. This plan [changed its section
+  13](#a-change-to-the-roadmap).
+- [../../pde-numerical-contract.md](../../pde-numerical-contract.md) for the dividend model.
+- [task-10b-network-inside-the-formula.md](task-10b-network-inside-the-formula.md), its frozen
+  results, and DEC-060 to DEC-062 in [../../decision-log.md](../../decision-log.md).
+- [../../../AGENTS.md](../../../AGENTS.md), "Long numerical runs".
+
+## The design
+
+Between two dividends the stock has a constant volatility $\sigma$, rate $r$, and yield $q$. The
+yield stands for a borrow cost here, so it is never negative. On each ex-date the stock falls by the
+cash dividend, and the holder may exercise just before.
+
+**Puts** use the idea of step 2. The network gives the exercise boundary, the spot below which it is
+best to exercise. A formula does the rest.
+
+1. **Formula.** The price is the European price plus an integral with one part for each period
+   between two dividends. This is known ([Göttsche and Vellekoop,
+   2011](https://dare.uva.nl/id/eb00dcc1-e109-42bb-90d6-f762a70c3d83)). After a dividend, the stock
+   is no longer lognormal. The pricer uses a close approximation in closed form, so that each point
+   of the integral stays cheap.
+2. **Start curve.** In each period, a formula gives a first guess of the boundary: the boundary
+   without dividends, plus the effect of the next dividend. That effect has almost the same shape
+   for all options. The shape depends on the time before the ex-date and, a little, on the borrow
+   cost.
+3. **Network.** It corrects the guess. It walks from expiry back to today, one step for each
+   dividend, and carries a few numbers along. So the same few weights work for any number of
+   dividends, of any size, on any date.
+4. **Known error.** As in step 2, the pricer measures its own error at today's boundary and
+   subtracts it nearby.
+
+**Calls** need no network. As long as the borrow cost is small, early exercise of a call only pays
+just before an ex-date. So the pricer steps back from one ex-date to the one before. On each it
+needs the spot above which exercise pays, and the gain from it, which is a smooth function. For SPY
+at today's rates, only the last ex-date before expiry matters. Where the borrow cost alone could
+make exercise pay, a classical method takes over.
+
+**Greeks.** The pricer returns delta, gamma, theta, vega, and rho, and all five are exact
+derivatives of its own price. Delta and gamma come from the formula alone, because the boundary does
+not depend on the spot. For the other three, the pricer carries the effect of the date, the
+volatility, and the rate through the network, the start curve, and the formula. Shifted inputs only
+test that.
+
+**No jumps.** The network is trained on a wider range than the one promised below. Between the two,
+the price moves gradually from the network to a classical method. So a volatility search inside the
+promised range never leaves the network, and the price does not jump at the edge. The network of
+step 2 had 12 ranges with gaps between them, and its pricer switched at once. That caused the falls
+that DEC-062 describes.
+
+One gap is left here. It concerns options whose dividends are worth 70% to 100% of the interest on
+the strike between two ex-dates. The volatility plays no part in it, so a volatility search never
+crosses it.
+
+### Exact form
+
+All amounts are in units of the strike. Dividend $D_i$ falls on the ex-date $t_i$.
+
+| Part | Form |
+|---|---|
+| Price of a put | European price plus $\sum_i\int e^{-ru}\,\mathbb{E}[(r-qS_u)\,1_{S_u<B(u)}]\,du$, with one integral for each period, where $B$ is the exercise boundary. This needs $q\ge0$. With a negative yield, the exercise region before an ex-date also has a lower end |
+| Where a put is never exercised | In the last $\delta_i=\ln(1+D_i)/r$ years before an ex-date, because the dividend is worth more than the interest until then. If every dividend is worth more than the interest since the ex-date before it, or since today, there is no exercise at all before the last ex-date |
+| Start curve, a time $y+\delta_i$ before the ex-date | $\ln B\approx\ln(L+D_i)+\varepsilon\,b(\xi,a)+\ln(1+\varepsilon t)-\varepsilon t+b_0(\tau+y)-b_0(\tau)$. Here $L$ is the boundary right after the ex-date, $\kappa=qL/(r-qL)$, $\delta'=\delta_i(1+\kappa)$, $\varepsilon=\sigma\sqrt{\delta'}$, $a=\kappa\varepsilon$, $\xi=(y+\delta_i)/\delta'-1$, and $t=\min(0,\xi/(a(1+\xi)))$. $b_0$ is the log-boundary without dividends, as a function of the time to expiry, from the start formula of step 2, and $b_0(\tau)=\ln L$ |
+| The shared shape $b(\xi,a)$ | With $\theta=1+\xi$ it solves $0=1-\theta(1-ab)+\theta H_2(b/\sqrt\theta)-\frac{a}{3}\theta^{3/2}H_3(b/\sqrt\theta)+\int_0^\theta\big[(1-ab)\Phi(d)+a\sqrt{\theta-\theta'}\,\varphi(d)\big]d\theta'$, where $d=(b(\theta')-b(\theta))/\sqrt{\theta-\theta'}$ and $H_n(x)=\mathbb{E}[\max(Z+x,0)^n]$ for a standard normal $Z$. It is solved once and stored. The combination $\xi-a(1+\xi)b$, as a function of $b$, changes little with $a$, so the store is small |
+| Correction by the network | $\sigma\sqrt{y+\delta_i}\,\sum_{k=0}^{4}c_kT_k(2z-1)$ with $z=\ln(1+y/c)/\ln(1+Y/c)$ and $c=\delta_i\,(0.03+\kappa)$, where $Y$ is the length of the period less $\delta_i$. The period before expiry uses the form of step 2 |
+| Points of the integral | 24 Gauss–Legendre points in each period, spread evenly in $z$. They start where the boundary comes within 4.5 standard deviations of the stock. If the stock is close to the boundary when a period begins, the points lie closer together there |
+| The stock after dividends | $S_u=Se^{\mu u+\sigma W_u}-\sum_jD_je^{\mu(u-t_j)+\sigma(W_u-W_{t_j})}$ with $\mu=r-q-\sigma^2/2$. Let $\ell=W_u+\sum_jb_jW_{t_j}$, where $b_j$ is dividend $j$ relative to the boundary. As $\ell$ rises, the mean of $S_u$ for that $\ell$ passes every positive level exactly once. So the chance of $S_u<B$ is one normal probability. The European price also gets a term for the variance that is left |
+| A spot of zero | In the project's dividend model, the spot stops at zero. The formula ignores that. The promised range leaves out the contracts for which it matters |
+| Inputs of the network | For each period, 13 numbers built from $r$, $q$, $\sigma$, the dividend, the length of the period, and the boundary right after the ex-date, together with the numbers that it carries along |
+
+### Exploratory measurements
+
+These come from throwaway code and from random contracts with their own seeds. No partition was
+read. They are hints, not results. Errors are in millionths of the spot.
+
+| What was tested | RMSE | Largest |
+|---|---:|---:|
+| Reference (integral equations) against this repository's PDE, on five hard contracts with 8 and 12 dividends | 0.02 | 0.03 |
+| Formula with the exact boundary, 2,049 random prices from the promised range | 0.5 | 8 |
+| The same, 382 random prices near the boundary | 0.7 | 3 |
+| The same, 748 prices at the corners of the promised range | 0.7 | 11 |
+| Start curve without a network, 1 to 4 dividends | 230 | 4,200 |
+| The same with the best five numbers for each period, instead of a network | 0.5 | 28 |
+| The same with a network of 1,231 weights, on 20,107 contracts that it was trained on | 1.9 | 80 |
+| The same, on 1,394 new contracts | 5.3 | 400 |
+| American calls by integrals, against the PDE | 0.02 to 0.05 | 0.18 |
+
+The rows about the start curve and the network count only the error that comes from the boundary.
+
+- **The accuracy looks within reach.** That network trained for 10 minutes on four cores and 25,710
+  contracts. One contract causes most of its error on new ones. Without the two worst, the RMSE is
+  2.2. The real training has eight times as much data.
+- **The corners have to be tested.** They exposed four errors in the throwaway code. The solver
+  missed part of the exercise region if the yield is above the rate. It was off by 1 millionth if
+  there is no early exercise before the last ex-date. The start curve missed part of the exercise
+  region if there is a borrow cost. And the formula was off by up to 77 millionths if a dividend is
+  due tomorrow. All four are fixed, and gates 1 and 2 test such contracts.
+- **Every dividend has to be seen.** Treating uneven dividends as equal ones gives an RMSE of 6 for
+  dates like those of SPY, and 24 for a stock with uneven dividends. Ignoring the later dividends is
+  far worse.
+- **Speed.** A prototype with made-up weights does the same work as one price, with 16 points in
+  each period. It needs 1.1 µs with one dividend, 1.8 µs with two, and 3.3 µs with four. The 24
+  points that are now planned take up to half as long again. That was on the cloud session's
+  machine, on which the network of step 2 takes 1.6 times as long as on the rented one.
+- **Exact Greeks are cheap.** This was tried without cash dividends, with the network of step 2 and
+  5,489 puts. A price took 0.29 µs, and the price with all five Greeks took 0.83 µs. With shifted
+  inputs, that would be seven prices. The RMSE was 4e-5 for delta, 8e-5 for gamma per 1% move, 7e-7
+  of spot for vega per volatility point, 1.2e-8 of spot for theta per day, and 2.6e-6 of spot for
+  rho per percentage point. Theta from the Black–Scholes equation was off by 1.2e-6, a hundred times
+  as much.
+- **Outside its range a network gets worse.** At 25% beyond the edge, the network of step 2 had an
+  RMSE of 0.7 to 5, and at 100% beyond it 4 to 87.
+
+### What to expect
+
+- **Single prices: very likely much faster than methods that start from nothing.** A classical
+  method has to find the boundary first, and every step of that costs about as much as a price. We
+  estimate that it takes 5 to 30 times as long.
+- **A whole stock: probably faster, but not by much.** A classical method can find the boundary for
+  a few strikes and interpolate. Then most of the time goes into the formula, which is the same for
+  both. We estimate that it takes 1.3 to 5 times as long as the network. So the limit below may turn
+  out to be out of reach, and the first speed comparison shows that before any training.
+- **A table that is already filled: about equal.** Both use the same formula. If the table wins, the
+  report says so first.
+- **Not proven: the accuracy.** The training test above had at most four dividends.
+
+## In scope
+
+1. **The reference in C++**, in `cpp/fast/`: a solver for the integral equations, checked against
+   the PDE.
+2. **The pricer in C++**: puts, calls, the five Greeks, the model file, and the gradual change at
+   the edge of the range. It also prices options without a dividend before expiry.
+3. **Its rivals**, described under [fair timing](#fair-timing).
+4. **The dataset** `american-dividend-v1` with its generator and manifest.
+5. **The training code** with MLflow, and a data loader that refuses the final set.
+6. **The attempts** listed below, each recorded in Git.
+7. **Shape checks**, with a test of both sides of every switch.
+8. **The benchmark report and chart**, with the memory each method needs, the break-even count, and
+   the error outside the trained range.
+9. **The program for the final evaluation.** The project owner runs it, once.
+
+## Out of scope
+
+- Market data (step 4), and the inversion and volatility surface (step 5).
+- Dividends that are uncertain or depend on the spot, and rates or volatilities that change over
+  time.
+- Negative borrow costs, and those above half the rate. A classical method prices these.
+- A network for calls.
+- Any change to an existing engine, contract, dataset, or frozen result. The network of step 2 stays
+  as it is.
+
+## Predeclared conventions
+
+### Open values
+
+The project owner approved all of these (DEC-063).
+
+| Range | Promised | Trained |
+|---|---|---|
+| Volatility | 5% to 100% | 4% to 125% |
+| Time to expiry | 1 day to 3 years | up to 3.5 years |
+| $\sigma\sqrt{T}$ | up to 1 | up to 1.2 |
+| Rate | 0.5% to 8% | 0.25% to 10% |
+| Borrow cost | 0 to half the rate | 0 to 60% of the rate |
+| Number of dividends before expiry | 0 to 12 | 0 to 14 |
+| One dividend, relative to the strike | 0.05% to 3% | 0.03% to 3.5% |
+| All dividends together, relative to the spot | up to 10%, and up to $e^{-3\sigma\sqrt{T}}$ | up to 12% |
+| Every dividend but the first, relative to the interest on the strike since the ex-date before it | up to 70% | up to 80% |
+| Or instead: every dividend, relative to the interest on the strike since the ex-date before it or since today | over 100% | needs no training |
+| Spot | 50% to 200% of the strike | not an input |
+| Calls only: what the borrow cost alone makes early exercise worth, by a bound in closed form | at most 1e-7 of the spot | no network |
+
+Errors in the price, vega, theta, and rho are divided by the spot, as section 3 of the roadmap says.
+
+| Largest error allowed | All contracts | Near the boundary |
+|---|---:|---:|
+| Price, RMSE | 3e-6, aim for 1e-6 | 1e-5, aim for 3e-6 |
+| Price, 99th percentile | 1.5e-5 | 5e-5 |
+| Price, largest in the sample | 1e-4 | 1e-4 |
+| Delta, RMSE | 1e-4 | 3e-4 |
+| Gamma, as the change of delta for a move of 1%, RMSE | 3e-4 | reported |
+| Vega, RMSE | 2e-4 | 5e-4 |
+| Theta, per day, RMSE | 1e-6 | reported |
+| Rho, per percentage point, RMSE | 1e-5 | reported |
+
+| Value | Setting |
+|---|---|
+| Time for one price without Greeks, on one core | At most 3 µs on average |
+| Speed for single prices | At least 3 times as fast as the fastest method that starts from nothing and is at least as accurate |
+| Speed for a whole stock with new rates | At most 80% of the time of every other method that is at least as accurate, with all its preparation |
+| Machine for the speed test | `CPU-TURIN.360V.1440G` at Verda, as in step 2 |
+| Number of attempts | 10 |
+| Time per attempt | At most 2 hours on 90 virtual cores, so four fit on the machine at the same time |
+| Early stop | After attempts 1 to 4, if none has a price RMSE of 6e-6 or better on `validation`, twice the limit |
+| Material shape violation | More than 1e-6 of spot |
+| Rented machine | About 6 hours in two or three rentals, for about €9 before VAT. With all reserve attempts it would be about 8 hours and €12. The project owner approves and starts each rental |
+
+Where the values come from:
+
+- **Price, delta, and vega** have the limits of step 2. The volatility surface needs them.
+- **Gamma and rho** may be about four times as far off as the network of step 2 was without
+  dividends. **Theta** gets more room than that, because a price can change within days before an
+  ex-date. On SPY at \$650, the limits for theta and rho are 0.07 and 0.7 cents.
+- **The range** covers SPY at a rate of 4%, for every strike between 50% and 200% of the spot. It
+  leaves a gap for stocks: dividends worth 70% to 100% of the interest, and mixtures of small and
+  large ones. There, exercise only pays for a short time after some ex-dates, and the start curve is
+  poor. The pricer uses the classical method for them and says so. The report shows how many
+  contracts of typical US stocks that concerns. Reserve attempts may close the gap.
+- **$e^{-3\sigma\sqrt{T}}$** is where the zero floor of the spot starts to matter. In a test, it
+  changed prices by up to 1.3e-5 of spot with dividends of 10% and $\sigma\sqrt{T}=1$, and by at
+  most 2e-7 below this limit.
+- **3 µs** is the target of the roadmap.
+- **Three times as fast** is a clear advantage. If the network cannot reach it, the classical method
+  is the better choice, because it needs no training.
+- **80% of the time** for a whole stock only says that the network has to win. A classical method
+  can share its work between strikes there, so the advantage is smaller.
+
+**Which contracts count.** Every limit holds for the promised range, and `validation`, both
+holdouts, and `final` contain nothing else. `stress` lies in the margin around it and in the gap.
+Its errors are reported, without a limit.
+
+**Near the boundary** means the puts of the same partition that may be exercised today, each at one
+more spot. In $\ln S$, that spot lies a random 0 to 0.5 times $\sigma\sqrt{T}$ above today's
+boundary. It has labels of its own.
+
+### Shape and switches
+
+The rules of step 2 hold again: along lines in the spot and in the volatility, a price may move the
+wrong way by at most 1e-6 of spot. Two things change, because the test of step 2 missed the falls at
+its switches (DEC-062):
+
+- **Finer lines.** The volatility moves in steps of 0.25 points, not 0.75.
+- **Every switch has its own test.** The report lists every place where the pricer changes its way
+  of computing: the edges of the range, the change between exercising and holding, periods with and
+  without exercise, and dates on which a call may be exercised. For each one that the spot or the
+  volatility can cross, 2,000 random contracts are placed on it. There, both ways have to agree to
+  1e-6 of spot. On a line across it, with steps of 0.05 volatility points or as fine in the spot, a
+  price may move the wrong way by at most as much. For the other switches, such as the gap in the
+  dividends, the report shows how far both ways differ.
+
+Everything that makes up one Greek comes from the same side of a switch.
+
+### Attempts
+
+An attempt is one training run, or one weight edit together with its comparison.
+
+| No. | Design | Weights | Purpose |
+|---|---|---:|---|
+| 1 | Start curve and network, 24 wide, carries 4 numbers | about 1,300 | The fastest version |
+| 2 | The same, 48 wide, carries 6 numbers | about 2,500 | More accuracy for a little more time |
+| 3 | The same, 96 wide, carries 8 numbers | about 5,000 | The most accuracy |
+| 4 | Plain network that reads the dividends one by one and returns the value of early exercise | under 10,000 | Control: is the formula necessary? |
+| 5, 6 | The best design so far, with two other seeds | | Was the result luck? |
+| 7–10 | Reserve | | The reason is recorded before the run |
+
+- **Speed comes first.** The time of the pricer does not depend on the values of its weights. So it
+  is compared with all rivals before anything is trained and before any machine is rented. If a
+  speed limit is out of reach, the work stops, and the project owner decides how to go on.
+- **Record.** As in step 2, an append-only file in Git records when each attempt starts and ends,
+  with its configuration, seed, commit, training rows, and result. MLflow shows the training curves
+  beside it. If the two disagree, the file in Git counts. MLflow is installed separately, because
+  `pyproject.toml` is locked.
+- **Choice.** Only `validation` decides. Among the networks that pass gates 4 to 6, the fastest
+  wins. If two are within 10% in time, the more accurate one wins.
+- **Holdouts.** `holdout_1` is for checks along the way, and every use is logged. `holdout_2` is
+  opened once, for the chosen network.
+- **Tests of the code** use at most 10,000 random contracts of their own and take minutes at most.
+  They are not attempts, and no choice may rest on them.
+
+### Dataset and training
+
+- **Partitions.** `train` has 200,000 problems from the trained range. `validation`, both holdouts,
+  and `final` have 10,000 each from the promised range, and `stress` has 2,000 around it. A problem
+  is everything but the spot, and each is priced at 8 random spots.
+- **Strata.** Half of the problems come from the whole range. A fifth look like an index, a fifth
+  like stocks with monthly to yearly and uneven dividends, and a tenth expire within 60 days. A
+  configuration in Git defines them exactly before anything is generated.
+- **Labels of puts** come from the integral equations. They include the boundary and the reaction of
+  the price to it, and all Greeks for the partitions that are not for training.
+- **Labels of calls** come from the PDE, with all Greeks, at one spot for each problem. No training
+  needs them.
+- **Goal.** The mean of the squared errors in price and delta at the 8 spots, each divided by its
+  limit. The other Greeks are not trained on, only measured.
+- **Method.** Adam first, then second-order steps, in double precision. The step with the lowest
+  price RMSE on `validation` is kept.
+
+### Errors
+
+- All errors are those of the C++ pricer, for puts and calls separately and together.
+- **Reference.** A subset fixed in advance is priced once more: puts by the solver of the labels at
+  a finer setting, and calls by the PDE on a finer grid. Refining both further shows that they are
+  at least three times as accurate as the labels.
+- **PDE.** The labels, the formula, and the classical rival use the same integral equations. So on
+  the final set the PDE prices every put once more, at one of its spots. The limits hold against the
+  labels, and the report shows the differences between network, labels, and PDE.
+- The report has every measure of roadmap section 3. It also shows the errors by number, size, and
+  spacing of the dividends.
+- The error outside the trained range is shown at 10%, 25%, 50%, and 100% beyond each edge, for the
+  network alone, without the classical method.
+
+### Fair timing
+
+The rules of step 2 hold again: one program, the same compiler flags, one core, random order, at
+least five rounds, and every rival gets the speedups that the network's pricer has. Each one returns
+its Greeks in the cheapest way that it allows: exact derivatives where they are possible, and
+shifted inputs otherwise. The rivals are:
+
+- **Integral equations**, written like ALO. They use the formula and the start curve of the
+  network's pricer, and find the boundary by iteration. This is our own version. Two authors of ALO,
+  Andersen and Lake, gave a talk called "Fast option pricing with discrete dividends" ([cited in
+  this paper](https://arxiv.org/abs/2510.18159)), but we found no public text or timings.
+- **The same, shared between strikes.** It finds the boundary for a few strikes of each expiry and
+  interpolates for the others. The network may do this too.
+- **A table for one stock.** For every expiry, it holds the boundary on a grid of strikes and
+  volatilities. The fastest classical method fills it. It stays valid when only the spot or a
+  volatility changes. Rho also needs a second table, for the effect of the rate on the boundary.
+- **The PDE** with a direct solve, on several grids and extrapolated, and the project's own PDE,
+  unchanged. The project's own tree cannot price cash dividends.
+- **A tree** that interpolates on each ex-date, smoothed and extrapolated.
+- **The start curve alone**, without a network.
+
+There are three jobs, each with the price alone and with all Greeks:
+
+1. **Single prices.** Random puts from the index and stock strata of `validation`, with nothing
+   prepared. The report also shows the time for each number of dividends.
+2. **A whole stock.** About 5,000 puts and calls with 30 expiries, after the rates have changed.
+   Every option has its own volatility, from a smooth smile. All preparation counts, such as filling
+   the table.
+3. **The same with everything prepared.** This job has no limit. The report shows it first.
+
+Calls take the same time in every method that uses the formula, because all of them share that code.
+
+## Acceptance gates
+
+1. **Labels.** On 2,000 problems from no partition, at 2 spots each, a quarter of them at the
+   corners of the promised range:
+   - The labels of puts differ from the reference by an RMSE of at most 3e-8.
+   - They differ from the PDE by an RMSE of at most 1e-7, and never by more than 1e-6. The two
+     finest grids of the PDE agree as well as that, for puts and for calls.
+   - For every Greek, labels and PDE differ by an RMSE of at most a tenth of its limit.
+2. **Formula.** On the same problems, with the exact boundary in place of the network, the price has
+   an RMSE of at most 1e-6, and 2e-6 near the boundary. This is checked before any training.
+3. **Model file and Greeks.** On the test vectors, C++ and Python agree within the tolerances of
+   step 2. The loader refuses a file that was changed. On 2,000 random contracts, every exact Greek
+   agrees with shifted inputs, with an RMSE of at most a tenth of its limit.
+4. **Accuracy.** On `validation`, the pricer meets every error limit, for puts and for calls.
+5. **Speed.** It meets the three speed limits. The two comparisons also have to hold with all
+   Greeks.
+6. **Shape.** It has no material shape violation, also at the switches.
+7. **Second holdout.** On `holdout_2`, opened once after gates 4 to 6 have passed, the chosen
+   network meets every error limit.
+8. **Final set.** It meets every error limit for all contracts, in one evaluation that the project
+   owner starts.
+9. **Code.** `./scripts/check.sh` and CI pass, and no locked file has changed.
+
+If gate 1, 2, 3, or 9 fails, fix the cause. If no attempt passes gates 4 to 6, or the chosen network
+fails gate 7, the result is a no-go, and the final set stays closed. Never loosen a gate after
+seeing a result.
+
+## A change to the roadmap
+
+Section 13 of the roadmap said that the labels and the reference come from the PDE. This plan keeps
+that for calls. For puts, it takes both from integral equations, and the PDE confirms them. The
+reason is the training: it needs the exercise boundary and the reaction of the price to it, and the
+PDE does not give them. Both methods need about 0.1 s for each contract. Task 9C-C2b2 (DEC-029),
+which was to make PDE labels at this scale, is then not needed.
+
+The project owner approved this change (DEC-063), and section 13 now says so. The roadmap may still
+change on this branch, because it has not reached `main`.
+
+## Run protocol
+
+| Run | Where | Expected time |
+|---|---|---|
+| Gates 1 and 2, and the first speed comparison | Cloud session, 4 cores | About 2 hours |
+| Dataset | Rented machine | About 10 minutes. In the cloud session it would take about 7 hours |
+| Attempts 1 to 4, at the same time | Rented machine | At most 2 hours |
+| Attempts 5 and 6, with up to two of the reserve | Rented machine | At most 2 hours |
+| The rest of the reserve, if needed | Rented machine | At most 2 hours |
+| Speed test | Rented machine | About 1 hour |
+| Final evaluation | Codespace of the project owner | About 2 hours |
+
+1. The order is: reference and gate 1; pricer and gate 2; rivals and the first speed comparison;
+   generator; training code; first rental; reserve attempts; speed, shape, and choice; `holdout_2`;
+   reviews; final evaluation.
+2. The script of step 2 rents the machine on the project owner's computer, watches it, and deletes
+   it. It now also copies the training state and the MLflow folder to that computer every few
+   minutes. A stopped run continues from there, and the project owner can watch the training in
+   MLflow.
+3. The first rental writes every partition in one run, with the manifest. Later, each machine builds
+   the partitions it needs from the configuration and compares them with the manifest. `final` is
+   then only built for the final evaluation. It is never copied, and nothing else opens it.
+4. **The final evaluation** is one command that the project owner types, once. As in step 2, it
+   refuses to start unless gates 1 to 7 are recorded as passed for exactly this model file, and it
+   pushes a record of its start before it opens the final set.
+
+## Artifact policy
+
+- **Committed:** code, configurations, the record of attempts, the model files of all attempts, and
+  a compact report with its chart. A script freezes the report after the project owner has reviewed
+  it.
+- **Never committed:** datasets, saved training states, the MLflow folder, and raw logs.
+
+## Review requirements
+
+`code-reviewer` for the C++ and the training code, and `numerical-reviewer` for the method, the
+gates, and the comparison. Both are preliminary. Accepting the result needs a fresh top-level
+session, as described in [../../agent-system.md](../../agent-system.md).
+
+## Stop conditions
+
+- Gate 1 or gate 2 fails, and the cause cannot be found.
+- A speed limit is out of reach before any training.
+- The rented machines would cost more than €15 before VAT.
+- A locked file would have to change.
+- The declared attempts are used up.
+- The final partition was read before the final evaluation.
+
+## Next step
+
+The reference and gate 1 come first, in the cloud session.

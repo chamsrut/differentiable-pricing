@@ -345,22 +345,23 @@ For Greeks:
 - The model is the one in
   [pde-numerical-contract.md](pde-numerical-contract.md): the spot falls by the
   cash amount on the ex-date, and the holder may exercise just before.
-- **A reference comes first.** ALO does not directly apply here, and the PDE is
-  already the label method and the main baseline. The step starts by building an
-  extrapolated PDE reference and confirming it with another family, for example a
-  tree that interpolates across each ex-date.
-- Labels come from the direct-solve PDE. The accepted label policy
-  (`grid_1600x800`, DEC-025) covers the existing solver only, so the new solver
-  needs its own accuracy check. Agreement with that grid is not enough: in the
-  exploratory runs it differed from a much finer grid by up to 4.9e-6 of spot.
+- **A reference comes first.** ALO does not directly apply here. For puts, the step
+  starts by building a solver for the integral equations of the exercise boundary,
+  with one part for each period between two ex-dates. The PDE, another family,
+  confirms it. For calls, the reference is the PDE on finer grids.
+- **Labels of puts** come from the integral equations, because the training needs the
+  boundary and the reaction of the price to it (DEC-063). **Labels of calls** come
+  from the direct-solve PDE. The accepted label policy (`grid_1600x800`, DEC-025)
+  covers the existing solver only, so both need their own accuracy check. Agreement
+  with that grid is not enough: in the exploratory runs it differed from a much finer
+  grid by up to 4.9e-6 of spot.
 - At the ex-date the solver uses the limited monotone interpolation that the
   contract requires, because a plain cubic can overshoot near the strike.
-- Dataset-scale PDE labels need deterministic generation that can resume. The
-  step 3 specification decides whether to resume task 9C-C2b2 (DEC-029) or to
-  replace it.
-- Planned inputs: spot over strike, volatility, rate, maturity, dividend size
-  over spot, and time to the next ex-date. How to represent several dividends and
-  the borrow cost is open.
+- Dataset-scale labels need deterministic generation that can resume. The generator
+  of task 10C replaces task 9C-C2b2 (DEC-029).
+- The network reads the dividends one after another, from expiry back to today, so
+  that any number of them fits. Task 10C lists its inputs, which include the borrow
+  cost.
 - This is expected to be the strongest case. A table grows with every input, and
   a good PDE solve costs around a millisecond.
 

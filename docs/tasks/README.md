@@ -17,8 +17,13 @@ own spec.
 
 ## Active
 
-None at the moment. The next one is step 3 of the roadmap, cash dividends. Its specification comes
-first, see [../project-state.md](../project-state.md), "Exact next task". Its normative parent is
+Exactly one forward-looking task is active.
+
+| Task | Spec | State |
+|---|---|---|
+| 10C — cash dividends | [active/task-10c-cash-dividends.md](active/task-10c-cash-dividends.md) | `Active` — the settings are approved (DEC-063); step 3 of the roadmap; the solver and a first speed comparison come before any training |
+
+Its normative parent is
 [../american-neural-architecture-freeze-v2.4.md](../american-neural-architecture-freeze-v2.4.md).
 
 ## Completed
@@ -42,7 +47,6 @@ work to pick up.
 
 | Task | Spec | Resumption condition |
 |---|---|---|
-| 9C-C2b2 — deterministic parallel/resumable generation | [active/task-9c-c2b2-parallel-resumable-generation.md](active/task-9c-c2b2-parallel-resumable-generation.md) | The XSP/SPY phase requires dataset-scale PDE generation (DEC-029) |
 | 9F — private object storage and vendor ingestion | [active/task-9f-remote-data-access-plan.md](active/task-9f-remote-data-access-plan.md) | A recorded decision that the project needs machine-to-machine access to its own archive |
 
 ## Superseded
@@ -52,6 +56,7 @@ Replaced by a later decision before any work was recorded.
 | Task | Spec | Replaced by |
 |---|---|---|
 | 9I — Architecture v2.3 transition, Phase 0 | [active/task-9i-architecture-v2-3-phase-0.md](active/task-9i-architecture-v2-3-phase-0.md) | Roadmap v2.4 and task 10A (DEC-050) |
+| 9C-C2b2 — deterministic parallel/resumable generation | [active/task-9c-c2b2-parallel-resumable-generation.md](active/task-9c-c2b2-parallel-resumable-generation.md) | The generator of task 10C (DEC-063) |
 
 ## Archived exploratory line
 

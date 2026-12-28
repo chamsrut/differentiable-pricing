@@ -1,11 +1,12 @@
 # Task 9C-C2b2: deterministic parallel/resumable generation infrastructure
 
-> **Lifecycle: deferred.** Not the active task and not work to pick up. Task specs are marked in place and never relocated; the lifecycle grouping is [../README.md](../README.md). The active task is listed there.
+> **Lifecycle: superseded.** Not the active task and not work to pick up. Task specs are marked in place and never relocated; the lifecycle grouping is [../README.md](../README.md). The active task is listed there.
 
 ## Status
 
-`Deferred` — **not started, and not rejected.** No infrastructure, no pilot,
-no dataset.
+`Superseded` by the generator of task 10C ([../../decision-log.md](../../decision-log.md)
+DEC-063). It was never started: no infrastructure, no pilot, no dataset. The rest of
+this file is history and describes the state before that decision.
 
 This task became reachable when task 9C-C3 produced an accepted label policy
 (`grid_1600x800`, [../../decision-log.md](../../decision-log.md) DEC-025). It

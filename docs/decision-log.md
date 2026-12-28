@@ -1844,3 +1844,35 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
   [project-state.md](project-state.md), DEC-060
+
+### DEC-063 — Settings of task 10C, and puts labelled by integral equations
+
+- **Status:** Active
+- **Context:** Task 10C, step 3 of the roadmap, proposed its range, limits, attempts, and run
+  protocol from exploratory measurements with throwaway code. No network had been trained for it.
+  Section 13 of the roadmap wanted labels and a reference from the PDE.
+- **Decision:** The project owner approved the plan as it is in the commit that adds this entry:
+  - The range has volatilities of 5% to 100%, up to 3 years, rates of 0.5% to 8%, and up to 12 cash
+    dividends. A classical method prices what lies outside, such as dividends worth 70% to 100% of
+    the interest between two ex-dates.
+  - The price has an RMSE of at most 3e-6 of spot, and 1e-5 near the exercise boundary. All five
+    Greeks have their own limits.
+  - A price takes at most 3 µs on average. Single prices are at least 3 times as fast as the
+    fastest method that starts from nothing. A whole stock takes at most 80% of the time of every
+    other method, with all its preparation. Only methods that are at least as accurate count.
+  - There are 10 attempts of at most 2 hours on 90 virtual cores. The task stops after four attempts
+    if none has a price RMSE of 6e-6 or better on `validation`.
+  - All five Greeks are exact derivatives of the pricer's own price. The project owner asked for
+    this. The first draft had shifted inputs for vega and rho, and theta from the Black–Scholes
+    equation. The limit for theta fell from 5e-6 to 1e-6 of spot per day with this change.
+  - **Section 13 of the roadmap changes.** The labels and the reference of puts come from integral
+    equations, and the PDE confirms them. The training needs the exercise boundary and the reaction
+    of the price to it, and the PDE does not give them. Calls keep the PDE.
+- **Approval:** It covers the runs in the cloud session, and pushing the code and the results to the
+  working branch. The project owner starts every rental and the final evaluation.
+- **Consequences:** The settings no longer change. A failed gate is not loosened, and a no-go is a
+  valid result. Task 9C-C2b2, which DEC-029 deferred, is superseded by the generator of task 10C.
+- **Authoritative links:**
+  [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md),
+  [american-neural-architecture-freeze-v2.4.md](american-neural-architecture-freeze-v2.4.md),
+  [project-state.md](project-state.md), DEC-029, DEC-050, DEC-062

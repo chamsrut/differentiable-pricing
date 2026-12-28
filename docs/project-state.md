@@ -235,36 +235,27 @@ authoritative for them.
 
 ## Exact next task
 
-**The specification of step 3**, cash dividends. The project owner approves it before any run.
-Section 13 of the roadmap says what it has to cover. It starts with a reference for the prices,
-because ALO does not directly apply there. The question left by step 2 is whether a network is
-better than a table once there are more inputs. The specification also has to say how the pricer
-passes from the network to another method without a jump, and how a test looks at both sides of
-every switch (DEC-062). What was noted for it so far is below.
+**Step 3, cash dividends: the solver for the training prices.**
+[Task 10C](tasks/active/task-10c-cash-dividends.md) has the plan, and the project owner approved its
+settings (DEC-063). The prices of puts for the training come from integral equations, and the PDE
+confirms them. That is gate 1. All five Greeks are exact derivatives of the pricer's own price.
+
+**Then the work follows its run protocol.** The pricer, its rivals, and a first speed comparison
+come next, all in the cloud session. If a speed limit turns out to be out of reach, the work stops
+before any training, and the project owner decides. The plan also settles the condition of DEC-062:
+how the pricer passes from the network to another method without a jump, and how a test looks at
+both sides of every switch.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes
 and compares every file with the frozen manifest.
 
-**Noted for step 3.** The project owner wants MLflow there, as a dashboard for comparing
-training runs beside the record of attempts. `pyproject.toml` is locked, so MLflow has to be
-installed separately. That comparison also needs another rival: a small table for one stock
-with known dividends, filled again every day.
-
-The project owner also wants gamma, theta, and rho, not only delta and vega. And the network should
-be trained on a wider range. No network comes with a guarantee outside the range it was trained on,
-so the report has to show how fast the error grows there.
-
-One large rented CPU machine is planned for the training prices and the training of step 3.
-[Verda](https://verda.com/pricing) offers 360 virtual cores for $1.73 an hour as a spot machine,
-or for $4.32 without the risk that it is taken away (prices of 27 December 2026).
-
-- The project owner approves every rental before it starts.
-- A spot machine can be stopped at any time. So a run saves its state often, and the state is
-  copied off the machine.
-- The speed test of step 2 was a first try (DEC-058). `scripts/verda_speed_test.py` rents the
-  machine, watches it, and deletes it, and the project owner starts it on their own computer. All
-  360 virtual cores together priced about 150 times as many contracts per second as one core.
+**Rented machines.** Step 3 uses the CPU machine of step 2's speed test, at
+[Verda](https://verda.com/pricing). `scripts/verda_speed_test.py` rents it, watches it, and deletes
+it. The project owner starts that script on their own computer and approves every rental. A spot
+machine can be stopped at any time, so a run saves its state often, and the state is copied off the
+machine. All 360 virtual cores together priced about 150 times as many contracts per second as one
+core.
 
 Three tests would show whether the work is good enough for a paper, or useful to a trading
 desk. They are aims, not limits. The specification of each step sets its own limits.
