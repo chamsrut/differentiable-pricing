@@ -1801,3 +1801,46 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:** [the chart](figures/american_network_error_time.svg),
   [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
   DEC-060
+
+### DEC-062 — A fresh session accepts task 10B, with conditions
+
+- **Status:** Active
+- **Context:** The result of task 10B still needed the verdict of a fresh top-level session
+  (DEC-060). That session reviewed commit `dbd16b9`.
+- **Verdict:** Accept with conditions. "The accuracy and speed results hold, but the shape claim is
+  not true everywhere and must be corrected before step 2 is recorded as accepted."
+- **Approval:** The project owner approved recording the verdict and correcting the texts.
+- **Evidence:**
+  - The reviewer wrote a separate finite-difference solver. On 36,000 contracts of its own, with
+    many hard cases, the network's price RMSE is 5.5e-7, and 9.6e-7 near the exercise boundary.
+    On 400,000 random contracts it is 3.7e-7 against the label method, as reported.
+  - On an Intel processor, ALO needs 4.4 times as long as the network at the same or a smaller
+    error, and the best table 0.92 times.
+  - The record of attempts is intact, and no limit changed. `holdout_2` and the final set were
+    each used once. DEC-057, DEC-058, and DEC-059 do not weaken the result.
+- **Findings, and what happens to each:**
+  1. **The price can fall as volatility rises.** Where the trained range ends, the pricer switches
+     to ALO, and the price jumps by the network's error. The reviewer found 4,804 such switches
+     between 5% and 80% volatility. At 3.7% of them, the price falls by more than the limit of
+     1e-6, and by up to 1.6e-5. The implementer repeated this with 25,000 other contracts: 4.0% of
+     4,805 switches, by up to 1.8e-5, and mostly below 7% volatility. The price is back
+     within 0.1 volatility points. Gate 5 passed as written, but its points are 0.75 volatility
+     points apart, which is too far to see this. The report of the task now says so. Step 3 fixes
+     the pricer, before any price is inverted for its volatility: it blends the two prices where it
+     switches, and a test looks at both sides of every switch.
+  2. **Promised results were missing.** The plan announced the slopes at the exercise boundary.
+     They were in the report of gate 5, which is now committed:
+     [american-network-shape.json](american-network-shape.json).
+  3. **The largest errors come from samples**, so they are not bounds. A search inside the ranges
+     found 4.9e-5 in the price, 0.012 in delta, and 0.0075 in vega. The texts now say so.
+  4. **"4.2 times" depends on the settings of ALO.** One with an RMSE 6% above the network's needs
+     only 3.7 times as long. The texts now say 3.7 to 4.2 times.
+- **Not covered:** the rented machine, the final set, the holdouts, the training, the project's own
+  speed comparison, `./scripts/check.sh`, and an ALO that prices several contracts per vector
+  instruction.
+- **Consequences:** Step 2 of the roadmap is complete. The network is accepted for contracts with a
+  continuous dividend yield, inside its trained ranges. It is not used to find implied volatilities
+  before the fix.
+- **Authoritative links:**
+  [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
+  [project-state.md](project-state.md), DEC-060

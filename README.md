@@ -279,13 +279,18 @@ time from 41.
   yield a network is not needed. Cash dividends add inputs, and every input makes a table
   many times larger. Step 3 tests whether the network is better there.
 - **The final evaluation was passed.** On 200,000 contracts that nobody had opened
-  before, the price RMSE is 3.7e-7, with a limit of 3e-6, and the largest error is
-  1.25e-5. Close to the exercise boundary, the RMSE is 1.05e-6.
-- **The lead over ALO depends on the task.** At the network's error, ALO needs 4.2 times
-  as long, and 3.2 times close to the exercise boundary. Where 3e-6 is enough, it needs
-  2.1 times as long, and 1.6 times at 1e-5. When all options of a batch share one
-  volatility, ALO needs 52 ns per price and the network 48 ns. If 1e-5 is enough there,
-  ALO is faster, with 39 ns.
+  before, the price RMSE is 3.7e-7, with a limit of 3e-6, and the largest error among
+  them is 1.25e-5. Close to the exercise boundary, the RMSE is 1.05e-6. A later search
+  for the worst contracts found an error of 4.9e-5.
+- **The price can fall slightly as volatility rises.** This happens where the trained
+  range ends and the pricer switches to ALO, for fewer than 1 in 100 contracts, mostly
+  below 7% volatility, and by up to 1.8e-5. It has to be fixed before the pricer is used
+  to find implied volatilities.
+- **The lead over ALO depends on the task.** At the network's error, ALO needs 3.7 to 4.2
+  times as long, depending on its setting, and 3.2 times close to the exercise boundary.
+  Where 3e-6 is enough, it needs 2.1 times as long, and 1.6 times at 1e-5. When all
+  options of a batch share one volatility, ALO needs 52 ns per price and the network
+  48 ns. If 1e-5 is enough there, ALO is faster, with 39 ns.
 - **This repository's tree agrees, as far as it is accurate itself.** Against the same
   reference, its RMSE on the final contracts falls from 1.5e-4 with 64 steps to 9.8e-6
   with 1,024. The reference was checked with a tree of 262,144 steps: the RMSE between
@@ -296,7 +301,8 @@ time from 41.
 - **The design was added during the task**, which departs from the approved plan
   (DEC-057 in the [decision log](docs/decision-log.md)). No limit was changed.
 
-The result still awaits independent acceptance. All numbers:
+An independent session checked the result with its own solver and accepted it, with
+conditions (DEC-062). All numbers:
 [docs/results/american_network_results_v1.json](docs/results/american_network_results_v1.json).
 
 ### What the roadmap claims about complexity
@@ -327,9 +333,9 @@ better order than that of every classical method is claimed.
 | American neural-pricer feasibility pilot (task 9G) | **Complete — negative.** `validation_gates_failed` / `failure_to_learn`; final partition unconsumed |
 | Adaptive development loop (task 9H) | Archived exploratory; not a project result |
 | Roadmap step 1: fair C++ baselines and a data generator (task 10A) | **Complete** — results frozen, training labels accepted independently |
-| Roadmap step 2: a small network inside ALO's formula (task 10B) | **Finished and frozen** — the network passed every gate, and a lookup table is as good; the result awaits independent acceptance |
+| Roadmap step 2: a small network inside ALO's formula (task 10B) | **Complete** — the network passed every gate, and a lookup table is as good; accepted independently, with conditions |
 | Roadmap steps 3–5: cash dividends, real quotes, volatility surface | Not started |
-| Model file and native C++ inference for the American network | Built in task 10B; the network awaits independent acceptance |
+| Model file and native C++ inference for the American network | Built in task 10B, for a continuous dividend yield |
 | Swaption stages 3–4 | Not started |
 
 The current, authoritative state and the exact next task:
@@ -345,9 +351,10 @@ figures under `docs/figures/` rendered from those snapshots alone.
 
 ## Key limitations
 
-- **No American neural surrogate has been accepted yet.** The network of task 10B
-  passed every gate, including the final evaluation, but an independent session
-  still has to accept the result. Task 9G trained two arms and accepted neither.
+- **One American neural surrogate is accepted, for a narrow case.** The network of
+  task 10B prices options with a continuous dividend yield, inside its trained
+  ranges. It knows no cash dividends, and its price can fall slightly as volatility
+  rises. Task 9G trained two arms and accepted neither.
   Every entry gate passed — including an independent PDE mapping check at 21/21
   rows and an exact
   European-to-American transfer lift at eight pinned probes — and then neither

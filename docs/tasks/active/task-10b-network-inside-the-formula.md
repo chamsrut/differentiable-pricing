@@ -2,9 +2,10 @@
 
 ## Status
 
-`Active`. The work is done, every gate passed, and the project owner reviewed the results
-before they were frozen (DEC-060). They are in the [completion report](#completion-report)
-below. One thing is left: a fresh top-level session has to accept the result.
+`Completed`. Every gate passed, and the project owner reviewed the results before they were
+frozen (DEC-060). A fresh top-level session accepted them with conditions (DEC-062). The
+[completion report](#completion-report) below contains its corrections. One condition is left for
+step 3: the price must not fall where the pricer switches to ALO.
 
 The project owner approved the design and the [open values](#open-values) before any network
 was trained (DEC-055). Two things changed later. The chosen network uses a design that was added
@@ -456,9 +457,12 @@ committed:
   with the network. A table of 1.6 MB is faster still and also meets every limit, but it is less
   accurate. So with a continuous dividend yield, a network is not needed. As the roadmap says,
   this case is then not the headline.
-- **ALO, the best classical method, needs 4.2 times as long** at the network's own error of 3.7e-7.
-  At the largest error that the plan allows, 3e-6, it needs 2.1 times as long, and 1.6 times at
-  1e-5, the aim of the roadmap.
+- **ALO, the best classical method, needs 3.7 to 4.2 times as long** at the network's own error of
+  3.7e-7. The fastest setting that is at least as accurate has an RMSE of 2.4e-7 and needs 4.2
+  times as long. One with 3.95e-7 needs 3.7 times. At the largest error that the plan allows, 3e-6,
+  ALO needs 2.1 times as long, and 1.6 times at 1e-5, the aim of the roadmap.
+- **The price can fall slightly as volatility rises**, where the trained range ends and the pricer
+  switches to ALO. This was found after the gates, see [the shape](#the-shape).
 
 | Gate | Result for this network |
 |---|---|
@@ -466,7 +470,7 @@ committed:
 | 2. Model file | Passed. C++ and Python differ by at most 6.4e-9 in the price |
 | 3. Accuracy | Passed on `validation` |
 | 4. Speed | Passed: 160 ns for one price, and ALO needs 4.2 times as long |
-| 5. Shape | Passed. In 8 million prices, no violation is above 7e-12, with a limit of 1e-6 |
+| 5. Shape | Passed as planned. In 8 million prices, no violation is above 7e-12, with a limit of 1e-6. A finer test finds violations at the edge of the trained range, see [the shape](#the-shape) |
 | 6. Second holdout | Passed |
 | 7. Final set | Passed |
 | 8. Code | Passed at commit `0a89b81`, with `./scripts/check.sh` and CI. No locked file has changed |
@@ -487,6 +491,9 @@ contracts that nobody had opened before. No choice rests on either.
 
 - **On the final set, the limits near the boundary do not apply.** The plan only asks for a
   report. The network would meet them.
+- **The largest errors come from samples, so they are not bounds.** The independent session searched
+  inside the ranges for the worst contracts. It found errors of 4.9e-5 in the price, 0.012 in delta,
+  and 0.0075 in vega.
 - **Not everything here has a committed source.** The largest errors in delta and vega on
   `validation` and `holdout_2`, and the comparison with exact boundaries in the next point, come
   from reports under `artifacts/`.
@@ -497,6 +504,28 @@ contracts that nobody had opened before. No choice rests on either.
 - **The other pricers on the final set.** All 58 settings ran. The RMSE is 2.3e-7 for the fastest
   ALO of the table below, and 2.7e-7 for the table of 5.5 MB. The project's tree comes closer with
   more steps: 1.5e-4 with 64 steps, 3.9e-5 with 256, and 9.8e-6 with 1,024.
+
+#### The shape
+
+**Where the trained range ends, the price can fall as volatility rises.** There the pricer switches
+between the network and ALO, and the price jumps by the network's error. This never happens as the
+spot moves, because the range does not depend on the spot.
+
+| Lines from 5% to 80% volatility | Switches | Price falls by more than 1e-6 | Largest fall |
+|---|---:|---:|---:|
+| Independent session | 4,804 | 3.7% | 1.6e-5 |
+| Repeated by the implementer, 25,000 lines | 4,805 | 4.0% | 1.8e-5 |
+
+Of the falls in the second row, 88% are below 7% volatility, and the price is back after at most
+0.05 volatility points. The independent session found up to 0.1. Gate 5 missed them, because its
+points are 0.75 volatility points apart. Neither of these two tests is in the repository. Step 3
+fixes the pricer and adds such a test (DEC-062).
+
+**At the exercise boundary, nothing jumps.** The
+[report of gate 5](../../american-network-shape.json) also has the slopes that the plan announced.
+At 5,069 boundaries, the price differs from the exercise value by at most 6e-16. Delta differs from
+that of exercising by at most 6e-8 at 99% of them, and by at most 1.8e-5 at all of them. No vega is
+below -2e-11.
 
 **The attempts.** Errors are the price RMSE on `validation`, with a limit of 3e-6. The models are in
 `cpp/fast/models/american-network-v1-attempts/` (DEC-056).

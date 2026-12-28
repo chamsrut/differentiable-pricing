@@ -125,19 +125,23 @@ session checked the labels with its own solver and accepted the method. Frozen:
 [results/american_dataset_v2_manifest.json](results/american_dataset_v2_manifest.json),
 [figures/american_baselines_error_time.svg](figures/american_baselines_error_time.svg).
 
-**Roadmap step 2 — finished and frozen, not accepted yet (DEC-060).**
+**Roadmap step 2 — complete (DEC-060, DEC-062).**
 [Task 10B](tasks/active/task-10b-network-inside-the-formula.md) puts a small network
 inside ALO's formula: it corrects a first version of the exercise boundary, and the exact
 formula does the rest. The pricer runs in C++ from a model file. The chosen network has 471
 weights (DEC-059) and passed every gate. In the final evaluation, on 200,000 contracts that
-nobody had opened before, its price RMSE is 3.7e-7 of spot, with a limit of 3e-6.
+nobody had opened before, its price RMSE is 3.7e-7 of spot, with a limit of 3e-6. A fresh
+top-level session checked it with its own solver and accepted it, with conditions.
 
 - **A lookup table is as good.** In the network's place, a table of 5.5 MB needs 150 ns per price
   and the network 160 ns, and the table has the lower RMSE. So with a continuous dividend yield, a
   network is not needed.
-- **ALO needs 4.2 times as long** at the network's error, 2.1 times at 3e-6, and 1.6 times at
-  1e-5. When all options of a batch share one volatility, there is hardly a difference, and at
+- **ALO needs 3.7 to 4.2 times as long** at the network's error, 2.1 times at 3e-6, and 1.6 times
+  at 1e-5. When all options of a batch share one volatility, there is hardly a difference, and at
   1e-5 ALO is faster.
+- **One condition is open.** Where the trained range ends, the pricer switches to ALO, and there the
+  price can fall as volatility rises, by up to 1.8e-5 of spot. Step 3 has to fix this, before any
+  price is inverted for its volatility (DEC-062).
 - **The design of the chosen network was added during the task**, which departs from the approved
   plan (DEC-057).
 - **The weight edits gained nothing** over ordinary training.
@@ -145,7 +149,7 @@ nobody had opened before, its price RMSE is 3.7e-7 of spot, with a limit of 3e-6
 Frozen: [results/american_network_results_v1.json](results/american_network_results_v1.json),
 [figures/american_network_error_time.svg](figures/american_network_error_time.svg).
 
-**Not built:** no accepted American neural surrogate, and no SPY dataset or surrogate.
+**Not built:** no neural pricer for cash dividends, and no SPY dataset or surrogate.
 
 ---
 
@@ -156,9 +160,10 @@ Frozen: [results/american_network_results_v1.json](results/american_network_resu
   the surrogate side. The separate read-only market track (tasks 9A/9B) does
   read real quotes, but produces no price, Greek, label, or calibrated value and
   feeds no dataset or training run; the two are never mixed.
-- **No American neural surrogate has been accepted yet.** The network of task 10B
-  passed every gate, but a fresh top-level session still has to accept the result
-  (DEC-060). Task 9G trained two arms and accepted neither. Its `failure_to_learn`
+- **One American neural surrogate is accepted, for a narrow case.** The network of task 10B
+  prices options with a continuous dividend yield, inside its trained ranges (DEC-062). It knows
+  no cash dividends, and it is not used to find implied volatilities before the condition above is
+  met. Task 9G trained two arms and accepted neither. Its `failure_to_learn`
   is a valid, complete negative result and is never reinterpreted as a partial success —
   `transfer_validation_rmse_strictly_better = true` is a within-pilot
   observation confounded by the arm-seeded epoch shuffle, not evidence that
@@ -230,15 +235,12 @@ authoritative for them.
 
 ## Exact next task
 
-**Independent acceptance of step 2.** Task 10B is finished and frozen
-([its specification](tasks/active/task-10b-network-inside-the-formula.md), DEC-060). A fresh
-top-level session now reads its evidence cold and accepts or rejects the result. `holdout_2` and
-the final set have been used, so that session does not open them either.
-
-**Then the specification of step 3**, cash dividends. The project owner approves it before any run.
+**The specification of step 3**, cash dividends. The project owner approves it before any run.
 Section 13 of the roadmap says what it has to cover. It starts with a reference for the prices,
 because ALO does not directly apply there. The question left by step 2 is whether a network is
-better than a table once there are more inputs. What was noted for it so far is below.
+better than a table once there are more inputs. The specification also has to say how the pricer
+passes from the network to another method without a jump, and how a test looks at both sides of
+every switch (DEC-062). What was noted for it so far is below.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes
@@ -248,6 +250,10 @@ and compares every file with the frozen manifest.
 training runs beside the record of attempts. `pyproject.toml` is locked, so MLflow has to be
 installed separately. That comparison also needs another rival: a small table for one stock
 with known dividends, filled again every day.
+
+The project owner also wants gamma, theta, and rho, not only delta and vega. And the network should
+be trained on a wider range. No network comes with a guarantee outside the range it was trained on,
+so the report has to show how fast the error grows there.
 
 One large rented CPU machine is planned for the training prices and the training of step 3.
 [Verda](https://verda.com/pricing) offers 360 virtual cores for $1.73 an hour as a spot machine,
@@ -304,6 +310,7 @@ place and never relocated so that decision-log links keep resolving.
 | Task 9G: American neural-pricer feasibility pilot | **Negative** — `validation_gates_failed` / `failure_to_learn`; final partition unconsumed | [results/american_neural_pilot_results_v1.json](results/american_neural_pilot_results_v1.json) (DEC-038) |
 | Task 9H: adaptive American price-model development | Archived exploratory; roadmap superseded; not a project result | branch `experiment/task-9h-american-pricer-development`, tag `task-9h-v1-exploratory-pre-v2.3` (DEC-049) |
 | Task 10A: fair C++ baselines and a reproducible data generator | Complete; label method accepted by a fresh top-level session | [results/american_baselines_results_v1.json](results/american_baselines_results_v1.json), [results/american_dataset_v2_manifest.json](results/american_dataset_v2_manifest.json) (DEC-053, DEC-054) |
+| Task 10B: a small network inside ALO's formula | Complete; the network passed every gate, and a lookup table is as good; accepted with conditions by a fresh top-level session | [results/american_network_results_v1.json](results/american_network_results_v1.json) (DEC-060, DEC-062) |
 
 ---
 

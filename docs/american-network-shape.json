@@ -1,0 +1,181 @@
+{
+  "gate": 5,
+  "passed": true,
+  "attempt": 8,
+  "model_sha256": "26322d2c0514681bbe068cad09af03061a38710a86b83d2d5217b47cb0c1833e",
+  "commit": "0c10bbb38376ebf3f9f481e486928af6b3ead67a",
+  "config_sha256": "3f98c4714492dc8f04d210266b2724f56c569c971df285097fdf01fa776afc8d",
+  "command": "python3 scripts/measure_american_network.py shape 8",
+  "programs": {
+    "dp_generate": "9cfecc4ceb7bbfcc27e2967048599b8427c0ce16f8a4f60305bc4ee459beafa1",
+    "dp_near_boundary": "af95abf8123e4989f4762169708d427527f8a1a28a969192ef7f2d429cf5316d",
+    "dp_price": "d4969aa1ab63052a4758b7115ada450d2137970494fbb016bfe8a06f2643941f"
+  },
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "checks": {
+    "above its upper bound": {
+      "value": -0.3108073504800674,
+      "limit": 1e-06,
+      "above_limit": 0,
+      "contract": {
+        "type": 1.0,
+        "spot": 458.9218191332731,
+        "strike": 227.8938309708027,
+        "maturity": 2.693563913235769,
+        "rate": 0.06512781424215978,
+        "dividend_yield": 0.0014015575324645814,
+        "volatility": 0.7836059145539486
+      },
+      "passed": true
+    },
+    "below its floor": {
+      "value": 6.807373244168924e-12,
+      "limit": 1e-06,
+      "above_limit": 0,
+      "contract": {
+        "type": 0.0,
+        "spot": 79.78893746350565,
+        "strike": 131.77193147761744,
+        "maturity": 1.2737341302982086,
+        "rate": 0.00015823927545694817,
+        "dividend_yield": 0.03745533369545766,
+        "volatility": 0.4228072162245521
+      },
+      "passed": true
+    },
+    "moves the wrong way with the spot": {
+      "value": 0.0,
+      "limit": 1e-06,
+      "above_limit": 0,
+      "contract": {
+        "type": 1.0,
+        "spot": 65.20476484765727,
+        "strike": 69.20779220715151,
+        "maturity": 0.011132495162117232,
+        "rate": 0.07913373140921817,
+        "dividend_yield": 0.031735181993446625,
+        "volatility": 0.11293820919312866
+      },
+      "passed": true
+    },
+    "above a straight line": {
+      "value": 1.392226447348256e-13,
+      "limit": 1e-06,
+      "above_limit": 0,
+      "contract": {
+        "type": 1.0,
+        "spot": 179.90343081938516,
+        "strike": 139.51977229366284,
+        "maturity": 0.0033151895625292407,
+        "rate": 0.05677733987832929,
+        "dividend_yield": 0.04554929172508728,
+        "volatility": 0.8940067888066127
+      },
+      "passed": true
+    },
+    "falls with volatility": {
+      "value": 8.444336687844236e-13,
+      "limit": 1e-06,
+      "above_limit": 0,
+      "contract": {
+        "type": 0.0,
+        "spot": 128.16858625115833,
+        "strike": 170.13603804727177,
+        "maturity": 0.9452988913941052,
+        "rate": 0.0048501695229571954,
+        "dividend_yield": 0.09019101352408906,
+        "volatility": 0.05285090202806902
+      },
+      "passed": true
+    },
+    "steps in volatility without a rise": {
+      "value": 0,
+      "limit": 0,
+      "passed": true,
+      "steps": 1483243
+    }
+  },
+  "lines": {
+    "spot": 10000,
+    "volatility": 20000
+  },
+  "points": 8040000,
+  "left_to_alo": 20136,
+  "slopes": {
+    "negative vega": {
+      "value": 1.533540526972993e-11,
+      "limit": "inf",
+      "above_limit": 0,
+      "contract": {
+        "type": 0.0,
+        "spot": 107.28988061612174,
+        "strike": 143.28931834694015,
+        "maturity": 0.8728910007482912,
+        "rate": 0.015046580603915683,
+        "dividend_yield": 0.10211874391232162,
+        "volatility": 0.05285090202806902
+      }
+    },
+    "outside its bounds": {
+      "value": 0.0,
+      "limit": "inf",
+      "above_limit": 0,
+      "contract": {
+        "type": 0.0,
+        "spot": 41.305116959001,
+        "strike": 83.17829110857295,
+        "maturity": 1.974422337652031,
+        "rate": 0.06509780305631027,
+        "dividend_yield": 0.04064890490493667,
+        "volatility": 0.23264713712419738
+      }
+    },
+    "falls with the spot": {
+      "value": 2.736065152220135e-09,
+      "limit": "inf",
+      "above_limit": 0,
+      "contract": {
+        "type": 1.0,
+        "spot": 179.88718723220887,
+        "strike": 139.51977229366284,
+        "maturity": 0.0033151895625292407,
+        "rate": 0.05677733987832929,
+        "dividend_yield": 0.04554929172508728,
+        "volatility": 0.8940067888066127
+      }
+    },
+    "unexpected change between neighbours": {
+      "value": 0.0017488416865237832,
+      "limit": "inf",
+      "above_limit": 0,
+      "contract": {
+        "type": 0.0,
+        "spot": 137.3616765617909,
+        "strike": 141.4287250643535,
+        "maturity": 2.778425281333008,
+        "rate": 0.07606296875612927,
+        "dividend_yield": 0.005392559748642895,
+        "volatility": 0.06506890288543284
+      }
+    }
+  },
+  "at_the_boundary": {
+    "boundaries": 5069,
+    "slope": {
+      "mean_absolute": 1.801171090494744e-08,
+      "rmse": 3.2720202600160027e-07,
+      "p95": 2.643385017542242e-08,
+      "p99": 5.542282140336132e-08,
+      "largest": 1.8125178221750637e-05,
+      "bias": 2.2402984099473325e-09
+    },
+    "price": {
+      "mean_absolute": 1.0644363096869948e-16,
+      "rmse": 1.3501599207858526e-16,
+      "p95": 2.6736365114766813e-16,
+      "p99": 3.7549079927484663e-16,
+      "largest": 5.36516787282758e-16,
+      "bias": 1.0579381425596004e-16
+    }
+  }
+}
