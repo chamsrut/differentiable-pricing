@@ -32,12 +32,14 @@ SPEED: Final = "docs/american-network-speed.json"
 SPEED_ELSEWHERE: Final = "docs/american-network-speed-elsewhere.json"
 FINAL: Final = "docs/american-network-final-evaluation.json"
 MODEL: Final = "cpp/fast/models/american-network-v1"
+TABLE_INSIDE: Final = "table inside the design"  # its name in the speed comparison
 RESULTS: Final = "docs/results/american_network_results_v1.json"
 CHART: Final = "docs/figures/american_network_error_time.svg"
 
 GATES: Final = range(1, 8)  # gate 8 is CI
 # The roadmap's own limits, which are looser: the price RMSE, and nanoseconds per price.
 ROADMAP_LIMITS: Final = {"price_rmse": 3e-5, "ns": 3000.0}
+FIXED_ERRORS: Final = (1e-4, 1e-5, 3e-6, 1e-6)  # the plan allows the network 3e-6
 
 
 def compact_json(report: Mapping[str, Any]) -> bytes:
@@ -232,18 +234,49 @@ def complexity(speed: Mapping[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
+def at_fixed_errors(speed: Mapping[str, Any], network: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The fastest setting of every other method whose price RMSE is at most a given number.
+
+    Gate 4 compares settings that are at least as accurate as the network. Where a larger error is
+    good enough, a method like ALO has faster settings, and the network's lead is smaller.
+    """
+    own_error, own_ns = price_and_time(network)
+    found = []
+    for limit in FIXED_ERRORS:
+        good = sorted(
+            (ns, pricer["method"], pricer["setting"])
+            for pricer in speed["pricers"]
+            for error, ns in [price_and_time(pricer)]
+            if pricer["method"] != "Network" and error <= limit
+        )
+        fastest: dict[str, dict[str, Any]] = {}
+        for ns, method, setting in good:
+            about = {"setting": setting, "ns": ns, "times_the_network": ns / own_ns}
+            fastest.setdefault(method, about)
+        found.append(
+            {"price_rmse_at_most": limit, "network_too": own_error <= limit, "fastest": fastest}
+        )
+    return found
+
+
 def about_speed(speed: Mapping[str, Any], attempt: int) -> dict[str, Any]:
     """A machine, and what a comparison on it says about one network."""
     network = next(line for line in speed["networks"] if line["attempt"] == attempt)
-    own = next(
-        pricer
-        for pricer in speed["pricers"]
-        if (pricer["method"], pricer["setting"]) == ("Network", f"attempt {attempt}")
-    )
+    pricers = {(pricer["method"], pricer["setting"]): pricer for pricer in speed["pricers"]}
+    own = ("Network", f"attempt {attempt}")
+    rivals = [network["rivals"]["random: price"][name] for name in ("ALO", TABLE_INSIDE)]
+    same_accuracy = [own, *((rival["method"], rival["setting"]) for rival in rivals if rival)]
     return {
         "machine": {"cpu": speed["cpu"], "cores": speed["cores"], **speed["machine"]},
-        "network": own,
+        "network": pricers[own],
         "rivals": network["rivals"],
+        # The puts of such a chain share one boundary, and the calls another. ALO finds only two.
+        "ns_per_price_on_chains_with_one_volatility": {
+            f"{method} {setting}": pricers[method, setting]["times"]["chains"]["batch_price_ns"][
+                "median"
+            ]
+            for method, setting in same_accuracy
+        },
         "tables_as_good": network["tables_as_good"],
         "outside_the_trained_range": network["outside_the_trained_range"],
         "all_cores": speed["all_cores"],
@@ -286,6 +319,7 @@ def summarize(sources: Sources) -> dict[str, Any]:
             for pricer in sources.speed["pricers"]
             if pricer["times"]["random"]["bytes"] > 0
         },
+        "at_fixed_errors": at_fixed_errors(sources.speed, speed["network"]),
         "complexity": complexity(sources.speed),
         "final": None if sources.final is None else final_errors(sources.final),
     }

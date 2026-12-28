@@ -28,8 +28,12 @@ def freeze(monkeypatch) -> ModuleType:
 
 def pricer(method: str, setting: str, ns: float, error: float, bytes_: int = 0) -> dict:
     errors = {"price": {"rmse": error}}
-    times = {"one_price_ns": {"median": ns}, "bytes": bytes_}
-    places = ("random", "near_boundary")
+    times = {
+        "one_price_ns": {"median": ns},
+        "batch_price_ns": {"median": ns / 10},
+        "bytes": bytes_,
+    }
+    places = ("random", "near_boundary", "chains")
     return {
         "method": method,
         "setting": setting,
@@ -52,6 +56,7 @@ def speed_report(cpu: str = "CPU") -> dict:
             pricer("Network", "attempt 3", 700.0, 5e-7, 2200),
             pricer("Boundary table", "30x15x12", 590.0, 6e-7, TABLE_MB),
             pricer("Improved ALO", "7/4/8/15", 1500.0, 4e-7),
+            pricer("Improved ALO", "5/2/4/15", 945.0, 2e-6),
             *trees,
             # Slower and less accurate than another setting, so it says nothing about the method.
             pricer("Existing tree", "bad", 900_000.0, 1e-4),
@@ -66,7 +71,13 @@ def speed_report(cpu: str = "CPU") -> dict:
         "networks": [
             {
                 "attempt": attempt,
-                "rivals": {"random: price": {"network_ns": ns, "ALO": None}},
+                "rivals": {
+                    "random: price": {
+                        "network_ns": ns,
+                        "ALO": {"method": "Improved ALO", "setting": "7/4/8/15"},
+                        "table inside the design": None,
+                    }
+                },
                 "tables_as_good": ["30x15x12"],
                 "outside_the_trained_range": {"left_to_alo": 3},
             }
@@ -283,6 +294,24 @@ def test_the_cost_of_half_the_error(folder):
     assert tree["errors_from_to"] == [1e-3, 1e-3 / 16]
     assert tree["exponent"] == pytest.approx(2.0)
     assert tree["half_the_error_costs_times"] == pytest.approx(4.0)
+
+
+def test_the_summary_shows_where_the_lead_is_smaller(folder):
+    summary = folder.summary()
+    chains = summary["ns_per_price_on_chains_with_one_volatility"]
+    assert chains == {"Network attempt 1": 63.0, "Improved ALO 7/4/8/15": 150.0}
+
+    lines = summary["at_fixed_errors"]
+    assert [line["price_rmse_at_most"] for line in lines] == [1e-4, 1e-5, 3e-6, 1e-6]
+    assert all(line["network_too"] for line in lines)
+    allowed, strict = lines[2]["fastest"], lines[3]["fastest"]
+    # The faster setting of ALO is good enough for the plan's limit, but not for the last one.
+    assert allowed["Improved ALO"]["setting"] == "5/2/4/15"
+    assert allowed["Improved ALO"]["times_the_network"] == pytest.approx(1.5)
+    assert strict["Improved ALO"]["setting"] == "7/4/8/15"
+    # The tree is only accurate enough for the first one, and the network never counts as a rival.
+    assert [("Existing tree" in line["fastest"]) for line in lines] == [True, False, False, False]
+    assert not any("Network" in line["fastest"] for line in lines)
 
 
 @pytest.mark.parametrize(
