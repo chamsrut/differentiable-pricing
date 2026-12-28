@@ -391,7 +391,7 @@ CLOSE_UP: Final[dict[str, Label]] = {
     "QD+": (0, 0, -11, "middle", "QD+"),
     "Extrapolated tree": (1, -6, 20, "end", "Best tree"),
     "ALO": (3, 11, 1, "start", "ALO from step 1"),
-    "Improved ALO": (2, -11, 8, "end", "Improved ALO"),
+    "Improved ALO": (1, -11, 5, "end", "Improved ALO"),
     "Interpolation table": (0, 10, 4, "start", "Table of prices"),
     "Boundary table": (2, 15, 27, "middle", "Table in the network's place"),
     "Network": (0, 13, 5, "start", "Network"),

@@ -300,7 +300,7 @@ figures under `docs/figures/` rendered from those snapshots alone.
   European-to-American transfer lift at eight pinned probes — and then neither
   arm met the predeclared validation gates. That negative is frozen and is
   never reinterpreted as a partial success. The chosen network of task 10B
-  still has to pass the second holdout and the final evaluation.
+  still has to pass the final evaluation.
 - **One seed and one budget cannot establish a transfer hypothesis.** Task 9G's
   better transfer-arm validation RMSE is confounded by the arm-seeded epoch
   shuffle. A real claim needs at least five seeds and several label budgets.

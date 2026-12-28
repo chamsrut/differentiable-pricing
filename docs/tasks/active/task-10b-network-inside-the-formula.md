@@ -433,8 +433,100 @@ fresh top-level session, as described in [../../agent-system.md](../../agent-sys
 
 ## Completion report
 
-Not finished. It will hold the result of every attempt, the gates, the answer to the
-objective, and what remains open for step 3.
+Not finished: gate 7, the final evaluation, is still to come. Everything else is below. Errors
+are fractions of the discounted spot.
+
+**The verdict so far.** Attempt 8 is chosen (DEC-059), a network with 471 weights. It passed
+gates 1 to 6. **A lookup table is as good:** in the network's place, a table of 5.5 MB is
+slightly faster and more accurate. Compared with ALO, the best classical method, the network is
+about four times as fast on random contracts.
+
+**Accuracy.** `holdout_2` was opened once, for this network. No choice has used it.
+
+| Price RMSE | `validation` | `holdout_2` | Limit |
+|---|---:|---:|---:|
+| All contracts | 3.7e-7 | 3.7e-7 | 3e-6 |
+| Near the boundary | 1.02e-6 | 1.02e-6 | 1e-5 |
+
+On `holdout_2`, the largest price error is 9.3e-6, and 1.2e-5 near the boundary, with a limit
+of 1e-4. The RMSE of delta is 37% of its limit, and that of vega 30%. Near the boundary, it is
+55% and 49%. Nearly all of this error comes from the formula with its few points: with exact
+boundaries instead of the network, it is as large. In 8 million prices, gate 5 found no
+violation above 7e-12, with a limit of 1e-6.
+
+**Speed on the rented machine**, one core of an AMD EPYC 9655, one contract at a time, against
+the fastest setting that is at least as accurate:
+
+| | Network | ALO | ALO needs | Table in its place |
+|---|---:|---:|---:|---:|
+| Price, random contracts | 160 ns | 670 ns | 4.2 times as long | 150 ns |
+| Price, near the boundary | 190 ns | 610 ns | 3.2 times | 170 ns |
+| Price, delta, and vega, random | 420 ns | 1,960 ns | 4.7 times | 370 ns |
+| Price, delta, and vega, near the boundary | 460 ns | 1,750 ns | 3.8 times | 410 ns |
+
+- **The clock is coarse.** On this processor, the times of single prices come in steps of 10 ns.
+  Batches have no such steps. In batches of 256 random contracts, the network needs 133 ns per
+  price, ALO 583 ns, and the table 119 ns.
+- **On a chain with one volatility, there is hardly a lead.** There, 256 options share one
+  exercise boundary for the puts and one for the calls, so ALO finds only two. It then needs
+  52 ns per price, and the network 48 ns. On a real surface, every strike has its own volatility
+  and its own boundary, like random contracts.
+- **All 360 virtual cores together** manage 1.15 billion prices per second with the network,
+  0.25 billion with ALO, and 1.20 billion with the table.
+- **On the slower machine of the cloud session**, ALO needs 3.5 to 5.1 times as long as the
+  network, and the table needs 7% to 9% less time than the network.
+- **Outside the trained range**, ALO takes over. This takes about 11 µs per price.
+
+**The same comparison at fixed errors.** Microseconds per price, for 100,000 random contracts
+priced one at a time. A column is an RMSE of at most that size. A dash means that no tested
+setting is that accurate.
+
+| Method | 1e-4 | 1e-5 | 1e-6 | As accurate as the network |
+|---|---:|---:|---:|---:|
+| Network | 0.16 | 0.16 | 0.16 | 0.16 |
+| Table in the network's place | 0.14 | 0.14 | 0.14 | 0.15 |
+| Table of prices (step 1) | 0.13 | 0.15 | – | – |
+| Improved ALO | 0.25 | 0.25 | 0.41 | 0.67 |
+| ALO of step 1 | 0.37 | 0.40 | 1.27 | 1.70 |
+| Smoothed tree with extrapolation | 1.22 | 4.73 | 79.7 | – |
+| Vectorized tree | 5.63 | 39.8 | – | – |
+| Direct-solve PDE | 15.4 | 53.2 | 729 | 729 |
+| The project's tree | 76.7 | 1,200 | – | – |
+| The project's PDE | 3,225 | – | – | – |
+
+**Complexity.** Standard CRR backward induction has O(N²) time per option. A frozen neural
+network with P parameters has fixed O(P) inference work, which is O(1) with respect to CRR
+lattice depth N. Two facts belong to this claim. The error of the tree falls roughly as 1/N,
+while the network's error is fixed: more time per price does not lower it. And other classical
+methods converge much faster than the plain tree. So no better order is claimed in general.
+
+The measurements agree. The last column says how many times as long a method takes for half the
+error, fitted to its fastest settings:
+
+| Method | Work per price | Half the error takes |
+|---|---|---:|
+| The project's tree, N steps | N(N+1)/2 node updates | 4.0 times as long |
+| Smoothed tree with extrapolation, N steps | O(N²) node updates | 2.0 times |
+| Direct-solve PDE, N time steps and M spot prices | O(NM) grid updates | 1.7 times |
+| ALO of step 1: n points, m iterations, l integration points | O(nml) normal probabilities | 1.3 times |
+| Improved ALO | The same, but fewer are enough | 1.2 times |
+| Network with P weights | O(P) multiplications, and 32 normal probabilities | The error is fixed |
+
+For the network's error, the project's tree would need about 27,000 steps and 0.8 s per price.
+This is not measured but extrapolated from its error at 1,024 steps.
+
+**What it costs before the first price.** The labels and the training took 10 hours of one core.
+Against ALO, that pays off after about 70 billion prices, and against the table never. The table
+is filled in one second on the rented machine. The weights take 1.9 kB, and the table 5.5 MB.
+
+**The weight edits gained nothing.** Solving the last layer exactly lowered the error of attempt
+6 by 0.4%, and ordinary training of the same length by 1.1%. After removing half of its neurons,
+attempt 6 was as accurate as attempt 8, which had that size from the start. With as much extra
+training, attempt 8 was 11% more accurate than the edited network.
+
+**What remains open for step 3.** With one cash dividend, the boundary has two more inputs. A
+table with 20 points for each would have about 2 GB, while the network only gets a few more
+weights. This is where a network could be better than a table. It is not shown yet.
 
 **Label checks: both passed**, on commit `97136fc` with an Intel Xeon at 2.80 GHz. The
 command was `python3 scripts/check_american_labels.py`.

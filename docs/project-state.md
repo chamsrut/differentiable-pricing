@@ -130,8 +130,8 @@ session checked the labels with its own solver and accepted the method. Frozen:
 inside ALO's formula: it corrects a first version of the exercise boundary, and the exact
 formula does the rest. The pricer runs in C++ from a model file. Eight trained networks meet
 every error limit and every shape rule on validation data, and pass the official speed test.
-One of them is chosen (DEC-059). It is not accepted yet: the second holdout and the final
-evaluation are still to come.
+One of them is chosen (DEC-059), and it passed the second holdout. It is not accepted yet: the
+final evaluation is still to come.
 
 **Not built:** no accepted American neural surrogate, and no SPY dataset or surrogate.
 
@@ -216,7 +216,7 @@ authoritative for them.
 
 ## Exact next task
 
-**Task 10B: the second holdout and the final evaluation.** The project owner approved
+**Task 10B: the final evaluation.** The project owner approved
 [its settings](tasks/active/task-10b-network-inside-the-formula.md) before any network was
 trained (DEC-055), so they no longer change. The two label checks and gate 1 passed, and all
 ten planned attempts are done. Errors are typical price errors on the validation set, as a
@@ -244,15 +244,17 @@ fraction of spot, with a limit of 3e-6:
   long. On the slower machine of the cloud session, it was 3.9 to 4.4 times.
 - **Attempt 8 is chosen** (DEC-059). It has 471 weights and needs 160 ns. All 360 virtual cores
   together manage 1.15 billion prices per second with it, and 0.25 billion with ALO.
+- **It passed the second holdout** (gate 6), which was opened once, with a price RMSE of 3.7e-7.
 - **A table is as good.** In the network's place, a table of 5.5 MB needs 150 ns and is more
   accurate than the chosen network, so the report has to say this first. Gate 4 does not depend
   on it.
+- **On a chain with one volatility, there is hardly a lead.** ALO then finds the exercise boundary
+  only once for all strikes, and needs 52 ns per price against 48 ns.
 
 What comes next, in this order:
 
-1. The second holdout, which is opened once, for the chosen network.
-2. Reviews, and a rehearsal of the final evaluation.
-3. The project owner starts the final evaluation, which no agent may do.
+1. Reviews, and a rehearsal of the final evaluation.
+2. The project owner starts the final evaluation, which no agent may do.
 
 [The record of attempts](american-network-attempts.jsonl) says what was run and what came
 out. The models of all finished attempts are in `cpp/fast/models/american-network-v1-attempts/`
