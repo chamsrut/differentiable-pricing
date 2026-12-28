@@ -301,6 +301,13 @@ def test_the_cost_of_half_the_error(folder):
     assert tree["half_the_error_costs_times"] == pytest.approx(4.0)
 
 
+def test_the_fit_is_the_same_in_every_python_version(folder):
+    """CI runs 3.11, where sum() rounds more coarsely than since 3.12."""
+    points = [(1.5e-4 / 3**step, 7.0 * (step + 1) ** 3) for step in range(12)]
+    # An exact sum does not depend on the order. A coarse one does, in the last digits.
+    assert folder.freeze.exponent(points) == folder.freeze.exponent(reversed(points))
+
+
 def test_the_summary_shows_where_the_lead_is_smaller(folder):
     summary = folder.summary()
     assert summary["ns_per_price_on_chains_with_one_volatility"] == {

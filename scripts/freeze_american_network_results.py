@@ -177,10 +177,11 @@ def weight_edits(sources: Sources) -> list[dict[str, Any]]:
 
 def exponent(points: Iterable[tuple[float, float]]) -> float:
     """The power p in time ~ (1 / error) ** p, by least squares on logarithms."""
+    # Not sum(): since Python 3.12 it rounds differently, and --check compares every digit.
     logs = [(math.log(error), math.log(ns)) for error, ns in points]
-    middle = [sum(values) / len(logs) for values in zip(*logs, strict=True)]
-    spread = sum((error - middle[0]) ** 2 for error, _ in logs)
-    return -sum((error - middle[0]) * (ns - middle[1]) for error, ns in logs) / spread
+    middle = [math.fsum(values) / len(logs) for values in zip(*logs, strict=True)]
+    spread = math.fsum((error - middle[0]) ** 2 for error, _ in logs)
+    return -math.fsum((error - middle[0]) * (ns - middle[1]) for error, ns in logs) / spread
 
 
 def price_and_time(pricer: Mapping[str, Any]) -> tuple[float, float]:
