@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Runs the speed test of task 10B on a rented machine, and shows the results on port 80 (DEC-058).
 #
-# 1. Wait until no attempt is running, and add nothing to the record of task 10B until the results
-#    are back. The new entries continue the record as it is when the machine starts.
-# 2. Rent a machine of the type CPU-TURIN.360V.1440G at Verda, with Ubuntu 24.04 and a public
+# Wait until no attempt is running, and add nothing to the record of task 10B until the results are
+# back. The new entries continue the record as it is when the machine starts.
+#
+# scripts/verda_speed_test.py does everything else: it rents the machine, copies the results, and
+# deletes the machine. By hand, it goes like this:
+#
+# 1. Rent a machine of the type CPU-TURIN.360V.1440G at Verda, with Ubuntu 24.04 and a public
 #    address. Give it this startup script:
 #
 #        #!/bin/bash
@@ -14,9 +18,9 @@
 #        done
 #        systemd-run --unit=speed-test bash /root/pricing/scripts/rented_speed_test.sh
 #
-# 3. http://ADDRESS/log.txt shows what it is doing. Once it says "all done", http://ADDRESS/ lists
+# 2. http://ADDRESS/log.txt shows what it is doing. Once it says "all done", http://ADDRESS/ lists
 #    an archive with the record, its new entries, and the reports.
-# 4. Delete the machine, and select its storage too, because both cost money until then.
+# 3. Delete the machine, and select its storage too, because both cost money until then.
 #
 # Nobody has to log in. After a failure, it waits for a new commit on the branch and starts again.
 set -uo pipefail

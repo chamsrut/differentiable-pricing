@@ -247,7 +247,7 @@ fraction of spot, with a limit of 3e-6:
 What comes next, in this order:
 
 1. The project owner starts the speed test on a rented Verda machine with
-   `scripts/rented_speed_test.sh` (DEC-058). Until its results are back, nothing is added to
+   `scripts/verda_speed_test.py` (DEC-058). Until its results are back, nothing is added to
    the record. The same test on the machine of the cloud session is in
    [american-network-speed-elsewhere.json](american-network-speed-elsewhere.json).
 2. The choice of one network, and the second holdout.

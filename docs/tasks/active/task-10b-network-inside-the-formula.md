@@ -460,7 +460,7 @@ command was `python3 scripts/check_american_labels.py`.
 | Attempts 9 to 12 | `python3 scripts/edit_american_network.py ATTEMPT KIND --parent P --reason "..."` |
 | Gates 2 and 3 of an attempt | `python3 scripts/measure_american_network.py accuracy ATTEMPT` |
 | Gate 5 of an attempt | `python3 scripts/measure_american_network.py shape ATTEMPT` |
-| Gate 4 of all good attempts together | `bash scripts/rented_speed_test.sh`, on the rented machine |
+| Gate 4 of all good attempts together, on a rented machine | `python3 scripts/verda_speed_test.py`, by the project owner |
 | The same comparison elsewhere | `python3 scripts/benchmark_american_network.py` |
 | A check on the first holdout | `python3 scripts/measure_american_network.py holdout_1 ATTEMPT` |
 | The choice | `python3 scripts/measure_american_network.py choose` |
@@ -483,11 +483,14 @@ command was `python3 scripts/check_american_labels.py`.
   cores at any time, which is 3% of four cores. On a machine with more than 120 cores, the
   limit is 0.1% of it.
 - **The rented machine** (DEC-058). It starts once no attempt is running, and nothing is added
-  to the record until its results are back, because the entries form a chain. Anywhere else,
-  the comparison is saved but does not count. It also runs on the machine of the cloud
-  session, and that report is copied to `docs/american-network-speed-elsewhere.json`, so that
-  the summary shows both. Labels and training were timed in the cloud session. So the
-  break-even count of the rented machine is probably too high, which favours the rivals.
+  to the record until its results are back, because the entries form a chain. The project owner
+  starts `scripts/verda_speed_test.py` on their own computer. It asks before it rents a spot
+  machine, copies the results, and deletes the machine. The machine itself runs
+  `scripts/rented_speed_test.sh` and gets no secret. Anywhere else, the comparison is saved but
+  does not count. It also runs on the machine of the cloud session, and that report is copied to
+  `docs/american-network-speed-elsewhere.json`, so that the summary shows both. Labels and
+  training were timed in the cloud session. So the break-even count of the rented machine is
+  probably too high, which favours the rivals.
 - **All cores at once.** At the end of the comparison, all cores price random contracts with
   the same method, and the methods take turns. This shows how many prices per second the whole
   machine manages. Every core has its own pricer, and all cores share each table. This is not
