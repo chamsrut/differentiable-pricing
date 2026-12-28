@@ -241,7 +241,8 @@ fraction of spot, with a limit of 3e-6:
 - **All eight networks passed the official speed test** ([report](american-network-speed.json))
   on the rented machine (DEC-058), an AMD EPYC 9655. Attempts 5 to 10 need 160 to 180 ns for one
   price. The fastest ALO that is at least as accurate needs 670 ns, which is 3.7 to 4.2 times as
-  long. On the slower machine of the cloud session, it was 3.9 to 4.4 times.
+  long. On the slower machine of the cloud session, it was 3.9 to 4.4 times. At an error of 3e-6,
+  the limit of the plan, ALO needs 340 ns.
 - **Attempt 8 is chosen** (DEC-059). It has 471 weights and needs 160 ns. All 360 virtual cores
   together manage 1.15 billion prices per second with it, and 0.25 billion with ALO.
 - **It passed the second holdout** (gate 6), which was opened once, with a price RMSE of 3.7e-7.
@@ -253,8 +254,9 @@ fraction of spot, with a limit of 3e-6:
 
 What comes next, in this order:
 
-1. Reviews, and a rehearsal of the final evaluation.
-2. The project owner starts the final evaluation, which no agent may do.
+1. The project owner starts the final evaluation, which no agent may do. Two preliminary reviews
+   and a rehearsal came before it, and what they found is fixed.
+2. The project owner reviews the summary and the chart, and a script freezes them.
 
 [The record of attempts](american-network-attempts.jsonl) says what was run and what came
 out. The models of all finished attempts are in `cpp/fast/models/american-network-v1-attempts/`

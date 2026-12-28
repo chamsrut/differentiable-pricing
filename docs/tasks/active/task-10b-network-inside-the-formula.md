@@ -437,22 +437,32 @@ Not finished: gate 7, the final evaluation, is still to come. Everything else is
 are fractions of the discounted spot.
 
 **The verdict so far.** Attempt 8 is chosen (DEC-059), a network with 471 weights. It passed
-gates 1 to 6. **A lookup table is as good:** in the network's place, a table of 5.5 MB is
-slightly faster and more accurate. Compared with ALO, the best classical method, the network is
-about four times as fast on random contracts.
+gates 1 to 6.
 
-**Accuracy.** `holdout_2` was opened once, for this network. No choice has used it.
+- **A lookup table is as good.** In the network's place, a table of 5.5 MB is slightly faster, and
+  its RMSE is lower. Only its largest errors are worse: 4.0e-5 near the boundary, against 1.4e-5
+  with the network. A table of 1.6 MB is faster still and also meets every limit, but it is less
+  accurate.
+- **ALO, the best classical method, needs 4.2 times as long** at the network's own error of 3.7e-7.
+  At the largest error that the plan allows, 3e-6, it needs 2.1 times as long.
+
+**Accuracy.** `holdout_2` was opened once, for this network. No choice rests on it.
 
 | Price RMSE | `validation` | `holdout_2` | Limit |
 |---|---:|---:|---:|
 | All contracts | 3.7e-7 | 3.7e-7 | 3e-6 |
 | Near the boundary | 1.02e-6 | 1.02e-6 | 1e-5 |
 
-On `holdout_2`, the largest price error is 9.3e-6, and 1.2e-5 near the boundary, with a limit
-of 1e-4. The RMSE of delta is 37% of its limit, and that of vega 30%. Near the boundary, it is
-55% and 49%. Nearly all of this error comes from the formula with its few points: with exact
-boundaries instead of the network, it is as large. In 8 million prices, gate 5 found no
-violation above 7e-12, with a limit of 1e-6.
+- On `holdout_2`, the largest price error is 9.3e-6, and 1.2e-5 near the boundary, with a limit of
+  1e-4.
+- The RMSE of delta is 37% of its limit, and that of vega 30%. Near the boundary, it is 55% and
+  49%. Nearly all of the error in delta and vega comes from the formula with its few points, not
+  from the network: on `validation`, exact boundaries instead of the network gave the same RMSE.
+- The largest error in delta is 0.0022, and 0.0040 near the boundary. In vega, it is 0.0050 and
+  0.0043. The plan has no limit for these. On the contracts of the speed test, ALO and the table
+  have about the same largest errors as the network.
+- In 8 million prices, gate 5 found no violation of the shape rules above 7e-12, with a limit of
+  1e-6.
 
 **Speed on the rented machine**, one core of an AMD EPYC 9655, one contract at a time, against
 the fastest setting that is at least as accurate:
@@ -464,9 +474,13 @@ the fastest setting that is at least as accurate:
 | Price, delta, and vega, random | 420 ns | 1,960 ns | 4.7 times | 370 ns |
 | Price, delta, and vega, near the boundary | 460 ns | 1,750 ns | 3.8 times | 410 ns |
 
-- **The clock is coarse.** On this processor, the times of single prices come in steps of 10 ns.
+- **The clock is coarse.** On this machine, the times of single prices come in steps of 10 ns.
   Batches have no such steps. In batches of 256 random contracts, the network needs 133 ns per
   price, ALO 583 ns, and the table 119 ns.
+- **This affected the choice.** Attempt 9 has an error on `validation` that is 18% smaller. One
+  price took 180 ns with it, and 160 ns with attempt 8, so it was more than 10% slower and lost.
+  But in batches it needs only 7% more time, and on the machine of the cloud session 6%. With a
+  finer clock, the rule would probably have chosen attempt 9. It was applied as written.
 - **On a chain with one volatility, there is hardly a lead.** There, 256 options share one
   exercise boundary for the puts and one for the calls, so ALO finds only two. It then needs
   52 ns per price, and the network 48 ns. On a real surface, every strike has its own volatility
@@ -475,24 +489,28 @@ the fastest setting that is at least as accurate:
   0.25 billion with ALO, and 1.20 billion with the table.
 - **On the slower machine of the cloud session**, ALO needs 3.5 to 5.1 times as long as the
   network, and the table needs 7% to 9% less time than the network.
-- **Outside the trained range**, ALO takes over. This takes about 11 µs per price.
+- **Outside the trained range**, ALO takes over, at the setting that made the training labels.
+  That happened for 53 of 200 stress contracts, and took 11 µs per price, or 32 µs with delta and
+  vega.
+- **The roadmap's own limits** are looser: an RMSE of 3e-5 and 3 µs per price. The network meets
+  both.
 
-**The same comparison at fixed errors.** Microseconds per price, for 100,000 random contracts
-priced one at a time. A column is an RMSE of at most that size. A dash means that no tested
-setting is that accurate.
+**The same comparison at fixed errors.** Microseconds per price, for random contracts priced one
+at a time. A column is an RMSE of at most that size, and 3e-6 is the limit of the plan. A dash
+means that no tested setting is that accurate.
 
-| Method | 1e-4 | 1e-5 | 1e-6 | As accurate as the network |
-|---|---:|---:|---:|---:|
-| Network | 0.16 | 0.16 | 0.16 | 0.16 |
-| Table in the network's place | 0.14 | 0.14 | 0.14 | 0.15 |
-| Table of prices (step 1) | 0.13 | 0.15 | – | – |
-| Improved ALO | 0.25 | 0.25 | 0.41 | 0.67 |
-| ALO of step 1 | 0.37 | 0.40 | 1.27 | 1.70 |
-| Smoothed tree with extrapolation | 1.22 | 4.73 | 79.7 | – |
-| Vectorized tree | 5.63 | 39.8 | – | – |
-| Direct-solve PDE | 15.4 | 53.2 | 729 | 729 |
-| The project's tree | 76.7 | 1,200 | – | – |
-| The project's PDE | 3,225 | – | – | – |
+| Method | 1e-4 | 1e-5 | 3e-6 | 1e-6 | The network's error |
+|---|---:|---:|---:|---:|---:|
+| Network | 0.16 | 0.16 | 0.16 | 0.16 | 0.16 |
+| Table in the network's place | 0.14 | 0.14 | 0.14 | 0.14 | 0.15 |
+| Table of prices (step 1) | 0.13 | 0.15 | – | – | – |
+| Improved ALO | 0.25 | 0.25 | 0.34 | 0.41 | 0.67 |
+| ALO of step 1 | 0.37 | 0.40 | 0.93 | 1.27 | 1.70 |
+| Smoothed tree with extrapolation | 1.22 | 4.73 | 28.2 | 79.7 | – |
+| Vectorized tree | 5.63 | 39.8 | 334 | – | – |
+| Direct-solve PDE | 15.4 | 53.2 | 194 | 729 | 729 |
+| The project's tree | 76.7 | 1,200 | – | – | – |
+| The project's PDE | 3,225 | – | – | – | – |
 
 **Complexity.** Standard CRR backward induction has O(N²) time per option. A frozen neural
 network with P parameters has fixed O(P) inference work, which is O(1) with respect to CRR
@@ -500,24 +518,31 @@ lattice depth N. Two facts belong to this claim. The error of the tree falls rou
 while the network's error is fixed: more time per price does not lower it. And other classical
 methods converge much faster than the plain tree. So no better order is claimed in general.
 
-The measurements agree. The last column says how many times as long a method takes for half the
-error, fitted to its fastest settings:
+The last column shows how many times as long a method takes for half the error. It is an average
+over the tested settings, not an order for ever smaller errors. The two fast trees have fixed
+costs that hide a part of N² at small N. Between their two finest settings, half the error takes
+2.8 and 2.6 times as long.
 
 | Method | Work per price | Half the error takes |
 |---|---|---:|
 | The project's tree, N steps | N(N+1)/2 node updates | 4.0 times as long |
+| Vectorized tree, N steps | The same | 2.4 times |
 | Smoothed tree with extrapolation, N steps | O(N²) node updates | 2.0 times |
+| The project's PDE, N time steps and M spot prices | O(NM) grid updates in every iteration | 1.9 times |
 | Direct-solve PDE, N time steps and M spot prices | O(NM) grid updates | 1.7 times |
-| ALO of step 1: n points, m iterations, l integration points | O(nml) normal probabilities | 1.3 times |
+| ALO of step 1: n boundary points, m iterations, l and p integration points | O(nml) normal probabilities for the boundary, and O(p) for the price | 1.3 times |
 | Improved ALO | The same, but fewer are enough | 1.2 times |
-| Network with P weights | O(P) multiplications, and 32 normal probabilities | The error is fixed |
+| Network with P weights | O(P) multiplications for the boundary, and O(p) normal probabilities for the price: 32, or 64 close to the boundary | The error is fixed |
 
-For the network's error, the project's tree would need about 27,000 steps and 0.8 s per price.
-This is not measured but extrapolated from its error at 1,024 steps.
+For the network's error, the project's tree would need about 27,000 steps and 0.8 s per price,
+and the vectorized tree about 14 ms. Both are extrapolated from their finest settings. The
+direct-solve PDE needs 0.73 ms, which is measured.
 
-**What it costs before the first price.** The labels and the training took 10 hours of one core.
-Against ALO, that pays off after about 70 billion prices, and against the table never. The table
-is filled in one second on the rented machine. The weights take 1.9 kB, and the table 5.5 MB.
+**What it costs before the first price.** The labels and the training of attempt 8 took 10 hours
+of one core. Against ALO at the network's error, that pays off after about 72 billion prices. With
+all ten attempts, it is 105 hours and about 740 billion prices. Against the table, it never pays
+off: the table is filled in one second on the rented machine. The weights take 1.9 kB, and the
+table 5.5 MB.
 
 **The weight edits gained nothing.** Solving the last layer exactly lowered the error of attempt
 6 by 0.4%, and ordinary training of the same length by 1.1%. After removing half of its neurons,
@@ -525,8 +550,9 @@ attempt 6 was as accurate as attempt 8, which had that size from the start. With
 training, attempt 8 was 11% more accurate than the edited network.
 
 **What remains open for step 3.** With one cash dividend, the boundary has two more inputs. A
-table with 20 points for each would have about 2 GB, while the network only gets a few more
-weights. This is where a network could be better than a table. It is not shown yet.
+table with 20 points for each would have about 2 GB, while a network would only get a few more
+weights. This is where a network could be better than a table. It is an expectation, and step 3
+has to test it.
 
 **Label checks: both passed**, on commit `97136fc` with an Intel Xeon at 2.80 GHz. The
 command was `python3 scripts/check_american_labels.py`.
