@@ -253,12 +253,63 @@ worst. The large gain for a network is expected with cash dividends, where these
 shortcuts do not directly apply. All numbers:
 [docs/results/american_baselines_results_v1.json](docs/results/american_baselines_results_v1.json).
 
+### Step 2 result: faster than ALO, but a table is as good
+
+![Error against median time per price for the network and every other pricer: at the same error, ALO needs about four times as long as the network, and a lookup table in the network's place is as good](docs/figures/american_network_error_time.svg)
+
+An American put depends on one curve, the spot price below which it should be
+exercised. A short formula gives a first version of that curve, a network with 471
+weights corrects it, and ALO's formula turns it into the price, delta, and vega. The
+pricer runs in C++ from a model file.
+
+| Method | RMSE / spot | Time per price |
+|---|---:|---:|
+| This repository's tree, 1,024 steps | 9.8e-6 | 1,200 µs |
+| Fastest ALO that is at least as accurate as the network | 2.4e-7 | 0.67 µs |
+| **Network** | **3.7e-7** | **0.16 µs** |
+| Lookup table in the network's place, 5.5 MB | 2.5e-7 | 0.15 µs |
+| The same with fewer points, 1.6 MB | 8.6e-7 | 0.14 µs |
+
+These are random contracts with a continuous dividend yield, priced one at a time on one
+core of an AMD EPYC 9655, a faster processor than in step 1. The fast pricers got all
+100,000 of them, and the slowest ones fewer: the error of the tree comes from 675, and its
+time from 41.
+
+- **A lookup table is as good.** It holds the same curve on a grid, so with a continuous
+  yield a network is not needed. Cash dividends add inputs, and every input makes a table
+  many times larger. Step 3 tests whether the network is better there.
+- **The final evaluation was passed.** On 200,000 contracts that nobody had opened
+  before, the price RMSE is 3.7e-7, with a limit of 3e-6, and the largest error is
+  1.25e-5. Close to the exercise boundary, the RMSE is 1.05e-6.
+- **The lead over ALO depends on the task.** At the network's error, ALO needs 4.2 times
+  as long, and 3.2 times close to the exercise boundary. Where 3e-6 is enough, it needs
+  2.1 times as long, and 1.6 times at 1e-5. When all options of a batch share one
+  volatility, ALO needs 52 ns per price and the network 48 ns. If 1e-5 is enough there,
+  ALO is faster, with 39 ns.
+- **This repository's tree agrees, as far as it is accurate itself.** Against the same
+  reference, its RMSE on the final contracts falls from 1.5e-4 with 64 steps to 9.8e-6
+  with 1,024. The reference was checked with a tree of 262,144 steps: the RMSE between
+  the two is 2.8e-8.
+- **The training has to pay off.** It took 10 hours of one core, with the labels. Against
+  ALO at the network's error, that pays off after about 72 billion prices, and against
+  the table never.
+- **The design was added during the task**, which departs from the approved plan
+  (DEC-057 in the [decision log](docs/decision-log.md)). No limit was changed.
+
+The result still awaits independent acceptance. All numbers:
+[docs/results/american_network_results_v1.json](docs/results/american_network_results_v1.json).
+
 ### What the roadmap claims about complexity
 
 The complexity claim the roadmap permits, and no more: standard CRR backward
 induction is $O(N^2)$ time per option; a frozen network with $P$ parameters has
 fixed $O(P)$ inference work, which is $O(1)$ with respect to lattice depth $N$.
 Its error is fixed too, so it cannot be lowered by spending more time per price.
+
+Step 2 measured what half the error costs. This repository's tree takes 4.0 times as
+long, as $O(N^2)$ work and an error of about $1/N$ predict. The best tree takes 2.0
+times as long, and ALO only 1.2 to 1.3 times. So the network's work is fixed, but no
+better order than that of every classical method is claimed.
 
 ---
 
@@ -276,9 +327,9 @@ Its error is fixed too, so it cannot be lowered by spending more time per price.
 | American neural-pricer feasibility pilot (task 9G) | **Complete — negative.** `validation_gates_failed` / `failure_to_learn`; final partition unconsumed |
 | Adaptive development loop (task 9H) | Archived exploratory; not a project result |
 | Roadmap step 1: fair C++ baselines and a data generator (task 10A) | **Complete** — results frozen, training labels accepted independently |
-| Roadmap step 2: a small network inside ALO's formula (task 10B) | In progress — a network with 471 weights is chosen and passed the speed test; the final evaluation is still to come |
+| Roadmap step 2: a small network inside ALO's formula (task 10B) | **Finished and frozen** — the network passed every gate, and a lookup table is as good; the result awaits independent acceptance |
 | Roadmap steps 3–5: cash dividends, real quotes, volatility surface | Not started |
-| Model file and native C++ inference for the American network | Built in task 10B; no network is accepted yet |
+| Model file and native C++ inference for the American network | Built in task 10B; the network awaits independent acceptance |
 | Swaption stages 3–4 | Not started |
 
 The current, authoritative state and the exact next task:
@@ -294,13 +345,14 @@ figures under `docs/figures/` rendered from those snapshots alone.
 
 ## Key limitations
 
-- **No American neural surrogate has been trained and accepted.** Task 9G
-  trained two arms and accepted neither. Every entry gate passed — including an
-  independent PDE mapping check at 21/21 rows and an exact
+- **No American neural surrogate has been accepted yet.** The network of task 10B
+  passed every gate, including the final evaluation, but an independent session
+  still has to accept the result. Task 9G trained two arms and accepted neither.
+  Every entry gate passed — including an independent PDE mapping check at 21/21
+  rows and an exact
   European-to-American transfer lift at eight pinned probes — and then neither
   arm met the predeclared validation gates. That negative is frozen and is
-  never reinterpreted as a partial success. The chosen network of task 10B
-  still has to pass the final evaluation.
+  never reinterpreted as a partial success.
 - **One seed and one budget cannot establish a transfer hypothesis.** Task 9G's
   better transfer-arm validation RMSE is confounded by the arm-seeded epoch
   shuffle. A real claim needs at least five seeds and several label budgets.
@@ -316,15 +368,16 @@ figures under `docs/figures/` rendered from those snapshots alone.
   ([report](docs/american-network-speed.json)). Another processor gives other
   times. FLOP and memory-bandwidth arithmetic are plausibility checks, never
   latency results.
-- **In-envelope interpolation only.** No boundary, extrapolation/OOD, or
-  scenario-shock partition has been built or evaluated.
+- **Interpolation only.** The network of task 10B was tested inside the ranges it
+  was trained on, including contracts close to the exercise boundary. Outside them,
+  its pricer switches to ALO. No scenario-shock partition has been built.
 - **No calibrated curve or volatility surface exists.** The real-market track
   reads three sessions of a proprietary archive read-only and produces no price,
   Greek, label, or calibrated value. Dividend amounts, borrow and carry, and
   corporate-action adjustments are unavailable in it.
-- **No production or deployment claim.** The C++ pricer of task 10B loads a
-  network from a model file, but no network is accepted, and nothing here has
-  been hardened or monitored for production use.
+- **No production or deployment claim.** The C++ pricer of task 10B loads its
+  network from a model file, but nothing here has been hardened or monitored for
+  production use.
 
 Full, decision-linked list: [docs/project-state.md](docs/project-state.md),
 "Current limitations and non-claims".
@@ -450,9 +503,10 @@ python scripts/freeze_american_lsm_results.py --check   # offline, tracked files
 python scripts/freeze_pde_label_policy_v2_results.py --check
 python scripts/freeze_american_neural_pilot_results.py --check
 python scripts/freeze_american_baselines_results.py --check
+python scripts/freeze_american_network_results.py --check
 ```
 
-All four `--check` invocations run in `scripts/check.sh` and in CI. They read
+All five `--check` invocations run in `scripts/check.sh` and in CI. They read
 only tracked files and rerun no pricing, training, latency measurement, or IV
 inversion.
 

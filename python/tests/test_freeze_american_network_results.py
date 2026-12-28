@@ -27,18 +27,20 @@ def freeze(monkeypatch) -> ModuleType:
 
 
 def pricer(method: str, setting: str, ns: float, error: float, bytes_: int = 0) -> dict:
-    errors = {"price": {"rmse": error}}
-    times = {
-        "one_price_ns": {"median": ns},
-        "batch_price_ns": {"median": ns / 10},
-        "bytes": bytes_,
-    }
-    places = ("random", "near_boundary", "chains")
+    """Every list of contracts has other errors and times, so that a mix-up shows."""
+
+    def times(factor: float) -> dict:
+        one, batch = {"median": ns * factor}, {"median": ns * factor / 10}
+        return {"one_price_ns": one, "batch_price_ns": batch, "bytes": bytes_}
+
     return {
         "method": method,
         "setting": setting,
-        "errors": dict.fromkeys(places, errors),
-        "times": dict.fromkeys(places, times),
+        "errors": {
+            "random": {"price": {"rmse": error}},
+            "near_boundary": {"price": {"rmse": 3 * error}},
+        },
+        "times": {"random": times(1), "near_boundary": times(1.2), "chains": times(0.5)},
     }
 
 
@@ -75,13 +77,16 @@ def speed_report(cpu: str = "CPU") -> dict:
                     "random: price": {
                         "network_ns": ns,
                         "ALO": {"method": "Improved ALO", "setting": "7/4/8/15"},
-                        "table inside the design": None,
+                        "table inside the design": table,
                     }
                 },
                 "tables_as_good": ["30x15x12"],
                 "outside_the_trained_range": {"left_to_alo": 3},
             }
-            for attempt, ns in ((1, 630.0), (3, 700.0))
+            for attempt, ns, table in (
+                (1, 630.0, {"method": "Boundary table", "setting": "30x15x12"}),
+                (3, 700.0, None),
+            )
         ],
         "all_cores": [{"method": "Network", "setting": "attempt 1", "prices_per_second": 1e9}],
     }
@@ -298,8 +303,17 @@ def test_the_cost_of_half_the_error(folder):
 
 def test_the_summary_shows_where_the_lead_is_smaller(folder):
     summary = folder.summary()
-    chains = summary["ns_per_price_on_chains_with_one_volatility"]
-    assert chains == {"Network attempt 1": 63.0, "Improved ALO 7/4/8/15": 150.0}
+    assert summary["ns_per_price_on_chains_with_one_volatility"] == {
+        "Network attempt 1": 31.5,
+        "Improved ALO 7/4/8/15": 75.0,
+        "Boundary table 30x15x12": 29.5,
+    }
+    # No table was good enough for attempt 3, so there is none to show.
+    other = folder.freeze.about_speed(speed_report(), 3)
+    assert other["ns_per_price_on_chains_with_one_volatility"] == {
+        "Network attempt 3": 35.0,
+        "Improved ALO 7/4/8/15": 75.0,
+    }
 
     lines = summary["at_fixed_errors"]
     assert [line["price_rmse_at_most"] for line in lines] == [1e-4, 1e-5, 3e-6, 1e-6]
@@ -307,11 +321,17 @@ def test_the_summary_shows_where_the_lead_is_smaller(folder):
     allowed, strict = lines[2]["fastest"], lines[3]["fastest"]
     # The faster setting of ALO is good enough for the plan's limit, but not for the last one.
     assert allowed["Improved ALO"]["setting"] == "5/2/4/15"
+    assert allowed["Improved ALO"]["ns"] == 945.0
     assert allowed["Improved ALO"]["times_the_network"] == pytest.approx(1.5)
     assert strict["Improved ALO"]["setting"] == "7/4/8/15"
     # The tree is only accurate enough for the first one, and the network never counts as a rival.
     assert [("Existing tree" in line["fastest"]) for line in lines] == [True, False, False, False]
     assert not any("Network" in line["fastest"] for line in lines)
+
+    # A network that is not accurate enough itself is marked.
+    inaccurate = pricer("Network", "attempt 9", 100.0, 2e-6)
+    lines = folder.freeze.at_fixed_errors(speed_report(), inaccurate)
+    assert [line["network_too"] for line in lines] == [True, True, True, False]
 
 
 @pytest.mark.parametrize(

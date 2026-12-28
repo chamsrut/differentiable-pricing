@@ -2,8 +2,14 @@
 
 ## Status
 
-`Active`. The project owner approved the design and the [open values](#open-values) before
-any network was trained (DEC-055). They no longer change.
+`Active`. The work is done, every gate passed, and the project owner reviewed the results
+before they were frozen (DEC-060). They are in the [completion report](#completion-report)
+below. One thing is left: a fresh top-level session has to accept the result.
+
+The project owner approved the design and the [open values](#open-values) before any network
+was trained (DEC-055). Two things changed later. The chosen network uses a design that was added
+during the task (DEC-057), and the speed test counts on another machine (DEC-058). No limit
+changed.
 
 This is step 2 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -433,36 +439,81 @@ fresh top-level session, as described in [../../agent-system.md](../../agent-sys
 
 ## Completion report
 
-Not finished: gate 7, the final evaluation, is still to come. Everything else is below. Errors
-are fractions of the discounted spot.
+Every gate passed, so step 2 is a go. Errors are fractions of the discounted spot. Everything is
+committed:
 
-**The verdict so far.** Attempt 8 is chosen (DEC-059), a network with 471 weights. It passed
-gates 1 to 6.
+- [the summary of all results](../../results/american_network_results_v1.json) and
+  [the chart](../../figures/american_network_error_time.svg), both frozen (DEC-060)
+- [the record of all attempts](../../american-network-attempts.jsonl)
+- [the speed comparison](../../american-network-speed.json) and
+  [the same one on a slower machine](../../american-network-speed-elsewhere.json)
+- [the report of the final evaluation](../../american-network-final-evaluation.json)
+
+**The verdict.** Attempt 8 is the chosen network (DEC-059). It has 471 weights.
 
 - **A lookup table is as good.** In the network's place, a table of 5.5 MB is slightly faster, and
   its RMSE is lower. Only its largest errors are worse: 4.0e-5 near the boundary, against 1.4e-5
   with the network. A table of 1.6 MB is faster still and also meets every limit, but it is less
-  accurate.
+  accurate. So with a continuous dividend yield, a network is not needed. As the roadmap says,
+  this case is then not the headline.
 - **ALO, the best classical method, needs 4.2 times as long** at the network's own error of 3.7e-7.
-  At the largest error that the plan allows, 3e-6, it needs 2.1 times as long.
+  At the largest error that the plan allows, 3e-6, it needs 2.1 times as long, and 1.6 times at
+  1e-5, the aim of the roadmap.
 
-**Accuracy.** `holdout_2` was opened once, for this network. No choice rests on it.
+| Gate | Result for this network |
+|---|---|
+| 1. Formula | Passed. With exact boundaries, the formula has a price RMSE of 1.8e-7, and 6.5e-7 near the boundary |
+| 2. Model file | Passed. C++ and Python differ by at most 6.4e-9 in the price |
+| 3. Accuracy | Passed on `validation` |
+| 4. Speed | Passed: 160 ns for one price, and ALO needs 4.2 times as long |
+| 5. Shape | Passed. In 8 million prices, no violation is above 7e-12, with a limit of 1e-6 |
+| 6. Second holdout | Passed |
+| 7. Final set | Passed |
+| 8. Code | Passed at commit `0a89b81`, with `./scripts/check.sh` and CI. No locked file has changed |
 
-| Price RMSE | `validation` | `holdout_2` | Limit |
-|---|---:|---:|---:|
-| All contracts | 3.7e-7 | 3.7e-7 | 3e-6 |
-| Near the boundary | 1.02e-6 | 1.02e-6 | 1e-5 |
+**Accuracy.** `holdout_2` was opened once, for this network. The project owner started the final
+evaluation once, on 28 December 2026 in a GitHub codespace, at commit `1a70a0e`. It read 200,000
+contracts that nobody had opened before. No choice rests on either.
 
-- On `holdout_2`, the largest price error is 9.3e-6, and 1.2e-5 near the boundary, with a limit of
-  1e-4.
-- The RMSE of delta is 37% of its limit, and that of vega 30%. Near the boundary, it is 55% and
-  49%. Nearly all of the error in delta and vega comes from the formula with its few points, not
+| All contracts / near the boundary | `validation` | `holdout_2` | Final set | Limit |
+|---|---:|---:|---:|---:|
+| Price, RMSE | 3.7e-7 / 1.02e-6 | 3.7e-7 / 1.02e-6 | 3.7e-7 / 1.05e-6 | 3e-6 / 1e-5 |
+| Price, 99% are within | 1.6e-6 / 3.9e-6 | 1.6e-6 / 3.8e-6 | 1.6e-6 / 4.0e-6 | 1.5e-5 / 5e-5 |
+| Price, largest | 1.1e-5 / 1.0e-5 | 9.3e-6 / 1.2e-5 | 1.25e-5 / 1.27e-5 | 1e-4 / 1e-4 |
+| Delta, RMSE | 4.2e-5 / 1.6e-4 | 3.7e-5 / 1.6e-4 | 3.9e-5 / 1.6e-4 | 1e-4 / 3e-4 |
+| Delta, largest | 0.0029 / 0.0034 | 0.0022 / 0.0040 | 0.0031 / 0.0030 | None |
+| Vega, RMSE | 6.1e-5 / 2.6e-4 | 6.0e-5 / 2.4e-4 | 6.1e-5 / 2.3e-4 | 2e-4 / 5e-4 |
+| Vega, largest | 0.0048 / 0.0056 | 0.0050 / 0.0043 | 0.0046 / 0.0038 | None |
+
+- **On the final set, the limits near the boundary do not apply.** The plan only asks for a
+  report. The network would meet them.
+- **Not everything here has a committed source.** The largest errors in delta and vega on
+  `validation` and `holdout_2`, and the comparison with exact boundaries in the next point, come
+  from reports under `artifacts/`.
+- **Nearly all of the error in delta and vega comes from the formula** with its few points, not
   from the network: on `validation`, exact boundaries instead of the network gave the same RMSE.
-- The largest error in delta is 0.0022, and 0.0040 near the boundary. In vega, it is 0.0050 and
-  0.0043. The plan has no limit for these. On the contracts of the speed test, ALO and the table
-  have about the same largest errors as the network.
-- In 8 million prices, gate 5 found no violation of the shape rules above 7e-12, with a limit of
-  1e-6.
+  On the contracts of the speed test, ALO and the table have about the same largest errors as the
+  network.
+- **The other pricers on the final set.** All 58 settings ran. The RMSE is 2.3e-7 for the fastest
+  ALO of the table below, and 2.7e-7 for the table of 5.5 MB. The project's tree comes closer with
+  more steps: 1.5e-4 with 64 steps, 3.9e-5 with 256, and 9.8e-6 with 1,024.
+
+**The attempts.** Errors are the price RMSE on `validation`, with a limit of 3e-6. The models are in
+`cpp/fast/models/american-network-v1-attempts/` (DEC-056).
+
+| Attempt | Design | Weights | Error | Gates 3 and 5 |
+|---|---|---:|---:|---|
+| 1 | First guess, 2 × 32 neurons | 1,447 | 2.9e-7 | Passed |
+| 2 | First guess, 2 × 64 | 4,935 | 3.1e-7 | Passed |
+| 3 | No first guess, 2 × 64 | 4,935 | 7.5e-7 | Failed near the boundary |
+| 4 | Plain network without the formula, 3 × 64 | 8,705 | 8.5e-6 | Failed every error limit |
+| 7 | Shared curve (DEC-057), 2 × 32 | 1,447 | 3.1e-7 | Passed |
+| 8 | Shared curve, 2 × 16 | 471 | 3.7e-7 | Passed |
+| 5, 6 | Attempt 7 with other seeds | 1,447 | 3.5e-7, 3.1e-7 | Passed |
+| 9 | Attempt 6 with an exact last layer | 1,447 | 3.1e-7 | Passed |
+| 10 | Attempt 6 without half of its neurons | 471 | 3.8e-7 | Passed |
+
+All eight networks that passed gates 3 and 5 also passed the speed test.
 
 **Speed on the rented machine**, one core of an AMD EPYC 9655, one contract at a time, against
 the fastest setting that is at least as accurate:
@@ -483,8 +534,9 @@ the fastest setting that is at least as accurate:
   finer clock, the rule would probably have chosen attempt 9. It was applied as written.
 - **On a chain with one volatility, there is hardly a lead.** There, 256 options share one
   exercise boundary for the puts and one for the calls, so ALO finds only two. It then needs
-  52 ns per price, and the network 48 ns. On a real surface, every strike has its own volatility
-  and its own boundary, like random contracts.
+  52 ns per price, and the network 48 ns. A less accurate setting of ALO, 4/1/4/7, needs only
+  39 ns there and is faster than the network. Its RMSE on random contracts is 9.8e-6. On a real
+  surface, every strike has its own volatility and its own boundary, like random contracts.
 - **All 360 virtual cores together** manage 1.15 billion prices per second with the network,
   0.25 billion with ALO, and 1.20 billion with the table.
 - **On the slower machine of the cloud session**, ALO needs 3.5 to 5.1 times as long as the
@@ -497,7 +549,9 @@ the fastest setting that is at least as accurate:
 
 **The same comparison at fixed errors.** Microseconds per price, for random contracts priced one
 at a time. A column is an RMSE of at most that size, and 3e-6 is the limit of the plan. A dash
-means that no tested setting is that accurate.
+means that no tested setting is that accurate. The slowest pricers only got the first contracts of
+the list. The project's tree with 1,024 steps, for example, has its error from 675 contracts and
+its time from 41. On the 200,000 contracts of the final set, its error is the same, 9.8e-6.
 
 | Method | 1e-4 | 1e-5 | 3e-6 | 1e-6 | The network's error |
 |---|---:|---:|---:|---:|---:|
@@ -584,7 +638,7 @@ command was `python3 scripts/check_american_labels.py`.
 | The choice | `python3 scripts/measure_american_network.py choose` |
 | Gate 6 | `python3 scripts/measure_american_network.py holdout_2` |
 | A rehearsal of gate 7 on validation data | `python3 scripts/evaluate_american_network.py --rehearse` |
-| Gate 7, only by the project owner | `python3 scripts/evaluate_american_network.py --final` |
+| Gate 7, by the project owner. It ran once and does not start again | `python3 scripts/evaluate_american_network.py --final` |
 | A summary and a chart for a review | `python3 scripts/freeze_american_network_results.py --draft FOLDER` |
 | The frozen copy, after that review | The same script with `--freeze`, then `--check` |
 

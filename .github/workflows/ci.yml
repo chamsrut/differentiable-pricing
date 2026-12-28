@@ -101,6 +101,10 @@ jobs:
         # committed numbers and draws the chart again. It measures nothing and reads no dataset
         # file.
         run: python3 scripts/freeze_american_baselines_results.py --check
+      - name: Frozen task 10B summary and chart are valid and current
+        # The same check as in scripts/check.sh. It makes the summary and the chart again from the
+        # committed records and compares them. It measures nothing and reads no dataset file.
+        run: python3 scripts/freeze_american_network_results.py --check
 
   ml:
     name: Neural baseline / CPU

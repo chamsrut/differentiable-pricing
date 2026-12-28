@@ -1744,3 +1744,48 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
   [project-state.md](project-state.md), DEC-055, DEC-058
+
+### DEC-060 — Freeze the results of task 10B: a go, and a table is as good
+
+- **Status:** Active
+- **Context:** The project owner started the final evaluation once, in a GitHub codespace, at
+  commit `1a70a0e`. No file was changed while it ran. The chosen network passed it, so it has now
+  passed every gate of the plan.
+- **Decision:** Freeze [the summary](results/american_network_results_v1.json) and
+  [the chart](figures/american_network_error_time.svg). By the rule in section 4 of roadmap v2.4,
+  step 2 is a go.
+- **Approval:** The project owner reviewed the chart and a short report of the results, and
+  approved freezing them. This does not accept the network. That takes a fresh top-level session.
+- **What the results show:**
+  - **A lookup table in the network's place is as good.** A table of 5.5 MB needs 150 ns per
+    price, and the network 160 ns. The table has the lower RMSE, and the network the smaller
+    largest error. So a continuous dividend yield does not need a network, and this case is not
+    the headline.
+  - On the 200,000 contracts of the final set, the price RMSE is 3.7e-7, with a limit of 3e-6. The
+    largest error is 1.25e-5, with a limit of 1e-4. Delta and vega are within their limits.
+  - ALO needs 4.2 times as long at the network's error, 2.1 times at 3e-6, and 1.6 times at 1e-5.
+    When all options of a batch share one volatility, there is hardly a difference: 52 ns against
+    48 ns. If 1e-5 is enough there, ALO is faster, with 39 ns.
+  - Against ALO at the network's error, the labels and the training pay off after about 72 billion
+    prices, and against the table never.
+  - Half the error takes the project's tree 4.0 times as long, and ALO 1.2 to 1.3 times. The
+    network's work is fixed, and so is its error. No better order than that of every classical
+    method is claimed.
+- **Departures from the approved plan:** The chosen network uses a design that the implementer
+  added during the task (DEC-057), and the speed test counts on another machine (DEC-058). No limit
+  changed.
+- **A note on the chart:** Its subtitle says 100,000 random contracts. That holds for the fast
+  pricers. The slowest ones only got the first contracts of that list, at least 200 for the error
+  and at least 8 for the time.
+- **A note on DEC-059:** It says that with exact times, the rule might have chosen attempt 9. All
+  finer measurements say so. In batches on the rented machine, and in both ways on the machine of
+  the cloud session, attempt 9 needs only 6% to 8% more time than attempt 8. The choice stays,
+  because the rule was applied as written before `holdout_2` was opened.
+- **Consequences:**
+  - Nothing of task 10B is tuned or measured again on its partitions. `holdout_2` and the final
+    set are consumed.
+  - Step 3 has to show whether a network is needed at all. It has more inputs, and every input
+    makes a table many times larger.
+- **Authoritative links:**
+  [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
+  [project-state.md](project-state.md), DEC-050, DEC-055, DEC-058, DEC-059

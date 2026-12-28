@@ -48,6 +48,9 @@ python3 scripts/freeze_american_neural_pilot_results.py --check
 # Task 10A: the error-against-time measurements, the dataset manifest, and the chart. It applies the
 # acceptance gates again to the committed numbers and reads no dataset file.
 python3 scripts/freeze_american_baselines_results.py --check
+# Task 10B: the summary of the network and the chart. It makes both again from the committed records
+# and compares them. It measures nothing and reads no dataset file.
+python3 scripts/freeze_american_network_results.py --check
 
 if command -v ruff >/dev/null 2>&1; then
     ruff check python scripts .claude/hooks

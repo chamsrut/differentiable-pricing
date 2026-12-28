@@ -125,13 +125,25 @@ session checked the labels with its own solver and accepted the method. Frozen:
 [results/american_dataset_v2_manifest.json](results/american_dataset_v2_manifest.json),
 [figures/american_baselines_error_time.svg](figures/american_baselines_error_time.svg).
 
-**Roadmap step 2 — in progress (DEC-055).**
+**Roadmap step 2 — finished and frozen, not accepted yet (DEC-060).**
 [Task 10B](tasks/active/task-10b-network-inside-the-formula.md) puts a small network
 inside ALO's formula: it corrects a first version of the exercise boundary, and the exact
-formula does the rest. The pricer runs in C++ from a model file. Eight trained networks meet
-every error limit and every shape rule on validation data, and pass the official speed test.
-One of them is chosen (DEC-059), and it passed the second holdout. It is not accepted yet: the
-final evaluation is still to come.
+formula does the rest. The pricer runs in C++ from a model file. The chosen network has 471
+weights (DEC-059) and passed every gate. In the final evaluation, on 200,000 contracts that
+nobody had opened before, its price RMSE is 3.7e-7 of spot, with a limit of 3e-6.
+
+- **A lookup table is as good.** In the network's place, a table of 5.5 MB needs 150 ns per price
+  and the network 160 ns, and the table has the lower RMSE. So with a continuous dividend yield, a
+  network is not needed.
+- **ALO needs 4.2 times as long** at the network's error, 2.1 times at 3e-6, and 1.6 times at
+  1e-5. When all options of a batch share one volatility, there is hardly a difference, and at
+  1e-5 ALO is faster.
+- **The design of the chosen network was added during the task**, which departs from the approved
+  plan (DEC-057).
+- **The weight edits gained nothing** over ordinary training.
+
+Frozen: [results/american_network_results_v1.json](results/american_network_results_v1.json),
+[figures/american_network_error_time.svg](figures/american_network_error_time.svg).
 
 **Not built:** no accepted American neural surrogate, and no SPY dataset or surrogate.
 
@@ -144,9 +156,10 @@ final evaluation is still to come.
   the surrogate side. The separate read-only market track (tasks 9A/9B) does
   read real quotes, but produces no price, Greek, label, or calibrated value and
   feeds no dataset or training run; the two are never mixed.
-- **No American neural surrogate has been trained and accepted.** Task 9G
-  trained two arms and accepted neither. Its `failure_to_learn` is a valid,
-  complete negative result and is never reinterpreted as a partial success —
+- **No American neural surrogate has been accepted yet.** The network of task 10B
+  passed every gate, but a fresh top-level session still has to accept the result
+  (DEC-060). Task 9G trained two arms and accepted neither. Its `failure_to_learn`
+  is a valid, complete negative result and is never reinterpreted as a partial success —
   `transfer_validation_rmse_strictly_better = true` is a within-pilot
   observation confounded by the arm-seeded epoch shuffle, not evidence that
   transfer initialization helps (DEC-038).
@@ -189,8 +202,9 @@ final evaluation is still to come.
   classical pricers were timed together on a rented machine, and on the slower one of the cloud
   session (DEC-058). Another processor gives other times. Memory-bandwidth and FLOP arithmetic
   are plausibility checks, never latency results (freeze v2.4, section 11).
-- **In-envelope interpolation only.** No boundary, extrapolation/OOD, or
-  scenario-shock partition has been built or evaluated.
+- **Interpolation only.** The network of task 10B was tested inside the ranges it was trained
+  on, including contracts close to the exercise boundary. Outside them, its pricer switches to
+  ALO. No scenario-shock partition has been built.
 - **No calibrated curve or volatility surface exists.** The real-market track
   (tasks 9A/9B) reads three sessions of a proprietary quote archive read-only
   and produces no price, Greek, label, or calibrated value. In its processed
@@ -216,52 +230,15 @@ authoritative for them.
 
 ## Exact next task
 
-**Task 10B: the final evaluation.** The project owner approved
-[its settings](tasks/active/task-10b-network-inside-the-formula.md) before any network was
-trained (DEC-055), so they no longer change. The two label checks and gate 1 passed, and all
-ten planned attempts are done. Errors are typical price errors on the validation set, as a
-fraction of spot, with a limit of 3e-6:
+**Independent acceptance of step 2.** Task 10B is finished and frozen
+([its specification](tasks/active/task-10b-network-inside-the-formula.md), DEC-060). A fresh
+top-level session now reads its evidence cold and accepts or rejects the result. `holdout_2` and
+the final set have been used, so that session does not open them either.
 
-| Attempt | Design | Weights | Error | Gates 3 and 5 |
-|---|---|---:|---:|---|
-| 1 | First guess, 2 × 32 neurons | 1,447 | 2.9e-7 | Passed |
-| 2 | First guess, 2 × 64 | 4,935 | 3.1e-7 | Passed |
-| 3 | No first guess, 2 × 64 | 4,935 | 7.5e-7 | Failed near the boundary |
-| 4 | Plain network without the formula, 3 × 64 | 8,705 | 8.5e-6 | Failed every error limit |
-| 7 | Shared curve (DEC-057), 2 × 32 | 1,447 | 3.1e-7 | Passed |
-| 8 | Shared curve, 2 × 16 | 471 | 3.7e-7 | Passed |
-| 5, 6 | Attempt 7 with other seeds | 1,447 | 3.5e-7, 3.1e-7 | Passed |
-| 9 | Attempt 6 with an exact last layer | 1,447 | 3.1e-7 | Passed |
-| 10 | Attempt 6 without half of its neurons | 471 | 3.8e-7 | Passed |
-
-- **The weight edits gained nothing.** On new contracts, an exact last layer cut the error of
-  attempt 6 by 0.4%, and ordinary training of the same length by 1.1%. Without half of its
-  neurons, attempt 6 is as accurate as attempt 8, which had that size from the start. With the
-  same extra training, attempt 8 has an 11% smaller error than the edited network.
-- **All eight networks passed the official speed test** ([report](american-network-speed.json))
-  on the rented machine (DEC-058), an AMD EPYC 9655. Attempts 5 to 10 need 160 to 180 ns for one
-  price. The fastest ALO that is at least as accurate needs 670 ns, which is 3.7 to 4.2 times as
-  long. On the slower machine of the cloud session, it was 3.9 to 4.4 times. At an error of 3e-6,
-  the limit of the plan, ALO needs 340 ns.
-- **Attempt 8 is chosen** (DEC-059). It has 471 weights and needs 160 ns. All 360 virtual cores
-  together manage 1.15 billion prices per second with it, and 0.25 billion with ALO.
-- **It passed the second holdout** (gate 6), which was opened once, with a price RMSE of 3.7e-7.
-- **A table is as good.** In the network's place, a table of 5.5 MB needs 150 ns and is more
-  accurate than the chosen network, so the report has to say this first. Gate 4 does not depend
-  on it.
-- **On a chain with one volatility, there is hardly a lead.** ALO then finds the exercise boundary
-  only once for all strikes, and needs 52 ns per price against 48 ns.
-
-What comes next, in this order:
-
-1. The project owner starts the final evaluation, which no agent may do. Two preliminary reviews
-   and a rehearsal came before it, and what they found is fixed.
-2. The project owner reviews the summary and the chart, and a script freezes them.
-
-[The record of attempts](american-network-attempts.jsonl) says what was run and what came
-out. The models of all finished attempts are in `cpp/fast/models/american-network-v1-attempts/`
-(DEC-056). An attempt that started but did not finish may start again with the same command. The
-spec's completion report has all commands.
+**Then the specification of step 3**, cash dividends. The project owner approves it before any run.
+Section 13 of the roadmap says what it has to cover. It starts with a reference for the prices,
+because ALO does not directly apply there. The question left by step 2 is whether a network is
+better than a table once there are more inputs. What was noted for it so far is below.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes
@@ -279,9 +256,9 @@ or for $4.32 without the risk that it is taken away (prices of 27 December 2026)
 - The project owner approves every rental before it starts.
 - A spot machine can be stopped at any time. So a run saves its state often, and the state is
   copied off the machine.
-- A short test comes first. It has to show how the machine is controlled, and how much faster it
-  really is. From the cloud session, Verda's API can be reached, but SSH cannot. The speed test of
-  step 2 is that test (DEC-058). Nothing else of step 2 runs at Verda.
+- The speed test of step 2 was a first try (DEC-058). `scripts/verda_speed_test.py` rents the
+  machine, watches it, and deletes it, and the project owner starts it on their own computer. All
+  360 virtual cores together priced about 150 times as many contracts per second as one core.
 
 Three tests would show whether the work is good enough for a paper, or useful to a trading
 desk. They are aims, not limits. The specification of each step sets its own limits.
@@ -342,8 +319,9 @@ place and never relocated so that decision-log links keep resolving.
 - **Frozen evidence is never hand-edited.** Each snapshot family has one
   designated generator/validator script;
   `scripts/freeze_pde_label_policy_v2_results.py --check`,
-  `scripts/freeze_american_neural_pilot_results.py --check`, and
-  `scripts/freeze_american_baselines_results.py --check` run offline in
+  `scripts/freeze_american_neural_pilot_results.py --check`,
+  `scripts/freeze_american_baselines_results.py --check`, and
+  `scripts/freeze_american_network_results.py --check` run offline in
   `scripts/check.sh` and CI, reading only tracked files.
 - **Five contracts are content-digest-pinned** by task 9G's frozen protocol
   (`configs/american_neural_pilot_protocol_v1.toml`, enforced in

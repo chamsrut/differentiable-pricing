@@ -21,7 +21,7 @@ Exactly one forward-looking task is active.
 
 | Task | Spec | State |
 |---|---|---|
-| 10B — a small network inside ALO's formula | [active/task-10b-network-inside-the-formula.md](active/task-10b-network-inside-the-formula.md) | `Active` — settings approved before any training (DEC-055); step 2 of the roadmap |
+| 10B — a small network inside ALO's formula | [active/task-10b-network-inside-the-formula.md](active/task-10b-network-inside-the-formula.md) | `Active` — finished and frozen (DEC-060): the network passed every gate, and a lookup table is as good; waits for a fresh top-level session to accept the result; step 2 of the roadmap |
 
 Its normative parent is
 [../american-neural-architecture-freeze-v2.4.md](../american-neural-architecture-freeze-v2.4.md).
