@@ -33,6 +33,7 @@ END = f"{CHECKSUM}  {ARCHIVE}\n2026-12-28 09:25:00 all done\n"
 FAILURE = "2026-12-28 09:05:00 it failed, and starts again when the branch has a new commit\n"
 QUICK = {"PAUSE": 0.01, "MINUTE": 0.1}  # so a minute lasts a tenth of a second here
 ORDER = ("POST", "/v1/instances")
+LISTED = ["26.04.base", "24.04.cuda13.4.docker", "ubuntu-24.04", "24.04.base", "24.04.cluster"]
 
 
 class Verda:
@@ -44,6 +45,8 @@ class Verda:
         self.requests: list[tuple[str, str, Any]] = []
         self.token = 0
         self.price = "1.728"
+        self.listed = LISTED
+        self.images = {"26.04.base", "24.04.base", "24.04.cuda13.4.docker", "24.04.cluster"}
         self.logs = [[START, MORE, MORE + END]]  # how it grows, one list per machine
         self.during_an_order = lambda: None
         self.after_a_log = lambda text: None
@@ -82,6 +85,8 @@ class Verda:
         self.during_an_order()
         if self.answers:
             return self.answers.pop(0)
+        if body["image"] not in self.images:
+            return 404, {"code": "not_found", "message": "Operating system or volume not found"}
         machine_id = self.add(body["hostname"], body["os_volume"]["name"])
         if self.wrong_code:
             return self.wrong_code, {"message": "it took too long"}
@@ -125,13 +130,22 @@ class Verda:
             places = [place, {**place, "location_code": "us-southwest-1"}]
             return 200, [
                 {"instance_type": "CPU.4V.16G", "location_prices": []},
-                {"instance_type": "CPU-TURIN.360V.1440G", "location_prices": places},
+                {
+                    "instance_type": "CPU-TURIN.360V.1440G",
+                    "location_prices": places,
+                    "supported_os": ["26.04.cuda", "24.04.cuda12.9", "ubuntu-24.04"],
+                },
             ]
         if parts[0] == "instance-availability":
             assert path.endswith("?is_spot=true")
             types = ["CPU-TURIN.360V.1440G"]
             places = ["FIN-02", "us-southwest-1"]
             return 200, [{"location_code": each, "availabilities": types} for each in places]
+        if parts == ["images"]:
+            assert path.endswith("?instance_type=CPU-TURIN.360V.1440G")
+            return 200, [
+                {"image_type": each, "is_cluster": "cluster" in each} for each in self.listed
+            ]
         if parts == ["balance"]:
             return 200, {"amount": 25, "currency": "usd"}
         if parts == ["ssh-keys"]:
@@ -281,6 +295,7 @@ def test_the_whole_test(script, verda, questions, tmp_path, capsys):
     assert order["is_spot"] is order["spot_min_commitment"] is True
     assert order["expected_price_per_hour"] == order["max_price_per_hour"] == 1.728
     assert order["location_code"] == "FIN-02" and order["ssh_key_ids"] == ["key-1"]
+    assert order["image"] == "24.04.base"
     assert order["os_volume"]["on_spot_discontinue"] == "delete_permanently"
     assert order["startup_script"].startswith("#!/bin/bash\n")
     assert "scripts/rented_speed_test.sh" in order["startup_script"]
@@ -392,11 +407,12 @@ def test_it_never_pays_more_than_agreed(script, verda, monkeypatch):
     assert not verda.orders()
 
 
-def test_a_refusal_ends_the_test(script, verda, capsys):
-    verda.answers = [(403, {"code": "forbidden_action", "message": "the quota is 100 vCPUs"})]
+@pytest.mark.parametrize("status, tries", [(402, 1), (403, 1), (400, 2)])
+def test_a_refusal_ends_the_test(status, tries, script, verda, capsys):
+    verda.answers = [(status, {"code": "a code", "message": "the quota is 100 vCPUs"})] * 9
     assert script.main() == 1
-    assert "the quota is 100 vCPUs" in capsys.readouterr().out
-    assert len(verda.orders()) == 1 and not verda.machines
+    assert "The test has to stop: the quota is 100 vCPUs" in capsys.readouterr().out
+    assert len(verda.orders()) == tries and not verda.machines
 
 
 def test_a_location_may_need_a_private_network(script, verda, capsys):
@@ -405,6 +421,31 @@ def test_a_location_may_need_a_private_network(script, verda, capsys):
     first, second = verda.orders()
     assert second == {**first, "private_ip": "auto", "public_ip": "auto"}
     assert "needs a private network" in capsys.readouterr().out
+
+
+def test_another_image_follows_if_one_is_out_of_date(script, verda, capsys):
+    """This happened on the first real try: Verda no longer had an image that it still named."""
+    verda.images = {"24.04.cuda12.9"}
+    assert script.main() == 0
+    tried = ["24.04.base", "ubuntu-24.04", "24.04.cuda13.4.docker", "24.04.cuda12.9"]
+    assert [each["image"] for each in verda.orders()] == tried
+    assert "FIN-02 does not accept ubuntu-24.04: Operating system" in capsys.readouterr().out
+    assert not verda.left()
+
+
+def test_it_stops_if_no_location_has_an_image(script, verda, capsys):
+    verda.images = set()
+    assert script.main() == 1
+    places = Counter(each["location_code"] for each in verda.orders())
+    assert places == {"FIN-02": 4, "us-southwest-1": 4}
+    assert "The test has to stop: Operating system or volume not found" in capsys.readouterr().out
+
+
+def test_it_rents_nothing_without_the_right_system(script, verda, monkeypatch, capsys):
+    monkeypatch.setattr(script, "SYSTEM", "22.04")
+    assert script.main() == 1
+    assert "no image with Ubuntu 22.04" in capsys.readouterr().out
+    assert not verda.orders()
 
 
 @pytest.mark.parametrize("wrong_code", [0, 500, 524])

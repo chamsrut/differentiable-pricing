@@ -39,6 +39,7 @@ from typing import Any
 API = "https://api.verda.com/v1"  # described at https://api.verda.com/v1/docs
 CONSOLE = "https://console.verda.com"
 MACHINE = "CPU-TURIN.360V.1440G"
+SYSTEM = "24.04"  # part of the name of each image with Ubuntu 24.04
 NAME = "pricing-speed-test"  # of the machine and its disk, so that a later start finds them
 DISK_GB = 50
 LOG = Path("speed-test-log.txt")
@@ -196,15 +197,27 @@ class Verda:
         self.log_in()
         return self.send(method, path, body)
 
+    def kind(self) -> dict[str, Any]:
+        """What Verda says about this type of machine."""
+        for each in self.ask("GET", f"/instance-types?currency={self.currency.lower()}"):
+            if each["instance_type"] == MACHINE:
+                return each
+        raise Problem(f"Verda no longer offers {MACHINE}")
+
     def prices(self) -> dict[str, float]:
         """What a spot machine costs per hour, for each location."""
-        for kind in self.ask("GET", f"/instance-types?currency={self.currency.lower()}"):
-            if kind["instance_type"] == MACHINE:
-                return {
-                    place["location_code"]: float(place["spot_price"])
-                    for place in kind["location_prices"]
-                }
-        raise Problem(f"Verda no longer offers {MACHINE}")
+        places = self.kind()["location_prices"]
+        return {each["location_code"]: float(each["spot_price"]) for each in places}
+
+    def images(self) -> list[str]:
+        """Images with the right system, first the listed ones, and plain ones before others."""
+        listed = self.ask("GET", f"/images?instance_type={MACHINE}")
+        names = sorted((each["image_type"] for each in listed if not each["is_cluster"]), key=len)
+        names += sorted(self.kind()["supported_os"], key=len)  # some of them are out of date
+        names = [each for each in dict.fromkeys(names) if SYSTEM in each]
+        if not names:
+            raise Problem(f"Verda has no image with Ubuntu {SYSTEM} for this machine")
+        return names[:8]
 
     def offers(self) -> list[tuple[float, str]]:
         """The price and the location of each spot machine that is free, the cheapest first."""
@@ -241,14 +254,33 @@ class Verda:
             self.stored.add(machine["os_volume_id"])
         return machine
 
-    def rent(self, place: str, price: float) -> str | None:
+    def deploy(self, order: dict[str, Any], images: list[str]) -> str:
+        """Orders a machine, with another image or network if Verda does not accept the first."""
+        rest = list(images)
+        while True:
+            image = rest[0]
+            try:
+                machine_id = self.ask("POST", "/instances", {**order, "image": image})
+            except Refused as error:
+                if error.status == 404 and len(rest) > 1:
+                    rest.pop(0)
+                elif error.status == 400 and "private_ip" not in order:
+                    # Newer locations have public addresses only together with a private network.
+                    order = {**order, "private_ip": "auto", "public_ip": "auto"}
+                else:
+                    raise
+                say(f"{order['location_code']} does not accept {image}: {error}. Trying again.")
+            else:
+                say(f"Rented a machine in {order['location_code']} with the image {image}.")
+                return machine_id
+
+    def rent(self, place: str, price: float, images: list[str]) -> str | None:
         """Rents a spot machine, and returns its id, or nothing if there is no clear answer."""
         keys = [key["id"] for key in patiently(lambda: self.ask("GET", "/ssh-keys"))]
         if not keys:
             say("There is no SSH key at Verda. If this fails, please add one on the same page.")
         order = {
             "instance_type": MACHINE,
-            "image": "ubuntu-24.04",
             "hostname": NAME,
             "description": "Speed test of differentiable-pricing",
             "location_code": place,
@@ -267,15 +299,7 @@ class Verda:
         machine_id = None
         with signals.hold():
             try:
-                try:
-                    machine_id = self.ask("POST", "/instances", order)
-                except Refused as error:
-                    if error.status != 400:
-                        raise
-                    say(f"{place} does not accept this: {error}")
-                    say("Newer locations need a private network as well, so I try that.")
-                    order.update(private_ip="auto", public_ip="auto")
-                    machine_id = self.ask("POST", "/instances", order)
+                machine_id = self.deploy(order, images)
             except TROUBLE as error:
                 price_has_risen = getattr(error, "status", None) == 409
                 if not is_unclear(error) and not price_has_risen:
@@ -325,18 +349,29 @@ def rent(verda: Verda) -> str | None:
     say(f"and in any case after {MINUTES_FOR_THE_TEST:.0f} minutes.")
     if not yes("Rent it now?"):
         return None
+    images = patiently(verda.images)
     end = time.monotonic() + MINUTES_FOR_A_FREE_MACHINE * MINUTE
     while time.monotonic() < end:
+        refusal = None
         for price, place in patiently(verda.offers):
-            if price <= most:
-                machine_id = verda.rent(place, price)
-                if machine_id is not None:
-                    say(f"Rented a machine in {place}.")
-                    return machine_id
-                time.sleep(max(0.0, verda.complete - time.monotonic()))
-                machines = patiently(verda.machines)
-                if machines:  # so the order has worked all the same
-                    return machines[0]["id"]
+            if price > most:
+                continue
+            try:
+                machine_id = verda.rent(place, price, images)
+            except Refused as error:
+                if error.status != 404:
+                    raise
+                say(f"{place} has no image for this machine: {error}")
+                refusal = error
+                continue
+            if machine_id is not None:
+                return machine_id
+            time.sleep(max(0.0, verda.complete - time.monotonic()))
+            machines = patiently(verda.machines)
+            if machines:  # so the order has worked all the same
+                return machines[0]["id"]
+        if refusal is not None:
+            raise refusal
         say("No machine is free at this price. The next try is in a minute.")
         time.sleep(MINUTE)
     raise Problem("no machine was free")
