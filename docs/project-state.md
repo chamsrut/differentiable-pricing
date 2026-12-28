@@ -129,8 +129,9 @@ session checked the labels with its own solver and accepted the method. Frozen:
 [Task 10B](tasks/active/task-10b-network-inside-the-formula.md) puts a small network
 inside ALO's formula: it corrects a first version of the exercise boundary, and the exact
 formula does the rest. The pricer runs in C++ from a model file. Eight trained networks meet
-every error limit and every shape rule on validation data. None is accepted yet: the official
-speed test, the second holdout, and the final evaluation are still to come.
+every error limit and every shape rule on validation data, and pass the official speed test.
+One of them is chosen (DEC-059). It is not accepted yet: the second holdout and the final
+evaluation are still to come.
 
 **Not built:** no accepted American neural surrogate, and no SPY dataset or surrogate.
 
@@ -184,9 +185,9 @@ speed test, the second holdout, and the final evaluation are still to come.
   workflow divides by Vega, and Gamma gets one only if a future declared
   workflow makes Gamma-near-zero operationally relevant. Gamma is assessed on
   accuracy, sign/convexity behaviour, and crossover curvature (freeze v2.4, section 12).
-- **No official speed of a network yet.** The times of the classical pricers are measured
-  (DEC-053). The networks of task 10B were compared with them on the shared machine of the
-  cloud session, where the limits do not count (DEC-058). Memory-bandwidth and FLOP arithmetic
+- **Speeds hold for the machines they were measured on.** The networks of task 10B and the
+  classical pricers were timed together on a rented machine, and on the slower one of the cloud
+  session (DEC-058). Another processor gives other times. Memory-bandwidth and FLOP arithmetic
   are plausibility checks, never latency results (freeze v2.4, section 11).
 - **In-envelope interpolation only.** No boundary, extrapolation/OOD, or
   scenario-shock partition has been built or evaluated.
@@ -215,7 +216,7 @@ authoritative for them.
 
 ## Exact next task
 
-**Task 10B: the official speed test.** The project owner approved
+**Task 10B: the second holdout and the final evaluation.** The project owner approved
 [its settings](tasks/active/task-10b-network-inside-the-formula.md) before any network was
 trained (DEC-055), so they no longer change. The two label checks and gate 1 passed, and all
 ten planned attempts are done. Errors are typical price errors on the validation set, as a
@@ -237,22 +238,21 @@ fraction of spot, with a limit of 3e-6:
   attempt 6 by 0.4%, and ordinary training of the same length by 1.1%. Without half of its
   neurons, attempt 6 is as accurate as attempt 8, which had that size from the start. With the
   same extra training, attempt 8 has an 11% smaller error than the edited network.
-- **The speed on the shared cloud machine**, where the limits do not count (DEC-058): attempts 5
-  to 10 need 0.26 to 0.28 µs for one price. The fastest ALO that is at least as accurate needs
-  1.11 µs, which is 3.9 to 4.4 times as long.
-- **A table is as good.** In the network's place, a table of 5.5 MB needs 0.23 µs and is more
-  accurate than every network. Unless the official test says otherwise, the report has to say
-  this first. Gate 4 does not depend on it.
+- **All eight networks passed the official speed test** ([report](american-network-speed.json))
+  on the rented machine (DEC-058), an AMD EPYC 9655. Attempts 5 to 10 need 160 to 180 ns for one
+  price. The fastest ALO that is at least as accurate needs 670 ns, which is 3.7 to 4.2 times as
+  long. On the slower machine of the cloud session, it was 3.9 to 4.4 times.
+- **Attempt 8 is chosen** (DEC-059). It has 471 weights and needs 160 ns. All 360 virtual cores
+  together manage 1.15 billion prices per second with it, and 0.25 billion with ALO.
+- **A table is as good.** In the network's place, a table of 5.5 MB needs 150 ns and is more
+  accurate than the chosen network, so the report has to say this first. Gate 4 does not depend
+  on it.
 
 What comes next, in this order:
 
-1. The project owner starts the speed test on a rented Verda machine with
-   `scripts/verda_speed_test.py` (DEC-058). Until its results are back, nothing is added to
-   the record. The same test on the machine of the cloud session is in
-   [american-network-speed-elsewhere.json](american-network-speed-elsewhere.json).
-2. The choice of one network, and the second holdout.
-3. Reviews, and a rehearsal of the final evaluation.
-4. The project owner starts the final evaluation, which no agent may do.
+1. The second holdout, which is opened once, for the chosen network.
+2. Reviews, and a rehearsal of the final evaluation.
+3. The project owner starts the final evaluation, which no agent may do.
 
 [The record of attempts](american-network-attempts.jsonl) says what was run and what came
 out. The models of all finished attempts are in `cpp/fast/models/american-network-v1-attempts/`

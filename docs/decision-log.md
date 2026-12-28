@@ -1724,3 +1724,23 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
   [project-state.md](project-state.md), DEC-055
+
+### DEC-059 — Attempt 8 is the network of task 10B
+
+- **Status:** Active
+- **Context:** All eight networks of task 10B that meet the error limits passed the official
+  speed test on the rented machine (DEC-058). The plan has a rule for the choice between them
+  (DEC-055): the fastest wins, and among those within 10% of its time, the most accurate.
+- **Decision:** Attempt 8 is chosen. It has 471 weights and needs 160 ns for one price. Attempt
+  10 is as fast and slightly less accurate. All others need 180 ns or more.
+- **A weakness of this choice:** On the rented processor, the times of single prices come in
+  steps of 10 ns, so they are rounded. Batches of 256 prices have no such steps, and there the
+  larger networks of the same design need only 7% more time than attempt 8. With exact times,
+  the rule might have chosen attempt 9, whose error on `validation` is 18% smaller. The rule is
+  applied as written, because changing the measurement after seeing its result would be worse.
+  Both networks are far within every limit.
+- **Consequences:** The second holdout and the final evaluation are for attempt 8. No other
+  network can take its place.
+- **Authoritative links:**
+  [tasks/active/task-10b-network-inside-the-formula.md](tasks/active/task-10b-network-inside-the-formula.md),
+  [project-state.md](project-state.md), DEC-055, DEC-058

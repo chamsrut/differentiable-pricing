@@ -276,7 +276,7 @@ Its error is fixed too, so it cannot be lowered by spending more time per price.
 | American neural-pricer feasibility pilot (task 9G) | **Complete — negative.** `validation_gates_failed` / `failure_to_learn`; final partition unconsumed |
 | Adaptive development loop (task 9H) | Archived exploratory; not a project result |
 | Roadmap step 1: fair C++ baselines and a data generator (task 10A) | **Complete** — results frozen, training labels accepted independently |
-| Roadmap step 2: a small network inside ALO's formula (task 10B) | In progress — eight networks meet every error limit and shape rule; the official speed test is next |
+| Roadmap step 2: a small network inside ALO's formula (task 10B) | In progress — a network with 471 weights is chosen and passed the speed test; the final evaluation is still to come |
 | Roadmap steps 3–5: cash dividends, real quotes, volatility surface | Not started |
 | Model file and native C++ inference for the American network | Built in task 10B; no network is accepted yet |
 | Swaption stages 3–4 | Not started |
@@ -299,8 +299,8 @@ figures under `docs/figures/` rendered from those snapshots alone.
   independent PDE mapping check at 21/21 rows and an exact
   European-to-American transfer lift at eight pinned probes — and then neither
   arm met the predeclared validation gates. That negative is frozen and is
-  never reinterpreted as a partial success. The networks of task 10B still
-  have to pass the official speed test and the final evaluation.
+  never reinterpreted as a partial success. The chosen network of task 10B
+  still has to pass the second holdout and the final evaluation.
 - **One seed and one budget cannot establish a transfer hypothesis.** Task 9G's
   better transfer-arm validation RMSE is confounded by the arm-seeded epoch
   shuffle. A real claim needs at least five seeds and several label budgets.
@@ -311,11 +311,11 @@ figures under `docs/figures/` rendered from those snapshots alone.
 - **Cross-engine agreement on the dataset is thin.** The 21-row PDE check is
   mapping-consistency evidence only — not a dataset-scale cross-check of
   250,000 labels, and not converged American-price truth.
-- **No official speed of a network yet.** The networks of task 10B run in C++.
-  They were compared with the classical pricers on a shared cloud machine
-  ([report](docs/american-network-speed-elsewhere.json)), but the test that
-  counts runs on a rented machine and is still to come. FLOP and
-  memory-bandwidth arithmetic are plausibility checks, never latency results.
+- **Speeds hold for the machines they were measured on.** The networks of task
+  10B run in C++, and one program times them together with the classical pricers
+  ([report](docs/american-network-speed.json)). Another processor gives other
+  times. FLOP and memory-bandwidth arithmetic are plausibility checks, never
+  latency results.
 - **In-envelope interpolation only.** No boundary, extrapolation/OOD, or
   scenario-shock partition has been built or evaluated.
 - **No calibrated curve or volatility surface exists.** The real-market track

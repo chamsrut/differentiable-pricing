@@ -1,7 +1,9 @@
-// Tests of the pricer that takes its exercise boundary from somewhere else (task 10B).
+// Tests of the pricer that takes its exercise boundary from somewhere else, and of the chosen
+// network (task 10B).
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -21,6 +23,7 @@
 #include "dp/fast/alo.hpp"
 #include "dp/fast/boundary.hpp"
 #include "dp/fast/contract_file.hpp"
+#include "dp/fast/network.hpp"
 
 namespace {
 
@@ -102,7 +105,8 @@ void test_the_formula_is_that_of_alo() {
 }
 
 // The root mean square error against the reference.
-Greeks error(BoundaryPricer& pricer, const std::vector<Contract>& contracts) {
+template <class Pricer>
+Greeks error(Pricer& pricer, const std::vector<Contract>& contracts) {
     std::vector<Greeks> actual(contracts.size());
     std::vector<Greeks> expected(contracts.size());
     pricer.greeks(contracts, actual.data());
@@ -138,18 +142,28 @@ void test_single_precision_is_enough_for_a_boundary() {
     }
 }
 
+template <class Pricer>
+void expect_accurate(Pricer& pricer, const std::string& name, const Greeks& limits) {
+    const auto [price, delta, vega] = error(pricer, list(name));
+    expect_near(price, 0.0, limits.price, "price, " + name);
+    expect_near(delta, 0.0, limits.delta, "delta, " + name);
+    expect_near(vega, 0.0, limits.vega, "vega, " + name);
+}
+
 // The boundary of the label method with few price points: what a perfect network would reach. The
 // price limits are those of the first gate of task 10B. The others are those of a network.
 void test_the_formula_is_accurate_enough() {
     BoundaryPricer pricer(alo_boundary({16, 10, 16, 15}, false));
-    const auto check = [&](const std::string& name, const Greeks& limits) {
-        const auto [price, delta, vega] = error(pricer, list(name));
-        expect_near(price, 0.0, limits.price, "price, " + name);
-        expect_near(delta, 0.0, limits.delta, "delta, " + name);
-        expect_near(vega, 0.0, limits.vega, "vega, " + name);
-    };
-    check("random", {3e-7, 1e-4, 2e-4});
-    check("near_boundary", {1e-6, 3e-4, 5e-4});
+    expect_accurate(pricer, "random", {3e-7, 1e-4, 2e-4});
+    expect_accurate(pricer, "near_boundary", {1e-6, 3e-4, 5e-4});
+}
+
+// Loading the network also compares it with Python. The limits are those of task 10B.
+void test_the_chosen_network_is_accurate_enough() {
+    const std::filesystem::path tests(DP_FAST_MODELS);
+    dp::fast::NetworkPricer pricer(tests / "../../models/american-network-v1");
+    expect_accurate(pricer, "random", {3e-6, 1e-4, 2e-4});
+    expect_accurate(pricer, "near_boundary", {1e-5, 3e-4, 5e-4});
 }
 
 // At the boundary, a price is the exercise value and has the same slope, even with a coarse
@@ -513,6 +527,7 @@ int main() {
         {"single precision is enough for a boundary",
          test_single_precision_is_enough_for_a_boundary},
         {"the formula is accurate enough", test_the_formula_is_accurate_enough},
+        {"the chosen network is accurate enough", test_the_chosen_network_is_accurate_enough},
         {"the known error is removed", test_the_known_error_is_removed},
         {"a boundary is kept within one call only", test_a_boundary_is_kept_within_one_call_only},
         {"no early exercise means the European price",
