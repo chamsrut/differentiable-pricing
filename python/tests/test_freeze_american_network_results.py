@@ -307,3 +307,15 @@ def test_the_chart_shows_the_chosen_network_only(folder):
     assert drawing.count(f'r="7.0" fill="{freeze.NETWORK}"') == 2  # one dot in each panel
     assert "20,000 random contracts" in drawing
     assert "nan" not in drawing and "inf" not in drawing
+
+
+@pytest.mark.parametrize("nanoseconds", [40.0, 271.0, 5000.0])
+def test_the_close_up_fits_around_the_network(folder, nanoseconds):
+    freeze = folder.freeze
+    sources = freeze.Sources(folder.root)
+    for pricer in sources.speed["pricers"]:
+        if pricer["method"] == "Network":
+            pricer["times"]["random"]["one_price_ns"]["median"] = nanoseconds
+    drawing = freeze.chart(sources).decode()
+    assert drawing.count(f'r="7.0" fill="{freeze.NETWORK}"') == 2  # one dot in each panel
+    assert drawing.count(">Network</text>") == 2

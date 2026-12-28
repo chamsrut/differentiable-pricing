@@ -430,7 +430,7 @@ def marks(
         ]
         if shown and method in labels:
             index, dx, dy, anchor, name = labels[method]
-            x, y = shown[index]
+            x, y = shown[min(index, len(shown) - 1)]
             weight = ' font-weight="700"' if method == "Network" else ""
             names.append(
                 f'<text x="{x + dx:.1f}" y="{y + dy:.1f}" font-size="13" text-anchor="{anchor}" '
