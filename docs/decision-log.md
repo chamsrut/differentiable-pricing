@@ -1876,3 +1876,26 @@ snapshot, which remains authoritative for the numbers.
   [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md),
   [american-neural-architecture-freeze-v2.4.md](american-neural-architecture-freeze-v2.4.md),
   [project-state.md](project-state.md), DEC-029, DEC-050, DEC-062
+
+### DEC-064 — How the training prices of task 10C treat two special cases
+
+- **Status:** Active
+- **Context:** The solver for the training prices of task 10C is written
+  (`cpp/fast/src/dividend_put.cpp`). Tests of it against the PDE exposed two special cases that the
+  approved plan did not describe correctly.
+- **Decision:**
+  - **A stock that falls to zero.** The plan said that this changes no price inside the promised
+    range by more than 2e-7 of spot. That is wrong for one large dividend shortly before expiry,
+    where it is up to 2e-5. So the solver treats it exactly, and every price that it writes agrees
+    with the dividend model of the project. The promised range stays as it is. The pricer's formula
+    then has to include the effect too, and gate 2 tests that.
+  - **Greeks that jump.** If the next dividend is worth almost as much as the interest until then,
+    the choice between exercising now and waiting can depend on a tiny change of the rate. There,
+    theta and rho jump at the exercise boundary. The labels give the Greeks of the choice that is
+    made at the spot. Gate 1 compares changes of the price for equal shifts of an input, for the
+    labels and for the PDE, because a shift can cross such a jump. Its limits stay the same.
+- **Consequences:** No setting and no limit of DEC-063 changes. The labels need no restriction for
+  low spots.
+- **Authoritative links:**
+  [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md),
+  [pde-numerical-contract.md](pde-numerical-contract.md), DEC-063

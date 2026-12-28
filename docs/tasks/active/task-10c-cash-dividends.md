@@ -106,7 +106,7 @@ All amounts are in units of the strike. Dividend $D_i$ falls on the ex-date $t_i
 | Correction by the network | $\sigma\sqrt{y+\delta_i}\,\sum_{k=0}^{4}c_kT_k(2z-1)$ with $z=\ln(1+y/c)/\ln(1+Y/c)$ and $c=\delta_i\,(0.03+\kappa)$, where $Y$ is the length of the period less $\delta_i$. The period before expiry uses the form of step 2 |
 | Points of the integral | 24 Gauss–Legendre points in each period, spread evenly in $z$. They start where the boundary comes within 4.5 standard deviations of the stock. If the stock is close to the boundary when a period begins, the points lie closer together there |
 | The stock after dividends | $S_u=Se^{\mu u+\sigma W_u}-\sum_jD_je^{\mu(u-t_j)+\sigma(W_u-W_{t_j})}$ with $\mu=r-q-\sigma^2/2$. Let $\ell=W_u+\sum_jb_jW_{t_j}$, where $b_j$ is dividend $j$ relative to the boundary. As $\ell$ rises, the mean of $S_u$ for that $\ell$ passes every positive level exactly once. So the chance of $S_u<B$ is one normal probability. The European price also gets a term for the variance that is left |
-| A spot of zero | In the project's dividend model, the spot stops at zero. The formula ignores that. The promised range leaves out the contracts for which it matters |
+| A spot of zero | In the project's dividend model, the spot stops at zero. The labels include that exactly. The formula has to add it for a large dividend shortly before expiry, where it can matter |
 | Inputs of the network | For each period, 13 numbers built from $r$, $q$, $\sigma$, the dividend, the length of the period, and the boundary right after the ex-date, together with the numbers that it carries along |
 
 ### Exploratory measurements
@@ -247,9 +247,10 @@ Where the values come from:
   large ones. There, exercise only pays for a short time after some ex-dates, and the start curve is
   poor. The pricer uses the classical method for them and says so. The report shows how many
   contracts of typical US stocks that concerns. Reserve attempts may close the gap.
-- **$e^{-3\sigma\sqrt{T}}$** is where the zero floor of the spot starts to matter. In a test, it
-  changed prices by up to 1.3e-5 of spot with dividends of 10% and $\sigma\sqrt{T}=1$, and by at
-  most 2e-7 below this limit.
+- **$e^{-3\sigma\sqrt{T}}$** is where the zero floor of the spot starts to matter if the dividends
+  are spread over the time to expiry. In a test, it changed such prices by at most 2e-7 of spot
+  below this limit. A later test found that one dividend of 3% shortly before expiry changes them by
+  up to 2e-5 inside the range (DEC-064).
 - **3 µs** is the target of the roadmap.
 - **Three times as fast** is a clear advantage. If the network cannot reach it, the classical method
   is the better choice, because it needs no training.
@@ -378,7 +379,9 @@ Calls take the same time in every method that uses the formula, because all of t
    - The labels of puts differ from the reference by an RMSE of at most 3e-8.
    - They differ from the PDE by an RMSE of at most 1e-7, and never by more than 1e-6. The two
      finest grids of the PDE agree as well as that, for puts and for calls.
-   - For every Greek, labels and PDE differ by an RMSE of at most a tenth of its limit.
+   - For every Greek, labels and PDE differ by an RMSE of at most a tenth of its limit. The PDE gets
+     its Greeks from shifted inputs, and the labels are shifted by as much here, because some Greeks
+     jump at the exercise boundary (DEC-064). For calls, two grids of the PDE are compared.
 2. **Formula.** On the same problems, with the exact boundary in place of the network, the price has
    an RMSE of at most 1e-6, and 2e-6 near the boundary. This is checked before any training.
 3. **Model file and Greeks.** On the test vectors, C++ and Python agree within the tolerances of

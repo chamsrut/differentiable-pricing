@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
-# Fast American pricers, their benchmark, and the dataset generator (task 10A), and the pricer that
-# uses a small network (task 10B). Linux x86-64 only.
+# Fast American pricers, their benchmark, and the dataset generator (task 10A), the pricer that uses a
+# small network (task 10B), and prices for stocks with cash dividends (task 10C). Linux x86-64 only.
 #
 # The root CMakeLists.txt is locked by checksum, so this is a separate project that includes the
 # root one and links the project's own engines from it, unchanged.
@@ -23,6 +23,7 @@ set(
     src/boundary.cpp
     src/boundary_table.cpp
     src/contract_file.cpp
+    src/dividend_put.cpp
     src/math.cpp
     src/model_file.cpp
     src/network.cpp
@@ -86,7 +87,7 @@ function(dp_fast_record_flags program)
 endfunction()
 
 foreach(library dp_fast dp_fast_portable)
-    foreach(subject math pricers boundary network)
+    foreach(subject math pricers boundary network dividend_put)
         set(name ${library}_test_${subject})
         add_executable(${name} tests/test_${subject}.cpp)
         target_link_libraries(${name} PRIVATE ${library} dp::core)
@@ -97,19 +98,25 @@ foreach(library dp_fast dp_fast_portable)
     endforeach()
 endforeach()
 
-# The programs that write labels, and the test of their random contracts, in the portable build only.
+# The programs that write labels, and the tests of their random contracts, in the portable build only.
 foreach(program generate near_boundary)
     add_executable(dp_${program} apps/${program}.cpp)
     target_link_libraries(dp_${program} PRIVATE dp_fast_portable)
     target_compile_options(dp_${program} PRIVATE ${DP_FAST_WARNINGS})
 endforeach()
 dp_fast_record_flags(dp_generate ${DP_FAST_PORTABLE_FLAGS})
-add_executable(dp_fast_portable_test_sampling tests/test_sampling.cpp)
-target_link_libraries(dp_fast_portable_test_sampling PRIVATE dp_fast_portable)
-target_compile_options(dp_fast_portable_test_sampling PRIVATE ${DP_FAST_WARNINGS})
-add_test(NAME dp_fast_portable_test_sampling COMMAND dp_fast_portable_test_sampling)
+foreach(subject sampling dividend_sampling)
+    set(name dp_fast_portable_test_${subject})
+    add_executable(${name} tests/test_${subject}.cpp)
+    target_link_libraries(${name} PRIVATE dp_fast_portable)
+    target_compile_options(${name} PRIVATE ${DP_FAST_WARNINGS})
+    add_test(NAME ${name} COMMAND ${name})
+endforeach()
 
 find_package(Threads REQUIRED)
+add_executable(dp_compare_dividend_labels apps/compare_dividend_labels.cpp)
+target_link_libraries(dp_compare_dividend_labels PRIVATE dp_fast_portable Threads::Threads)
+target_compile_options(dp_compare_dividend_labels PRIVATE ${DP_FAST_WARNINGS})
 foreach(program all_cores benchmark compare_labels price time)
     add_executable(dp_${program} apps/${program}.cpp)
     target_link_libraries(dp_${program} PRIVATE dp_fast dp::core Threads::Threads)
@@ -136,3 +143,5 @@ add_test(NAME dp_compare_labels_runs
          COMMAND dp_compare_labels ${CMAKE_CURRENT_BINARY_DIR}/few.csv 16 10 16 96)
 add_test(NAME dp_compare_labels_runs_one_method
          COMMAND dp_compare_labels ${CMAKE_CURRENT_BINARY_DIR}/few.csv 16 10 16 96 grid 200 400)
+add_test(NAME dp_compare_dividend_labels_runs
+         COMMAND sh -c "$<TARGET_FILE:dp_compare_dividend_labels> < ${PROJECT_SOURCE_DIR}/tests/dividend_labels.txt")
