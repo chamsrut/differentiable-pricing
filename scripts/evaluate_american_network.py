@@ -20,23 +20,25 @@ later for a reason that has nothing to do with the network.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import io
 import json
 import math
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
 import numpy as np
 from benchmark_american_network import TABLES, Pricer, baselines
 from differentiable_pricing.ml.american_network_data import LABELS, read_partition
-from differentiable_pricing.ml.american_network_record import add_entry, find_entries
+from differentiable_pricing.ml.american_network_record import add_entry, find_entries, locked
 from freeze_american_network_results import SPEED
 from generate_american_dataset import ROOT, as_json, cpu_model, digest
 from generate_american_dataset import write as write_file
@@ -76,14 +78,24 @@ ONLY_PRICES: Final = ("Existing tree", "Existing PDE")
 ALREADY_STARTED: Final = "the final evaluation was already started, and it works only once"
 GO_ON: Final = (
     "Nothing is lost. Start the same command again, and it goes on from here.\n"
-    "If GitHub has newer commits, use git pull first."
+    "If GitHub has newer commits, use git pull --no-rebase first."
 )
+# What decides the prices and the limits, so it must not change while the evaluation is stopped.
+FIXED: Final = ("CMakeLists.txt", "cmake", "configs", "cpp")
+# A mistake here can still be repaired after a stop. The report then names the changed files.
+REPAIRABLE: Final = ("python/src", "scripts")
+# A pricer that one of these signals stops is not broken.
+FROM_OUTSIDE: Final = (signal.SIGHUP, signal.SIGINT, signal.SIGKILL, signal.SIGTERM)
 # After these many seconds, another try to reach GitHub.
 WAITS: Final = (2.0, 10.0, 30.0)
 
 
 class GitError(RuntimeError):
     """A command of Git failed."""
+
+
+class CannotGoOnError(RuntimeError):
+    """Starting the same command again does not help."""
 
 
 class Repository:
@@ -122,18 +134,22 @@ class Repository:
                     raise
                 time.sleep(wait)
 
-    def _has_start(self, record: Path) -> bool:
-        """Whether the record says on any branch on GitHub that the evaluation was started."""
+    def starts(self, record: Path) -> list[dict[str, Any]]:
+        """What the record says about a start of the evaluation, on every branch on GitHub."""
         remote, _ = self._upstream()
         name = record.relative_to(self.folder).as_posix()
+        found = []
         for branch in self.git(
             "for-each-ref", "--format=%(refname)", f"refs/remotes/{remote}"
         ).split():
             if self.git("ls-tree", branch, name):
-                lines = self.git("show", f"{branch}:{name}").splitlines()
-                if any(json.loads(line)["event"] == "final_started" for line in lines):
-                    return True
-        return False
+                entries = map(json.loads, self.git("show", f"{branch}:{name}").splitlines())
+                found += [entry for entry in entries if entry["event"] == "final_started"]
+        return found
+
+    def changed_since(self, commit: str, names: Sequence[str]) -> list[str]:
+        """The files under these names that differ from a commit, with both names of a moved one."""
+        return self.git("diff", "--name-only", "--no-renames", commit, "--", *names).splitlines()
 
     def check(self, record: Path) -> None:
         """Refuses to go on unless this clone equals GitHub, can push, and nobody has started."""
@@ -142,7 +158,7 @@ class Repository:
         self._fetch()
         if self.git("rev-parse", "HEAD") != self.git("rev-parse", "@{upstream}"):
             raise ValueError("this clone and GitHub differ: use git pull or git push first")
-        if self._has_start(record):
+        if self.starts(record):
             raise ValueError(ALREADY_STARTED)
         self._push("--dry-run")
 
@@ -195,6 +211,21 @@ def ask_the_owner() -> None:
     print("\nEverything works. The next step opens the final set. It can never be repeated.")
     if input("Type FINAL and press Enter to go on: ").strip() != "FINAL":
         raise ValueError("stopped, and the final set stays closed")
+
+
+@contextlib.contextmanager
+def only_one(folder: Path) -> Iterator[None]:
+    """Keeps out a second start on this machine while the first one is still at work."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(locked(folder, wait=False))
+        except RuntimeError:
+            raise CannotGoOnError(
+                "the final evaluation is still running on this machine, maybe in another terminal. "
+                "Let it finish."
+            ) from None
+        yield
 
 
 def started_here(record: Path, state: Path) -> dict[str, Any] | None:
@@ -353,6 +384,8 @@ def evaluate_rivals(
                 line = evaluate_rival(programs, pricer, ns, rows, reference, network)
                 write_file(path, as_json(writable(line)))
             except subprocess.CalledProcessError as error:
+                if -error.returncode in FROM_OUTSIDE:
+                    raise  # it gets another try when the evaluation goes on
                 failed = f"its program ended with code {error.returncode}"
                 line = {"method": pricer.method, "setting": pricer.setting, "failed": failed}
         lines.append(line)
@@ -388,8 +421,15 @@ def rehearse(config: Mapping[str, Any], programs: Programs, model: Path, contrac
 
 def final(config: Mapping[str, Any], programs: Programs, model: Path) -> bool:
     """Gate 7, and the comparison with all other pricers. Every step is done only once."""
-    record, repository = ROOT / config["record"], Repository(ROOT)
     folder = ROOT / config["output"] / "final/run"
+    with only_one(folder):
+        return start_or_go_on(config, programs, model, folder)
+
+
+def start_or_go_on(
+    config: Mapping[str, Any], programs: Programs, model: Path, folder: Path
+) -> bool:
+    record, repository = ROOT / config["record"], Repository(ROOT)
     model_sha256 = digest((model / "manifest.txt").read_bytes())
 
     facts = started_here(record, folder / "start.json")
@@ -410,6 +450,12 @@ def final(config: Mapping[str, Any], programs: Programs, model: Path) -> bool:
         }
         write_file(folder / "start.json", as_json(facts))
         add_entry(record, "final_started", facts, once={})
+    elif changed := repository.changed_since(facts["commit"], FIXED):
+        raise ValueError(
+            f"{', '.join(changed)} changed since the final evaluation was started. This brings the "
+            f"old files back: git restore --source={facts['commit']} --staged --worktree -- "
+            f"{shlex.join(changed)}"
+        )
     elif facts["model_sha256"] != model_sha256:
         raise ValueError("the model has changed since the final evaluation was started")
     else:
@@ -418,13 +464,19 @@ def final(config: Mapping[str, Any], programs: Programs, model: Path) -> bool:
         for program in facts["programs"]:
             programs.path(program)
     repository.publish([record], "results: start the final evaluation of task 10B")
+    contracts = folder / "contracts.npy"
+    if not contracts.exists():
+        own = find_entries(record, "final_started")
+        if any(start not in own for start in repository.starts(record)):
+            raise CannotGoOnError(ALREADY_STARTED)
     print("the start is on GitHub, so the final set is opened now", flush=True)
 
     rows = once(
-        folder / "contracts.npy",
+        contracts,
         lambda: read_final(ROOT / config["dataset_folder"], ROOT / config["dataset_manifest"]),
     )
     report, network, reference = evaluate_network(config, programs, model, rows, folder)
+    report["changed_since_the_start"] = repository.changed_since(facts["commit"], REPAIRABLE)
     report_checks("final set", report["checks"])
     about = {"attempt": facts["attempt"], "model_sha256": model_sha256}
     if not find_entries(record, "gate", gate=7):
@@ -467,7 +519,8 @@ def main(arguments: list[str] | None = None) -> None:
     except (KeyboardInterrupt, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
         started = find_entries(ROOT / config["record"], "final_started")
         here = bool(started) and (folder / "run/start.json").exists()
-        sys.exit("\n".join([str(e) or "stopped", *([GO_ON] if here else [])]))
+        stopped = here and not isinstance(e, CannotGoOnError)
+        sys.exit("\n".join([str(e) or "stopped", *([GO_ON] if stopped else [])]))
     print(f"gate 7 {'passed' if passed else 'FAILED'}: the final evaluation is done")
 
 

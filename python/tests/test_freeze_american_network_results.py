@@ -82,6 +82,7 @@ def final_report(freeze: ModuleType, model: str) -> dict:
     return {
         "model_sha256": model,
         "contracts": 200000,
+        "changed_since_the_start": ["scripts/evaluate_american_network.py"],
         "all": {"left_to_alo": 0, **found},
         "near_boundary": {"left_to_alo": 5, **found},
         "checks": {"price_rmse": {"value": 6e-7, "limit": 3e-6, "passed": True}},
@@ -209,6 +210,8 @@ def test_the_outcome_needs_every_gate(folder, passed, outcome):
     # The first result of gate 4 stays visible.
     assert [gate["times_measured"] for gate in summary["gates"]] == [1, 1, 1, 2, 1, 1, 1]
     assert summary["final"]["rivals_that_failed"] == ["Existing PDE 50x25"]
+    changed = summary["final"]["changed_since_the_start"]
+    assert changed == ["scripts/evaluate_american_network.py"]
 
 
 def test_a_gate_without_a_result_is_not_a_go(folder):

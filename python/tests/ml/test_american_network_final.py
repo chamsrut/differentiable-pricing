@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import signal
 import subprocess
 import sys
 from collections.abc import Callable
@@ -402,6 +403,7 @@ def test_the_final_evaluation_from_start_to_end(ready: dict, opened: list[bool])
     files = json.loads((evaluation.ROOT / ready["dataset_manifest"]).read_text())["files"]
     count = sum(file["rows"] for name, file in files.items() if name.startswith("final"))
     assert report["contracts"] == count
+    assert report["changed_since_the_start"] == []
     assert set(report["all"]) >= {
         "network against reference",
         "network against labels",
@@ -630,6 +632,111 @@ def test_a_changed_model_cannot_go_on(ready: dict, monkeypatch: pytest.MonkeyPat
     models.write_test_model("whole_boundary", evaluation.CHOSEN)
     with pytest.raises(ValueError, match="the model has changed"):
         evaluate(ready)
+
+
+def stop_before_opening(study: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Starts the evaluation without a connection, so the start is only on this machine."""
+    with monkeypatch.context() as patch:
+        fail_to_push(patch, arrives=False)
+        with pytest.raises(evaluation.GitError, match="no connection"):
+            evaluate(study)
+
+
+def test_changed_code_cannot_go_on(
+    ready: dict, opened: list[bool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = evaluation.ROOT / "cpp/fast/src"
+    (source / "table.cpp").write_text("// a table that stays the same\n")
+    commit_all(evaluation.ROOT, "a table")
+    run_git(evaluation.ROOT, "push", "--quiet")
+    monkeypatch.setattr(measure, "changed_since", lambda commit: [])
+    stop_before_opening(ready, monkeypatch)
+    (source / "network.cpp").write_text("another pricer")
+    (source / "new.cpp").write_text("more of it")
+    (source / "table.cpp").rename(source / "renamed.cpp")
+    commit_all(evaluation.ROOT, "a change")
+    with pytest.raises(ValueError, match="changed since the final evaluation") as error:
+        evaluate(ready)
+    for name in ("network.cpp", "new.cpp", "renamed.cpp", "table.cpp"):
+        assert f"cpp/fast/src/{name}" in str(error.value)
+    assert opened == []
+    advice = str(error.value).split("back: git ")[1].split()
+    run_git(evaluation.ROOT, *advice)
+    assert {path.name for path in source.iterdir()} == {"network.cpp", "table.cpp"}
+    assert evaluate(ready)
+    assert opened == [True]
+
+
+def test_a_repair_after_a_stop_is_in_the_report(
+    ready: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stop_before_opening(ready, monkeypatch)
+    script = evaluation.ROOT / "scripts/evaluate.py"
+    script.parent.mkdir()
+    script.write_text("# a repair\n")
+    commit_all(evaluation.ROOT, "a repair")
+    assert evaluate(ready)
+    report = json.loads(evaluation.REPORT.read_bytes())
+    assert report["changed_since_the_start"] == ["scripts/evaluate.py"]
+
+
+def test_a_start_elsewhere_in_the_meantime_keeps_the_final_set_closed(
+    ready: dict, opened: list[bool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stop_before_opening(ready, monkeypatch)
+    monkeypatch.setattr(evaluation, "Programs", lambda folder: PretendPrograms())
+    other = evaluation.ROOT.parent / "other"
+    run_git(evaluation.ROOT.parent, "clone", "--quiet", "github", str(other))
+    for name, value in (("user.name", "Test"), ("user.email", "test@example.com")):
+        run_git(other, "config", name, value)
+    run_git(other, "checkout", "--quiet", "-b", "elsewhere")
+    record = other / record_of(ready).relative_to(evaluation.ROOT)
+    add_entry(record, "final_started", {"attempt": 1})
+    commit_all(other, "a start on another branch")
+    run_git(other, "push", "--quiet", "origin", "elsewhere")
+    with pytest.raises(SystemExit) as end:
+        evaluation.main(["--final"])
+    assert "works only once" in str(end.value)
+    assert evaluation.GO_ON not in str(end.value)
+    assert opened == []
+
+
+def test_a_second_start_waits_for_nothing_and_changes_nothing(
+    ready: dict, opened: list[bool], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stop_before_opening(ready, monkeypatch)
+    monkeypatch.setattr(evaluation, "Programs", lambda folder: PretendPrograms())
+    before = record_of(ready).read_bytes()
+    with (
+        evaluation.only_one(evaluation.ROOT / ready["output"] / "final/run"),
+        pytest.raises(SystemExit) as end,
+    ):
+        evaluation.main(["--final"])
+    assert "still running on this machine" in str(end.value)
+    assert evaluation.GO_ON not in str(end.value)
+    assert record_of(ready).read_bytes() == before
+    assert opened == []
+    assert evaluate(ready)
+
+
+@pytest.mark.parametrize("code", [-signal.SIGKILL, -signal.SIGINT])
+def test_a_pricer_that_is_stopped_gets_another_try(
+    ready: dict, opened: list[bool], code: int
+) -> None:
+    class Stopped(PretendPrograms):
+        def price(self, method: str, setting: object, rows: np.ndarray, **more: bool) -> np.ndarray:
+            if method == "Existing PDE" and on_github(ready, "final_started"):
+                raise subprocess.CalledProcessError(code, "dp_price")
+            return super().price(method, setting, rows, **more)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        evaluate(ready, Stopped())
+    assert not find_entries(record_of(ready), "final_finished")
+    assert evaluate(ready)
+    assert opened == [True]
+    assert not [
+        line for line in json.loads(evaluation.REPORT.read_bytes())["rivals"] if "failed" in line
+    ]
 
 
 def test_a_pricer_that_breaks_is_listed(ready: dict, monkeypatch: pytest.MonkeyPatch) -> None:

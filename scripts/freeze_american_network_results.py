@@ -9,8 +9,8 @@ Everything comes from committed files: the record of task 10B, the speed compari
 choice, the same comparison on another machine, the report of the final evaluation, and the chosen
 model. --draft writes the summary and the chart to another folder, for a review. It also works
 before the final evaluation. --freeze writes them to docs/. Use it only after a human has reviewed a
-draft. --check, which CI runs, makes both again and compares. Nothing is measured, and no dataset is
-read.
+draft. --check makes both again and compares, and CI runs it once they are frozen. Nothing is
+measured, and no dataset is read.
 """
 
 from __future__ import annotations
@@ -300,6 +300,7 @@ def final_errors(report: Mapping[str, Any]) -> dict[str, Any]:
     pairs = ("network against reference", "network against labels", "labels against reference")
     return {
         "contracts": report["contracts"],
+        "changed_since_the_start": report["changed_since_the_start"],
         "passed": all(check["passed"] for check in report["checks"].values()),
         **{
             place: {pair: report[place][pair]["all"] for pair in pairs}
