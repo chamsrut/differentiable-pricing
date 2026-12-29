@@ -235,18 +235,23 @@ authoritative for them.
 
 ## Exact next task
 
-**Step 3, cash dividends: the pricer, its rivals, and a first speed comparison.**
+**Step 3, cash dividends: the project owner decides how to go on after the first speed
+comparison.**
 [Task 10C](tasks/active/task-10c-cash-dividends.md) has the plan, and the project owner approved its
 settings (DEC-063). The solver for the training prices of puts is done
 (`cpp/fast/src/dividend_put.cpp`), and gate 1 passed: on 4,000 prices, the PDE differs from it by an
 RMSE of 6e-9 of spot, and the limit is 1e-7. `docs/american-dividend-attempts.jsonl` has the whole
 result. All five Greeks of the pricer are exact derivatives of its own price.
 
-**The work follows the run protocol of the plan.** The pricer in C++ comes next, then gate 2, the
-rivals, and the first speed comparison, all in the cloud session. If a speed limit turns out to be out of reach, the work stops
-before any training, and the project owner decides. The plan also settles the condition of DEC-062:
-how the pricer passes from the network to another method without a jump, and how a test looks at
-both sides of every switch.
+**The first speed comparison missed one limit.** For single prices, the network's pricer was 2.7
+times as fast as the best classical method, a new one that was written for this comparison. The
+limit is 3 times. The plan says that the work then stops before any training. It has the
+[numbers](tasks/active/task-10c-cash-dividends.md#first-speed-comparison). Both pricers are still
+prototypes outside the repository.
+
+**After the decision**, the pricer in C++ and gate 2 come next, in the cloud session. The plan also
+settles the condition of DEC-062: how the pricer passes from the network to another method without a
+jump, and how a test looks at both sides of every switch.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes

@@ -2,10 +2,12 @@
 
 ## Status
 
-`Active`. The project owner approved the design and the [open values](#open-values) before any
-network was trained (DEC-063). The solver for the training prices comes first, then the pricer and
-its rivals, and a first speed comparison. No dataset exists yet, and no machine has been rented for
-this task.
+`Active`, and waiting for the project owner. The project owner approved the design and the [open
+values](#open-values) before any network was trained (DEC-063). Gate 1 has passed. In the [first
+speed comparison](#first-speed-comparison), the network's pricer was 2.7 times as fast as the best
+classical method for single prices, and the limit is 3 times. By the rules below, the work on the
+network stops until the project owner decides how to go on. No network has been trained, no dataset
+exists, and no machine has been rented for this task.
 
 This is step 3 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -156,7 +158,8 @@ The rows about the start curve and the network count only the error that comes f
 
 - **Single prices: very likely much faster than methods that start from nothing.** A classical
   method has to find the boundary first, and every step of that costs about as much as a price. We
-  estimate that it takes 5 to 30 times as long.
+  estimate that it takes 5 to 30 times as long. (This was wrong. The [first speed
+  comparison](#first-speed-comparison) measured 2.7 times.)
 - **A whole stock: probably faster, but not by much.** A classical method can find the boundary for
   a few strikes and interpolate. Then most of the time goes into the formula, which is the same for
   both. We estimate that it takes 1.3 to 5 times as long as the network. So the limit below may turn
@@ -164,6 +167,51 @@ The rows about the start curve and the network count only the error that comes f
 - **A table that is already filled: about equal.** Both use the same formula. If the table wins, the
   report says so first.
 - **Not proven: the accuracy.** The training test above had at most four dividends.
+
+### First speed comparison
+
+This was measured before any training, with code that is not in the repository yet. So these are
+measurements to decide by, not results. The job is the first one under [fair timing](#fair-timing):
+6,000 random puts, one at a time, in random order, on one core of the cloud session. The numbers are
+medians of at least 15 rounds, and a second run gave nearly the same ones. Errors are in millionths
+of the spot. They come from 5,399 of the puts for the classical method, and from 544 for the PDE.
+
+- **Network's pricer.** The network is 32 wide and has made-up weights, which does not change its
+  time. A network that is 24 wide would hardly be faster, because a vector holds 16 numbers.
+- **Classical method.** It is new, and it finds the boundary itself. Newton's method goes backward
+  from one ex-date to the one before, and integrals carry the value along. It got the same tuning as
+  the network's pricer, with the same start curve, the same fast functions, and vectors. Both still
+  lack a small term for very low spots, and the errors do not count it.
+- **PDE.** This is the direct solve of step 1. Only 300 of the puts were timed, and its times are the
+  best of three rounds.
+
+| Method | Time per put | Compared with the network | Price RMSE | Largest |
+|---|---:|---:|---:|---:|
+| Network's pricer, untrained | 0.92 µs | | | |
+| Classical method | 2.47 µs | 2.7 times as long | 2.3 | 42 |
+| PDE, 200 by 64 | 139 µs | 152 times | 6.2 | 58 |
+| PDE, 400 by 128 | 449 µs | 489 times | 1.8 | 19 |
+
+| Where early exercise can pay | Share of the puts | Network | Classical method | Ratio |
+|---|---:|---:|---:|---:|
+| No dividend before expiry | 5% | 0.15 µs | 0.34 µs | 2.3 |
+| Only after the last ex-date | 37% | 0.35 µs | 0.50 µs | 1.4 |
+| Also before one ex-date | 15% | 0.79 µs | 1.38 µs | 1.7 |
+| Before two to four | 21% | 1.11 µs | 2.73 µs | 2.5 |
+| Before five or more | 22% | 1.88 µs | 6.50 µs | 3.5 |
+
+- **The limit of 3 times is missed.** Before the tuning, the classical method took about 4.2 times
+  as long as the network's pricer. Both can probably still gain some speed. A network that turns out
+  more accurate than 2.3 millionths would help, because the classical method then has to become more
+  accurate too, and slower.
+- **The other two limits look reachable.** One price takes well below 3 µs. For a whole stock,
+  nothing was measured yet. Suppose that both methods price a few strikes of each expiry and
+  interpolate between them. By the times above, the limit of 80% then holds as long as the work that
+  both share, such as calls and European prices, takes less than about five times as long as the
+  network's part.
+- **Greeks.** The network's pricer takes about 5 µs for a price with all five exact Greeks. The
+  classical method has no exact Greeks yet, and with shifted inputs it would need seven prices, or
+  about 17 µs. With exact ones, it would be much closer.
 
 ## In scope
 
@@ -462,4 +510,4 @@ session, as described in [../../agent-system.md](../../agent-system.md).
 
 ## Next step
 
-The reference and gate 1 come first, in the cloud session.
+The project owner decides how to go on after the [first speed comparison](#first-speed-comparison).

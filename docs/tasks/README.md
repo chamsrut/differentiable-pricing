@@ -21,7 +21,7 @@ Exactly one forward-looking task is active.
 
 | Task | Spec | State |
 |---|---|---|
-| 10C — cash dividends | [active/task-10c-cash-dividends.md](active/task-10c-cash-dividends.md) | `Active` — the settings are approved (DEC-063); step 3 of the roadmap; the solver and a first speed comparison come before any training |
+| 10C — cash dividends | [active/task-10c-cash-dividends.md](active/task-10c-cash-dividends.md) | `Active` — step 3 of the roadmap, with approved settings (DEC-063); gate 1 passed; the first speed comparison missed one limit, so the project owner decides how to go on |
 
 Its normative parent is
 [../american-neural-architecture-freeze-v2.4.md](../american-neural-architecture-freeze-v2.4.md).
