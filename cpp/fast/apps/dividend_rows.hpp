@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -18,19 +19,21 @@ struct DividendRequest {
     std::uint64_t partition;
     std::uint64_t first_row;
     std::size_t rows;
-    std::size_t corners;  // of so many rows, the first is at a corner of the range
+    std::size_t corners;  // of so many rows, the first is at a corner of the range; 0 for none
     DividendRange range;
     std::vector<DividendStratum> strata;
 };
 
-// `other(name, stream)` reads one of the `others` settings that only this program has. It returns
-// false for a name that it does not know.
+// `other(name, stream)` reads a setting that only this program has. It returns false for a name
+// that it does not know. The settings in `needed` have to be there, like those that every program
+// has.
 template <class Other>
-[[nodiscard]] inline DividendRequest read_request(std::istream& stream, const std::size_t others,
+[[nodiscard]] inline DividendRequest read_request(std::istream& stream,
+                                                  std::vector<std::string> needed,
                                                   const Other& other) {
     DividendRequest request{};
-    std::size_t settings = 0;
-    for (std::string name; stream >> name; ++settings) {
+    std::vector<std::string> found;
+    for (std::string name; stream >> name;) {
         if (name == "seed") {
             stream >> request.seed;
         } else if (name == "partition") {
@@ -51,16 +54,23 @@ template <class Other>
         if (!stream) {
             throw std::runtime_error("cannot read the value of " + name);
         }
+        if (name != "stratum" && std::ranges::find(found, name) != found.end()) {
+            throw std::runtime_error("the request has two values for " + name);
+        }
+        found.push_back(name);
     }
-    if (request.strata.empty() || request.corners == 0U ||
-        settings != 6U + others + request.strata.size()) {
-        throw std::runtime_error("the request is incomplete");
+    needed.insert(needed.end(),
+                  {"seed", "partition", "first_row", "rows", "corners", "range", "stratum"});
+    for (const std::string& name : needed) {
+        if (std::ranges::find(found, name) == found.end()) {
+            throw std::runtime_error("the request has no value for " + name);
+        }
     }
     return request;
 }
 
 [[nodiscard]] inline bool at_corner(const DividendRequest& request, const std::uint64_t row) {
-    return row % request.corners == 0U;
+    return request.corners > 0U && row % request.corners == 0U;
 }
 // A problem with two spots.
 [[nodiscard]] inline DividendSample sample_row(const DividendRequest& request,

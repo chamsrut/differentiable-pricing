@@ -112,7 +112,7 @@ the first draft in several places, which DEC-067 lists.
 | Where a put is never exercised | In the last $\delta_i=\ln(1+D_i)/r$ years before an ex-date, because the dividend is worth more than the interest until then. If every dividend is worth more than the interest since the ex-date before it, or since today, there is no exercise at all before the last ex-date |
 | Start curve, a time $y+\delta_i$ before the ex-date | $\ln B\approx\ln(L+D_i)+\varepsilon\,b(\xi,a)+\ln(1+\varepsilon t)-\varepsilon t+b_0(\tau+y+\delta_i)-b_0(\tau)$. Here $L$ is the boundary right after the ex-date, $\kappa=qL/(r-qL)$, $\delta'=\delta_i(1+\kappa)$, $\varepsilon=\sigma\sqrt{\delta'}$, $a=\kappa\varepsilon$, $\xi=(y+\delta_i)/\delta'-1$, and $t=\min(0,\xi/(a(1+\xi)))$. $b_0$ is the log-boundary without dividends, as a function of the time to expiry. The start formula of step 2 gives it at six times, and a polynomial in the fourth root of the time connects them |
 | The shared shape $b(\xi,a)$ | With $\theta=1+\xi$ it solves $0=1-\theta(1-ab)+\theta H_2(b/\sqrt\theta)-\frac{a}{3}\theta^{3/2}H_3(b/\sqrt\theta)+\int_0^\theta\big[(1-ab)\Phi(d)+a\sqrt{\theta-\theta'}\,\varphi(d)\big]d\theta'$, where $d=(b(\theta')-b(\theta))/\sqrt{\theta-\theta'}$ and $H_n(x)=\mathbb{E}[\max(Z+x,0)^n]$ for a standard normal $Z$. The combination $\zeta=\xi-a(1+\xi)b$, as a function of $b$, changes little with $a$. So one curve for $a=0$ is stored, as 32 polynomials of fourth order over the place $p=\ln(1+\zeta/0.02)+0.6\,b$ |
-| Correction by the network | $\sigma\sqrt{\delta_i}\,\sum_{k=0}^{4}c_kz^k$ with $z=(w+0.05)/(W+0.05)$ and $w=\ln(1+\zeta/0.02)$, where $W$ is $w$ at the beginning of the period. Before expiry it is $\sigma\sqrt t\,\sum_{k=0}^{9}c_kT_k(2x-1)$, where $t$ is the time that is left, $x^2$ is $t$ as a share of the time since the last ex-date, and $T_k$ are the Chebyshev polynomials |
+| Correction by the network | $\sigma\sqrt{\delta_i}\,\sum_{k=0}^{4}c_kz^k$ with $z=(w+0.05)/(W+0.05)$ and $w=\ln(1+\zeta/0.02)$, where $W$ is $w$ at the beginning of the period. Before expiry, $\ln(K/B)$ gets $\sigma\sqrt t\,\sum_{k=0}^{9}c_kT_k(2x-1)$ instead, where $t$ is the time that is left, $x^2$ is $t$ as a share of the time since the last ex-date, and $T_k$ are the Chebyshev polynomials |
 | Points of the integral | They are spread evenly in $p$. Gauss–Legendre points: 16 in the first period, 8 or 16 in the later ones, and 15 before expiry. With a borrow cost, a later period has 16 evenly spaced points with a corrected end. There are twice as many where the strike earns more than 2% interest in a period. They start where the boundary comes within 4 standard deviations of the stock. If the stock is close to the boundary when a period begins, they lie closer together there. While the stock is surely below the boundary, the integral has a closed form |
 | The stock after dividends | $S_u=Se^{\mu u+\sigma W_u}-\sum_jD_je^{\mu(u-t_j)+\sigma(W_u-W_{t_j})}$ with $\mu=r-q-\sigma^2/2$. Let $\ell=W_u+\sum_jb_jW_{t_j}$, where $b_j$ is dividend $j$ relative to the boundary. As $\ell$ rises, the mean of $S_u$ for that $\ell$ passes every positive level exactly once. So the chance of $S_u<B$ is one normal probability. The dividends are gathered in at most three groups for this. The European price also gets a term for the variance that is left |
 | A spot of zero | In the project's dividend model, the spot stops at zero. So the formula subtracts a put with the last dividend as its strike. It also adds the exercise of a stock that is worth less than about one dividend. Both only matter for a large dividend, and otherwise they are skipped |
@@ -455,12 +455,20 @@ Each period sees some numbers of the next two periods instead. They are 32, 48, 
   and `final` have 10,000 each from the promised range, and `stress` has 2,000 around it. A problem
   is everything but the spot, and each is priced at 8 random spots.
 - **Strata.** Half of the problems come from the whole range. A fifth look like an index, a fifth
-  like stocks with monthly to yearly and uneven dividends, and a tenth expire within 60 days. A
-  configuration in Git defines them exactly before anything is generated.
-- **Labels of puts** come from the integral equations. They include the boundary and the reaction of
-  the price to it, and all Greeks for the partitions that are not for training.
-- **Labels of calls** come from the PDE, with all Greeks, at one spot for each problem. No training
-  needs them.
+  like stocks with monthly to yearly and uneven dividends, and a tenth expire within 60 days.
+  `configs/american_dividend_v1.toml` defines them for the promised range. In `train`, every end of a
+  stratum that is also an end of the promised range moves on to the end of the trained range
+  (`configs/american_dividend_dataset_v1.toml`). Half of `stress` lies in the margin between the two
+  ranges. In the other half, the dividends are 60% to 130% of the interest.
+- **Generator.** `scripts/generate_american_dividend_dataset.py` writes the dataset, and the files
+  are the same on every machine. If the solver cannot price a problem accurately, another random one
+  takes its place, and the row says so. In tests of the code that was 1 of 6,600.
+- **Labels of puts** come from the integral equations: price and delta, and all Greeks for the
+  partitions that are not for training. The training needs the boundary too, and finds it again.
+- **Labels of calls** come from the PDE with 1,600 intervals, with all Greeks, at one spot for each
+  problem. No training needs them. Gamma comes from the delta at four spots close by, and theta from
+  the Black–Scholes equation. On 100 random calls, they differed from labels with 6,400 intervals by
+  an RMSE of at most 6% of each limit.
 - **Goal.** The mean of the squared errors in price and delta at the 8 spots, each divided by its
   limit. The other Greeks are not trained on, only measured.
 - **Method.** Adam first, then second-order steps, in double precision. The step with the lowest

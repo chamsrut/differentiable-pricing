@@ -38,7 +38,9 @@ def test_the_request_names_everything_in_the_order_of_the_program(config) -> Non
 
 
 def test_the_request_of_the_real_configuration(config) -> None:
-    lines = config.request(config.load(), "promised", [("seed", 5), ("grids", 2, 100, 200)])
+    loaded = config.load()
+    settings = [("seed", 5), ("grids", 2, 100, 200)]
+    lines = config.request(loaded["range"]["promised"], loaded["strata"], settings)
     seed, grids, limits, *strata = lines.decode().splitlines()
     assert (seed, grids) == ("seed 5", "grids 2 100 200")
     assert limits.startswith("range 0.05 1.0 0.0027397260273972603 3.0 1.0 0.005 0.08 0.0 0.5 12 ")
@@ -54,7 +56,7 @@ def test_an_unknown_setting_is_refused(config) -> None:
     changed = copy.deepcopy(config.load())
     changed["strata"][0]["volatilty"] = [0.1, 0.2]
     with pytest.raises(ValueError, match="volatilty"):
-        config.request(changed, "promised", [])
+        config.request(changed["range"]["promised"], changed["strata"], [])
 
 
 def test_the_configuration_matches_the_specification() -> None:

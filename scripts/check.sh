@@ -85,9 +85,11 @@ if [[ "$(uname -sm)" == "Linux x86_64" ]]; then
     cmake -S cpp/fast -B build/fast
     cmake --build build/fast --parallel
     ctest --test-dir build/fast --output-on-failure --parallel 4
-    rm -rf build/fast/small
+    rm -rf build/fast/small build/fast/small_dividends
     python3 scripts/generate_american_dataset.py --small \
         --output build/fast/small --expect cpp/fast/data/small_dataset.json
+    python3 scripts/generate_american_dividend_dataset.py --small \
+        --output build/fast/small_dividends --expect cpp/fast/data/small_dividend_dataset.json
 else
     echo "skipped: the fast pricers and the dataset generator need Linux on x86-64"
 fi

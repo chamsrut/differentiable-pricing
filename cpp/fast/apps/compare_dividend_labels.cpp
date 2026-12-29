@@ -20,9 +20,9 @@
 #include <string>
 #include <vector>
 
+#include "dividend_changes.hpp"
 #include "dividend_rows.hpp"
 #include "dp/fast/dividend_put.hpp"
-#include "dp/fast/pde.hpp"
 #include "parallel.hpp"
 
 namespace {
@@ -49,41 +49,6 @@ struct Grids {
         stream >> number;
     }
     return numbers;
-}
-
-// Half of the move of the spot for gamma, relative to the spot.
-constexpr double half_move = 0.005;
-
-[[nodiscard]] DividendProblem more_volatile(const DividendProblem& problem, const double shift) {
-    DividendProblem shifted = problem;
-    shifted.volatility += shift;
-    return shifted;
-}
-[[nodiscard]] DividendProblem higher_rate(const DividendProblem& problem, const double shift) {
-    DividendProblem shifted = problem;
-    shifted.rate += shift;
-    return shifted;
-}
-// Time has moved on, and every date is closer.
-[[nodiscard]] DividendProblem later(const DividendProblem& problem, const double shift) {
-    DividendProblem shifted = problem;
-    shifted.maturity -= shift;
-    for (dp::CashDividend& dividend : shifted.dividends) {
-        dividend.ex_time -= shift;
-    }
-    return shifted;
-}
-
-// Vega, theta, and rho as changes of a price for a shifted input, divided by the shift. `price`
-// gets the function that shifts the problem, and the shift.
-template <class Price>
-void set_changes(AllGreeks& greeks, const DividendProblem& problem, const Price& price) {
-    const auto change = [&](const auto shifted, const double shift) {
-        return (price(shifted, shift) - price(shifted, -shift)) / (2.0 * shift);
-    };
-    greeks.vega = change(more_volatile, 0.01 * problem.volatility);
-    greeks.theta = change(later, std::min(0.25 / 365.0, 0.1 * first_date(problem)));
-    greeks.rho = change(higher_rate, 1e-4);
 }
 
 // The change of delta for a move of 1%, as the integral of gamma over the spots that are held.
@@ -117,25 +82,6 @@ void set_changes(AllGreeks& greeks, const DividendProblem& problem, const Price&
         });
     }
     return results;
-}
-
-[[nodiscard]] PdeResult pde(const OptionType type, const DividendProblem& problem,
-                            const double spot, const int space) {
-    return dp::fast::pde(
-        {type, {spot, 1.0, problem.maturity, problem.rate, problem.yield, problem.volatility}},
-        {space, space / 2}, problem.dividends);
-}
-
-[[nodiscard]] AllGreeks pde_changes(const OptionType type, const DividendProblem& problem,
-                                    const double spot, const int space) {
-    const PdeResult here = pde(type, problem, spot, space);
-    AllGreeks greeks{here.price, here.delta, 0.0, 0.0, 0.0, 0.0};
-    greeks.gamma = pde(type, problem, (1.0 + half_move) * spot, space).delta -
-                   pde(type, problem, (1.0 - half_move) * spot, space).delta;
-    set_changes(greeks, problem, [&](const auto shifted, const double shift) {
-        return pde(type, shifted(problem, shift), spot, space).price;
-    });
-    return greeks;
 }
 
 [[nodiscard]] std::string all_numbers(const AllGreeks& greeks) {
@@ -172,7 +118,7 @@ void set_changes(AllGreeks& greeks, const DividendProblem& problem, const Price&
                     "_mixed_steps\": " + numbers(mixed);
             for (const int space : type == OptionType::put ? grids.puts : grids.calls) {
                 text += ", \"" + name + "_changes_" + std::to_string(space) +
-                        "\": " + all_numbers(pde_changes(type, problem, spot, space));
+                        "\": " + all_numbers(pde_changes(type, problem, spot, space).greeks);
             }
         }
         text += "}\n";
@@ -183,17 +129,18 @@ void set_changes(AllGreeks& greeks, const DividendProblem& problem, const Price&
 void run() {
     Grids grids;
     const DividendRequest request =
-        read_request(std::cin, 3, [&](const std::string& name, std::istream& stream) {
-            std::vector<int>* const found = name == "price_grids"  ? &grids.prices
-                                            : name == "put_grids"  ? &grids.puts
-                                            : name == "call_grids" ? &grids.calls
-                                                                   : nullptr;
-            if (found == nullptr) {
-                return false;
-            }
-            *found = read_numbers(stream);
-            return true;
-        });
+        read_request(std::cin, {"price_grids", "put_grids", "call_grids"},
+                     [&](const std::string& name, std::istream& stream) {
+                         std::vector<int>* const found = name == "price_grids"  ? &grids.prices
+                                                         : name == "put_grids"  ? &grids.puts
+                                                         : name == "call_grids" ? &grids.calls
+                                                                                : nullptr;
+                         if (found == nullptr) {
+                             return false;
+                         }
+                         *found = read_numbers(stream);
+                         return true;
+                     });
     std::vector<std::string> lines(request.rows);
     on_all_cores(request.rows, [&](const std::size_t index) {
         lines[index] = compare(request, grids, request.first_row + index);

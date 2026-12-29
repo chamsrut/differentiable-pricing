@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -126,6 +127,34 @@ void corners_are_at_the_ends() {
     }
 }
 
+// The stress set lies around the promised range.
+void problems_can_lie_outside_an_inner_range() {
+    DividendRange wider = promised;
+    wider.volatility = {0.04, 1.25};
+    wider.rate = {0.0025, 0.1};
+    wider.dividends = 14;
+    std::vector<DividendStratum> wider_strata = strata;
+    wider_strata.front().volatility = wider.volatility;
+    wider_strata.front().rate = wider.rate;
+    const auto is_promised = [](const DividendProblem& problem) {
+        try {
+            expect_promised(problem, {});
+        } catch (const std::runtime_error&) {
+            return false;
+        }
+        return true;
+    };
+    int inside = 0;
+    for (int row = 0; row < 5'000; ++row) {
+        const RowRandom random(1U, 4U, static_cast<std::uint64_t>(row));
+        inside += is_promised(sample(wider_strata, wider, 1U, random).problem) ? 1 : 0;
+        const DividendSample outer = sample({wider_strata.front()}, wider, 1U, random, promised);
+        expect_true(allowed(wider, outer.problem), "within the wider range");
+        expect_true(!is_promised(outer.problem), "outside the promised range");
+    }
+    expect_true(inside > 2'000, "without an inner range, many problems are promised");
+}
+
 // A dataset is defined by its random problems, so they may never change, on any machine.
 void same_problems_everywhere() {
     const auto [problem, spots, stratum] = sample(strata, promised, 1U, RowRandom(1U, 2U, 3U));
@@ -150,7 +179,9 @@ void same_problems_everywhere() {
 }  // namespace
 
 int main() {
-    return run_tests({{"every problem is promised", every_problem_is_promised},
-                      {"corners are at the ends", corners_are_at_the_ends},
-                      {"same problems everywhere", same_problems_everywhere}});
+    return run_tests(
+        {{"every problem is promised", every_problem_is_promised},
+         {"corners are at the ends", corners_are_at_the_ends},
+         {"problems can lie outside an inner range", problems_can_lie_outside_an_inner_range},
+         {"same problems everywhere", same_problems_everywhere}});
 }

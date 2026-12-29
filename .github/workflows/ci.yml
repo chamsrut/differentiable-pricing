@@ -44,6 +44,10 @@ jobs:
         run: >
           python3 scripts/generate_american_dataset.py --small
           --output build/fast/small --expect cpp/fast/data/small_dataset.json
+      - name: So does the small dataset for cash dividends
+        run: >
+          python3 scripts/generate_american_dividend_dataset.py --small
+          --output build/fast/small_dividends --expect cpp/fast/data/small_dividend_dataset.json
 
   python:
     name: Python binding

@@ -185,7 +185,7 @@ def main() -> None:
                     for name in ("price_grids", "put_grids", "call_grids")
                 ),
             ]
-            asked = request(config, "promised", settings)
+            asked = request(config["range"]["promised"], config["strata"], settings)
             result = subprocess.run([program], input=asked, stdout=subprocess.PIPE, check=True)
             write(path, result.stdout)
             done = f"{first + count} of {check['rows']} problems"

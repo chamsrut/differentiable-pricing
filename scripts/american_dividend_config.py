@@ -1,4 +1,4 @@
-"""The configuration of task 10C, in the form that its C++ programs read."""
+"""The configurations of task 10C, in the form that its C++ programs read."""
 
 import tomllib
 from collections.abc import Iterable
@@ -39,11 +39,11 @@ def flat(table: dict, names: tuple[str, ...]) -> list[object]:
     return [number for name in names for number in values(name, table[name])]
 
 
-def request(config: dict, limits: str, settings: Iterable[tuple[object, ...]]) -> bytes:
+def request(limits: dict, strata: list[dict], settings: Iterable[tuple[object, ...]]) -> bytes:
     """The settings of a C++ program, followed by a range and the strata."""
     lines = [
         *settings,
-        ("range", *flat(config["range"][limits], RANGE)),
-        *(("stratum", *flat(stratum, STRATUM)) for stratum in config["strata"]),
+        ("range", *flat(limits, RANGE)),
+        *(("stratum", *flat(stratum, STRATUM)) for stratum in strata),
     ]
     return "\n".join(" ".join(map(str, line)) for line in lines).encode()

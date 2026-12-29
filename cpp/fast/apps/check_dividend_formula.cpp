@@ -58,7 +58,7 @@ using dp::fast::DividendPut;
 
 void run() {
     const DividendRequest request =
-        read_request(std::cin, 0, [](const std::string&, std::istream&) { return false; });
+        read_request(std::cin, {}, [](const std::string&, std::istream&) { return false; });
 #if defined(DP_FAST_AVX512)
     const std::string about = "{\"avx512\": true}\n";
 #else

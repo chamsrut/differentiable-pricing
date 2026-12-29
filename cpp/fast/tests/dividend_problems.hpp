@@ -12,7 +12,7 @@
 // at a corner of the range.
 [[nodiscard]] inline DividendRequest random_problems(const std::size_t corners) {
     std::ifstream file(std::string(DP_FAST_DATA) + "/../tests/dividend_labels.txt");
-    DividendRequest request = read_request(file, 3, [](const std::string&, std::istream& stream) {
+    DividendRequest request = read_request(file, {}, [](const std::string&, std::istream& stream) {
         std::size_t count = 0;
         stream >> count;
         for (int unused = 0; count > 0U; --count) {

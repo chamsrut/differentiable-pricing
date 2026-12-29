@@ -100,7 +100,7 @@ def main() -> None:
         ("rows", check["rows"]),
         ("corners", check["corners"]),
     ]
-    asked = request(config, "promised", settings)
+    asked = request(config["range"]["promised"], config["strata"], settings)
     programs = {
         name: own_copy(build(target), ARTIFACTS / "programs") for name, target in PROGRAMS.items()
     }

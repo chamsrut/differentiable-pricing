@@ -244,10 +244,11 @@ inline std::istream& operator>>(std::istream& stream, DividendStratum& stratum) 
     return stream;
 }
 
-// A problem of the range, and random spots for it.
-[[nodiscard]] inline DividendSample sample(const std::vector<DividendStratum>& strata,
-                                           const DividendRange& range, const std::size_t spots,
-                                           RowRandom random) {
+// A problem of the range, and random spots for it. If there is an `inner` range, the problem lies
+// outside it.
+[[nodiscard]] inline DividendSample sample(
+    const std::vector<DividendStratum>& strata, const DividendRange& range, const std::size_t spots,
+    RowRandom random, const std::optional<DividendRange>& inner = std::nullopt) {
     double total = 0.0;
     for (const DividendStratum& stratum : strata) {
         total += stratum.weight;
@@ -261,7 +262,7 @@ inline std::istream& operator>>(std::istream& stream, DividendStratum& stratum) 
     for (int left = dividend_sampling::most_draws; left > 0; --left) {
         std::optional<dp::fast::DividendProblem> problem =
             dividend_sampling::draw(strata[index], range, random);
-        if (!problem || !allowed(range, *problem)) {
+        if (!problem || !allowed(range, *problem) || (inner && allowed(*inner, *problem))) {
             continue;
         }
         DividendSample result{std::move(*problem), {}, index};
