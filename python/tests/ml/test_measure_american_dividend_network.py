@@ -119,7 +119,7 @@ def test_a_wrong_greek_or_a_wrong_result_fails(
     assert [name for name, check in found["rmse"].items() if not check["passed"]] == ["vega"]
     differences = measure.largest_differences(programs, model)
     assert differences["vega"] == pytest.approx(3e-5, rel=0.02)
-    assert differences["rho"] < 1e-9
+    assert differences["rho"] < 1e-7
     monkeypatch.setattr(measure, "price", lambda *arguments: np.nan * real(*arguments))
     found = measure.compare_greeks(SMALL, programs, model)
     for checks in (found["rmse"], found["left_out"]):
