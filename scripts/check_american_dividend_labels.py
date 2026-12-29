@@ -2,25 +2,30 @@
 """Check the training labels for options on stocks with cash dividends (gate 1 of task 10C).
 
     python3 scripts/check_american_dividend_labels.py
+    python3 scripts/check_american_dividend_labels.py --record artifacts/.../report.json
 
 It prices random problems that belong to no partition with the solver of the labels, with the same
 solver at its finest setting, and with the PDE. It uses every core. The problems are split into
 pieces of about a minute. Each piece writes one file, and a piece whose file exists is skipped, so a
 stopped run can be continued. The files of another commit or machine are in another directory, so
 they never mix. At the end, report.json holds every error, and the script fails if one is too large.
+With --record, it only adds a finished report to the record of task 10C in Git.
 """
 
+import argparse
 import json
 import math
 import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterable
+from pathlib import Path
 
 from american_dividend_config import CONFIG, load, request
 from generate_american_dataset import ROOT, as_json, build, cpu_model, digest, git, own_copy, write
 
 ARTIFACTS = ROOT / "artifacts/american-dividend-labels-v1"
+RECORD = ROOT / "docs/american-dividend-attempts.jsonl"
 PIECE = 32  # problems
 
 GREEKS = ("price", "delta", "gamma", "vega", "theta", "rho")
@@ -124,7 +129,24 @@ def judge(found: dict[str, dict[str, dict[str, float]]], limits: dict) -> dict[s
     }
 
 
+def record(report: Path, path: Path = RECORD) -> None:
+    """Adds a finished report to the record, once."""
+    from differentiable_pricing.ml.american_network_record import add_entry
+
+    content = report.read_bytes()
+    found = json.loads(content)
+    passed = all(check["passed"] for check in found["checks"].values())
+    entry = {"gate": 1, "passed": passed, "report_sha256": digest(content), **found}
+    add_entry(path, "gate", entry, once={"gate": 1, "report_sha256": digest(content)})
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--record", type=Path, metavar="REPORT")
+    report_to_record = parser.parse_args().record
+    if report_to_record is not None:
+        record(report_to_record)
+        return
     if git("status", "--porcelain"):
         sys.exit("commit your changes first, so that the results belong to a commit")
     config = load()

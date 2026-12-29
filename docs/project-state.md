@@ -235,13 +235,15 @@ authoritative for them.
 
 ## Exact next task
 
-**Step 3, cash dividends: the solver for the training prices.**
+**Step 3, cash dividends: the pricer, its rivals, and a first speed comparison.**
 [Task 10C](tasks/active/task-10c-cash-dividends.md) has the plan, and the project owner approved its
-settings (DEC-063). The prices of puts for the training come from integral equations, and the PDE
-confirms them. That is gate 1. All five Greeks are exact derivatives of the pricer's own price.
+settings (DEC-063). The solver for the training prices of puts is done
+(`cpp/fast/src/dividend_put.cpp`), and gate 1 passed: on 4,000 prices, the PDE differs from it by an
+RMSE of 6e-9 of spot, and the limit is 1e-7. `docs/american-dividend-attempts.jsonl` has the whole
+result. All five Greeks of the pricer are exact derivatives of its own price.
 
-**Then the work follows its run protocol.** The pricer, its rivals, and a first speed comparison
-come next, all in the cloud session. If a speed limit turns out to be out of reach, the work stops
+**The work follows the run protocol of the plan.** The pricer in C++ comes next, then gate 2, the
+rivals, and the first speed comparison, all in the cloud session. If a speed limit turns out to be out of reach, the work stops
 before any training, and the project owner decides. The plan also settles the condition of DEC-062:
 how the pricer passes from the network to another method without a jump, and how a test looks at
 both sides of every switch.
