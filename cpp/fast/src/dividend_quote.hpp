@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <type_traits>
@@ -27,6 +28,14 @@ template <bool greeks>
     } else {
         return strike - spot;
     }
+}
+
+// How task 10C judges a price and its Greeks: in units of the spot, with gamma for a move of 1%,
+// theta for a day, and rho for a percentage point. In the order of AllGreeks.
+[[nodiscard]] inline std::array<double, 6> as_judged(const AllGreeks& all, const double spot) {
+    return {all.price / spot,           all.delta,
+            0.01 * spot * all.gamma,    all.vega / spot,
+            all.theta / (365.0 * spot), 0.01 * all.rho / spot};
 }
 
 // --- The known error -----------------------------------------------------------------------------

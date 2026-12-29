@@ -1,27 +1,24 @@
 // Tests of the pricer that uses a small network (task 10B). The models in tests/models have random
 // weights. python/tests/ml/american_network_models.py wrote them.
 
-#include <stdlib.h>
-
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
 #include <limits>
 #include <span>
 #include <utility>
 
 #include "../src/model_file.hpp"
-#include "../src/sha256.hpp"
 #include "check.hpp"
 #include "dp/black_scholes.hpp"
 #include "dp/fast/alo.hpp"
 #include "dp/fast/contract_file.hpp"
 #include "dp/fast/network.hpp"
+#include "model_copy.hpp"
 
 namespace {
 
 namespace fs = std::filesystem;
+using Copy = ModelCopy;
 using dp::OptionType;
 using dp::fast::Contract;
 using dp::fast::Greeks;
@@ -33,11 +30,6 @@ const std::vector<std::string> forms{"corrects_first_guess", "whole_boundary",
                                      "corrects_shared_curve", "premium"};
 
 fs::path model(const std::string& form) { return fs::path(DP_FAST_MODELS) / form; }
-
-std::string read(const fs::path& path) {
-    std::ifstream stream(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
-}
 
 // Loading a model compares it with Python on its test vectors, so this is the main test.
 void test_models_give_the_results_of_python() {
@@ -57,76 +49,16 @@ void test_models_give_the_results_of_python() {
     }
 }
 
-// A copy of a model that a test can change.
-class Copy {
-   public:
-    explicit Copy(const std::string& form) {
-        // A new folder every time, because several builds may run this test at once.
-        std::string name = (fs::temp_directory_path() / "dp_fast_model_XXXXXX").string();
-        if (mkdtemp(name.data()) == nullptr) {
-            throw std::runtime_error("cannot make a folder for a test");
-        }
-        folder_ = name;
-        for (const auto& file : fs::directory_iterator(model(form))) {
-            write(file.path().filename().string(), read(file.path()));
-        }
-    }
-    Copy(const Copy&) = delete;
-    Copy& operator=(const Copy&) = delete;
-    ~Copy() {
-        std::error_code ignored;
-        fs::remove_all(folder_, ignored);
-    }
-    void write(const std::string& name, const std::string& content) const {
-        std::ofstream(folder_ / name, std::ios::binary) << content;
-    }
-    // Replaces a line of the manifest, or removes it, and makes the digest right again.
-    void set(const std::string& name, const std::string& value) const {
-        std::string text = read(folder_ / "manifest.txt");
-        text.erase(text.rfind("sha256 "));
-        const std::size_t start = ("\n" + text).find("\n" + name + " ");
-        const std::size_t end = start == std::string::npos ? start : text.find('\n', start) + 1U;
-        if (start != std::string::npos) {
-            text.erase(start, end - start);
-        }
-        if (!value.empty()) {
-            text += name + " " + value + "\n";
-        }
-        write("manifest.txt", text + "sha256 " + dp::fast::sha256(text) + "\n");
-    }
-    void set_file(const std::string& name, const std::string& content) const {
-        write(name, content);
-        set(name.substr(0, name.find('.')) + "_sha256", dp::fast::sha256(content));
-    }
-    [[nodiscard]] const fs::path& folder() const { return folder_; }
-
-   private:
-    fs::path folder_;
-};
-
 void expect_refused(const Copy& copy, const std::string& message) {
     expect_throws<std::runtime_error>([&] { NetworkPricer pricer(copy.folder()); }, message);
 }
 
 void test_changed_files_are_refused() {
     for (const std::string& form : forms) {
-        for (const std::string name : {"manifest.txt", "weights.bin", "test_vectors.csv"}) {
-            const Copy copy(form);
-            NetworkPricer unchanged(copy.folder());
-            const std::string content = read(copy.folder() / name);
-            for (const std::size_t place : {std::size_t{0}, content.size() / 2U}) {
-                std::string changed = content;
-                changed[place] = static_cast<char>(changed[place] ^ 1);
-                copy.write(name, changed);
-                expect_refused(copy, "one changed bit in " + name);
-            }
-            copy.write(name, content.substr(0, content.size() - 1U));
-            expect_refused(copy, "a missing byte in " + name);
-            copy.write(name, "");
-            expect_refused(copy, "an empty " + name);
-            fs::remove(copy.folder() / name);
-            expect_refused(copy, "no " + name);
-        }
+        const Copy copy(model(form));
+        NetworkPricer unchanged(copy.folder());
+        copy.damage_each_file([&](const std::string& damage) { expect_refused(copy, damage); });
+        NetworkPricer unchanged_again(copy.folder());
     }
 }
 
@@ -157,26 +89,25 @@ void test_other_models_are_refused() {
              {"stratum", "put -1 1 0 1 0 0.1 0 0.1 0.1 0.5"},
              {"stratum", "put -1 1 1 2 0 0.1 0 0.1 -0.1 0.5"},
              {"colour", "blue"}}) {
-        const Copy copy("corrects_first_guess");
+        const Copy copy(model("corrects_first_guess"));
         copy.set(name, value);
         expect_refused(copy, name + " " + value);
     }
     for (const std::string name : {"form", "widths", "input_high", "weights_sha256", "commit"}) {
-        const Copy copy("corrects_first_guess");
+        const Copy copy(model("corrects_first_guess"));
         copy.set(name, "");
         expect_refused(copy, "no " + name);
     }
     // Test vectors that would not test the network, or that hold an impossible contract.
     for (const std::string contract : {"put,100.0,100.0,1.0,0.05,0.02,2.5,9.0,-0.4,30.0",
                                        "put,-100.0,100.0,1.0,0.05,0.02,0.2,7.0,-0.4,30.0"}) {
-        const Copy copy("corrects_first_guess");
-        copy.set_file("test_vectors.csv",
-                      read(copy.folder() / "test_vectors.csv") + contract + "\n");
+        const Copy copy(model("corrects_first_guess"));
+        copy.set_file("test_vectors.csv", copy.read("test_vectors.csv") + contract + "\n");
         expect_refused(copy, "the test vector " + contract);
     }
     for (const std::string& form : forms) {
-        const Copy copy(form);
-        const std::string weights = read(copy.folder() / "weights.bin");
+        const Copy copy(model(form));
+        const std::string weights = copy.read("weights.bin");
         copy.set_file("weights.bin", weights + std::string(4, '\0'));
         expect_refused(copy, "one weight too many");
         std::string wrong = weights;

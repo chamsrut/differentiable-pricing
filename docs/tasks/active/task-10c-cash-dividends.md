@@ -10,7 +10,8 @@ owner decided to go on, and to let the speed for a [whole stock](#whole-stock) d
 (DEC-065). There, an untrained network keeps the limit: its pricer needs 58% to 76% of the time of
 the fastest classical method, and the limit is 80%. No network has been trained, no dataset exists,
 and no machine has been rented for this task. The networks of the first attempts [should
-change](#attempts), and the project owner has not approved that yet (DEC-067).
+change](#attempts), and so should [their training](#dataset-and-training). The project owner has not
+approved that yet (DEC-067, DEC-068).
 
 This is step 3 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -424,16 +425,24 @@ An attempt is one training run, or one weight edit together with its comparison.
 | 5, 6 | The best design so far, with two other seeds | | Was the result luck? |
 | 7–10 | Reserve | | The reason is recorded before the run |
 
-**Proposed change, not approved yet (DEC-067).** The networks of attempts 1 to 3 have no memory.
-Each period sees some numbers of the next two periods instead. They are 32, 48, and 96 wide, with
-1,481, 2,169, and 4,233 weights.
+**Proposed change, not approved yet (DEC-067, DEC-068).** These designs would replace the first four:
 
-- **Why no memory:** the correction of a period depends mostly on the period itself and on the level
-  after its ex-date, and the start curve already carries that level from one period to the next.
-  In a short exploratory training, a memory gave no better result.
+| No. | Design | Weights | Purpose |
+|---|---|---:|---|
+| 1 | Start curve and network, 32 wide. Each period sees numbers of the next two | 1,481 | The fastest version |
+| 2 | The same, 48 wide | 2,169 | More accuracy for a little more time |
+| 3 | The same, 96 wide | 4,233 | The most accuracy |
+| 4 | Plain network that reads the dividends one by one, remembers 32 numbers, and has two more layers of 38 | 4,207 | Control: is the formula necessary? |
+
+- **Why no memory** in attempts 1 to 3: the correction of a period depends mostly on the period
+  itself and on the level after its ex-date, and the start curve already carries that level from one
+  period to the next. In a short exploratory training, a memory gave no better result.
 - **Why these widths:** a vector holds 16 numbers, so 24 units take as long as 32.
 - **Before expiry,** the network returns the ten terms of a polynomial instead of the values at the
   points of the integral, so the boundary stays smooth.
+- **The control** has about as many weights as attempt 3, and the same data, goal, method, and time.
+  It returns what early exercise adds to the European price, as a share of the interest on the
+  strike until expiry. Early exercise can never be worth more than that.
 
 - **Speed comes first.** The time of the pricer does not depend on the values of its weights. So it
   is compared with all rivals before anything is trained and before any machine is rented. If the
@@ -441,7 +450,9 @@ Each period sees some numbers of the next two periods instead. They are 32, 48, 
 - **Record.** As in step 2, an append-only file in Git records when each attempt starts and ends,
   with its configuration, seed, commit, training rows, and result. MLflow shows the training curves
   beside it. If the two disagree, the file in Git counts. MLflow is installed separately, because
-  `pyproject.toml` is locked.
+  `pyproject.toml` is locked. The training does not need it: it writes its curves to a file, and
+  `scripts/log_american_dividend_attempts.py` puts the record and these files into MLflow, as often
+  as one likes.
 - **Choice.** Only `validation` decides. Among the networks that pass gates 4 to 6, the fastest
   wins. If two are within 10% in time, the more accurate one wins.
 - **Holdouts.** `holdout_1` is for checks along the way, and every use is logged. `holdout_2` is
@@ -464,7 +475,7 @@ Each period sees some numbers of the next two periods instead. They are 32, 48, 
   are the same on every machine. If the solver cannot price a problem accurately, another random one
   takes its place, and the row says so. In tests of the code that was 1 of 6,600.
 - **Labels of puts** come from the integral equations: price and delta, and all Greeks for the
-  partitions that are not for training. The training needs the boundary too, and finds it again.
+  partitions that are not for training.
 - **Labels of calls** come from the PDE with 1,600 intervals, with all Greeks, at one spot for each
   problem. No training needs them. Gamma comes from the delta at four spots close by, and theta from
   the Black–Scholes equation. On 100 random calls, they differed from labels with 6,400 intervals by
@@ -473,6 +484,22 @@ Each period sees some numbers of the next two periods instead. They are 32, 48, 
   limit. The other Greeks are not trained on, only measured.
 - **Method.** Adam first, then second-order steps, in double precision. The step with the lowest
   price RMSE on `validation` is kept.
+
+**Proposed change, not approved yet (DEC-068).** The training would work like this:
+
+- **Every error is measured after the whole C++ pricer,** with its rounding, its points, and its
+  correction at the boundary. The pricer also says how each price and delta reacts to every number
+  that the network returns. So the training needs no labels of the boundary.
+- **Second-order steps from the beginning, without Adam.** Each step uses all 200,000 problems. It
+  finds the change of all weights that makes the squared errors smallest, if the errors were linear
+  in the weights. A damping term keeps it close enough for that, and gets smaller or larger as
+  needed. A second term follows how the errors bend along the step (Transtrum and Sethna, 2012).
+  The network starts with corrections of zero, so its first prices are those of the start curve.
+- **Outliers count less.** The root of a problem's mean squared error, in units of the limits, is
+  its size. Far below 10, a problem counts as in the goal above. Above it, its weight falls. A few
+  problems at the edge of the trained range would otherwise steer the whole network.
+- **All attempts have the same settings,** which `configs/american_dividend_network_v1.toml` holds,
+  and 1.9 hours each. They come from tests of the code.
 
 ### Errors
 
@@ -535,6 +562,11 @@ Calls take the same time in every method that uses the formula, because all of t
 3. **Model file and Greeks.** On the test vectors, C++ and Python agree within the tolerances of
    step 2. The loader refuses a file that was changed. On 2,000 random contracts, every exact Greek
    agrees with shifted inputs, with an RMSE of at most a tenth of its limit.
+   - These are puts from the promised range that belong to no partition, and that nobody should
+     exercise today.
+   - Shifted inputs suffer from rounding, and from kinks nearby. So a slope comes from 32 prices
+     around the put, and the fit also gives its standard error. If that is above 30% of the RMSE
+     that is allowed, the put is not compared for this Greek. At most 2% may be left out like that.
 4. **Accuracy.** On `validation`, the pricer meets every error limit, for puts and for calls.
 5. **Speed.** It meets the limit for the time of one price and the one for a whole stock. The latter
    also has to hold with all Greeks. The report shows the comparison for single prices too, and says
@@ -585,9 +617,9 @@ change on this branch, because it has not reached `main`.
    generator; training code; first rental; reserve attempts; speed, shape, and choice; `holdout_2`;
    reviews; final evaluation.
 2. The script of step 2 rents the machine on the project owner's computer, watches it, and deletes
-   it. It now also copies the training state and the MLflow folder to that computer every few
-   minutes. A stopped run continues from there, and the project owner can watch the training in
-   MLflow.
+   it. It now also copies the training states, the record, and the training curves to that computer
+   every few minutes. A stopped run continues from there, and the project owner can watch the
+   training in MLflow.
 3. The first rental writes every partition in one run, with the manifest. Later, each machine builds
    the partitions it needs from the configuration and compares them with the manifest. `final` is
    then only built for the final evaluation. It is never copied, and nothing else opens it.
@@ -600,7 +632,7 @@ change on this branch, because it has not reached `main`.
 - **Committed:** code, configurations, the record of attempts, the model files of all attempts, and
   a compact report with its chart. A script freezes the report after the project owner has reviewed
   it.
-- **Never committed:** datasets, saved training states, the MLflow folder, and raw logs.
+- **Never committed:** datasets, saved training states, the database of MLflow, and raw logs.
 
 ## Review requirements
 
@@ -620,4 +652,5 @@ session, as described in [../../agent-system.md](../../agent-system.md).
 
 ## Next step
 
-The model file, the generator, and the training code, in the cloud session. Then the first rental.
+The script for the first rental, and two reviews of the code that it runs. Then the project owner
+decides about the proposed changes and starts the rental.

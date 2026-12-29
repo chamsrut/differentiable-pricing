@@ -9,18 +9,26 @@
 
 // Contracts and results as raw doubles on standard input and output, for the Python scripts.
 
-// Seven numbers per contract: type (0 for a put, 1 for a call), spot, strike, maturity, rate,
-// dividend yield, and volatility.
-[[nodiscard]] inline std::vector<dp::fast::Contract> read_rows() {
-    constexpr std::size_t columns = 7;
+[[nodiscard]] inline std::vector<double> read_numbers() {
     std::vector<double> numbers;
-    std::vector<double> buffer(columns * 4096U);
+    std::vector<double> buffer(1U << 15U);
     while (const std::size_t count =
                std::fread(buffer.data(), sizeof(double), buffer.size(), stdin)) {
         numbers.insert(numbers.end(), buffer.begin(),
                        buffer.begin() + static_cast<std::ptrdiff_t>(count));
     }
-    if (std::ferror(stdin) != 0 || numbers.size() % columns != 0U) {
+    if (std::ferror(stdin) != 0) {
+        throw std::runtime_error("cannot read the input");
+    }
+    return numbers;
+}
+
+// Seven numbers per contract: type (0 for a put, 1 for a call), spot, strike, maturity, rate,
+// dividend yield, and volatility.
+[[nodiscard]] inline std::vector<dp::fast::Contract> read_rows() {
+    constexpr std::size_t columns = 7;
+    const std::vector<double> numbers = read_numbers();
+    if (numbers.size() % columns != 0U) {
         throw std::runtime_error("cannot read the contracts");
     }
     std::vector<dp::fast::Contract> contracts;

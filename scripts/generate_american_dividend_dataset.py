@@ -72,10 +72,14 @@ def row_bytes(table: list[Column]) -> int:
     return 8 * sum(count for _, count in table)
 
 
+def fields(table: list[Column]) -> list[tuple]:
+    """The same columns as NumPy describes them."""
+    return [(name, "<f8") if count == 1 else (name, "<f8", (count,)) for name, count in table]
+
+
 def numpy_file(table: list[Column], rows: int, data: bytes) -> bytes:
     """A NumPy file (format 1.0) that holds one record per row."""
-    fields = [(name, "<f8") if count == 1 else (name, "<f8", (count,)) for name, count in table]
-    header = repr({"descr": fields, "fortran_order": False, "shape": (rows,)})
+    header = repr({"descr": fields(table), "fortran_order": False, "shape": (rows,)})
     header += " " * (-(len(header) + 11) % 64) + "\n"
     return b"\x93NUMPY\x01\x00" + len(header).to_bytes(2, "little") + header.encode() + data
 

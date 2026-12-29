@@ -23,6 +23,7 @@ set(
     src/boundary.cpp
     src/boundary_table.cpp
     src/contract_file.cpp
+    src/dividend_model.cpp
     src/dividend_put.cpp
     src/math.cpp
     src/model_file.cpp
@@ -90,7 +91,7 @@ endfunction()
 
 foreach(library dp_fast dp_fast_portable)
     foreach(subject math pricers boundary network dividend_put wide dividend_curves dividend_network
-                    dividend_formula)
+                    dividend_formula dividend_model)
         set(name ${library}_test_${subject})
         add_executable(${name} tests/test_${subject}.cpp)
         target_link_libraries(${name} PRIVATE ${library} dp::core)
@@ -130,11 +131,17 @@ foreach(library dp_fast dp_fast_portable)
     target_link_libraries(${name} PRIVATE ${library} Threads::Threads)
     target_compile_options(${name} PRIVATE ${DP_FAST_WARNINGS})
 endforeach()
-foreach(program all_cores benchmark compare_labels price time)
+foreach(program all_cores benchmark compare_labels price price_dividends time)
     add_executable(dp_${program} apps/${program}.cpp)
     target_link_libraries(dp_${program} PRIVATE dp_fast dp::core Threads::Threads)
     target_compile_options(dp_${program} PRIVATE ${DP_FAST_WARNINGS})
 endforeach()
+# Python loads this one. It cannot use the libraries above, because they are made for programs.
+add_library(dp_dividend_training SHARED apps/dividend_training.cpp src/math.cpp)
+target_compile_features(dp_dividend_training PRIVATE cxx_std_20)
+target_include_directories(dp_dividend_training PRIVATE include ../include)
+target_compile_options(dp_dividend_training PRIVATE ${DP_FAST_NATIVE_FLAGS} ${DP_FAST_WARNINGS})
+set_target_properties(dp_dividend_training PROPERTIES PREFIX "" SUFFIX "")
 add_executable(dp_fast_test_timing tests/test_timing.cpp)
 target_link_libraries(dp_fast_test_timing PRIVATE dp_fast dp::core Threads::Threads)
 target_compile_options(dp_fast_test_timing PRIVATE ${DP_FAST_WARNINGS})

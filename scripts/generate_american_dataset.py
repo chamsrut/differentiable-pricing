@@ -127,8 +127,11 @@ def build(program: str) -> Path:
     configure = ["cmake", "-S", str(ROOT / "cpp/fast"), "-B", str(BUILD)]
     configure.append("-DCMAKE_BUILD_TYPE=Release")
     compile_it = ["cmake", "--build", str(BUILD), "--target", program, "--parallel"]
-    for command in (configure, compile_it):
-        subprocess.run(command, stdout=subprocess.DEVNULL, check=True)
+    BUILD.mkdir(parents=True, exist_ok=True)
+    with (BUILD / "lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # one build at a time
+        for command in (configure, compile_it):
+            subprocess.run(command, stdout=subprocess.DEVNULL, check=True)
     return BUILD / program
 
 

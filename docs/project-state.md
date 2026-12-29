@@ -235,7 +235,8 @@ authoritative for them.
 
 ## Exact next task
 
-**Step 3, cash dividends: write the model file, the data generator, and the training code.**
+**Step 3, cash dividends: write the script for the first rental, and have the training code
+reviewed.**
 [Task 10C](tasks/active/task-10c-cash-dividends.md) has the plan, and the project owner approved its
 settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result of every gate.
 
@@ -245,8 +246,11 @@ settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result
   and gate 2 passed: with the exact boundary in place of a network, its RMSE is 3.7e-7 of spot. The
   limit is 1e-6. It still lacks a trained network, the calls, the check of the range, and the change
   to a classical method.
-- **The networks of the first attempts should change**, and the project owner has to approve that
-  before an attempt starts (DEC-067).
+- **The code for the training is done**: the generator of the dataset, two kinds of networks, their
+  model file, the training with its record, the check for gate 3, and a script for MLflow. It has
+  only been tried on small random data. There is no dataset yet.
+- **The networks of the first attempts should change, and so should their training.** The project
+  owner has to approve that before an attempt starts (DEC-067, DEC-068).
 
 **The first speed comparison missed one limit.** For single prices, the network's pricer was 2.7
 times as fast as the best classical method, a new one that was written for this comparison. The
@@ -263,10 +267,10 @@ with all Greeks. That is 0.2 to 0.3 ms and 0.5 to 0.7 ms on one core. The plan h
 the accuracy is only known after the training. The pricers for a whole stock and the classical method
 are still prototypes outside the repository.
 
-**Next**, the model file with gate 3, the generator, and the training code, in the cloud session. The
-plan also settles the condition of DEC-062: how the pricer passes from the network to
-another method without a jump, and how a test looks at both sides of every switch. The first rental
-of a machine comes after that, and the project owner starts it.
+**Next**, the script that rents the machine for the dataset and the first four attempts, and two
+reviews of the code that runs there. The project owner starts the rental. The plan also settles the
+condition of DEC-062: how the pricer passes from the network to another method without a jump, and
+how a test looks at both sides of every switch.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes

@@ -126,6 +126,11 @@ jobs:
           'torch>=2.4,<3'
       - name: Install project
         run: python -m pip install -e '.[dev,train]'
+      - name: Build the C++ code that the tests of task 10C call
+        run: >
+          cmake -S cpp/fast -B build/fast -DCMAKE_CXX_COMPILER=g++-13 &&
+          cmake --build build/fast --parallel
+          --target dp_dividend_training dp_price_dividends dp_generate_dividends
       - name: Test neural baseline
         # The whole directory, not an enumerated file list, so a new ML test
         # module is covered by construction.

@@ -4,9 +4,10 @@ import tomllib
 from collections.abc import Iterable
 from pathlib import Path
 
-from generate_american_dataset import ROOT
+from generate_american_dataset import ROOT, digest
 
 CONFIG = ROOT / "configs/american_dividend_v1.toml"
+NETWORKS = ROOT / "configs/american_dividend_network_v1.toml"
 
 # In the order of the C++ structs in cpp/fast/apps/dividend_sampling.hpp.
 RANGE = (
@@ -22,6 +23,16 @@ SIZES = {"interest": 1, "yield": 0}
 
 def load(path: Path = CONFIG) -> dict:
     return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def load_networks(path: Path = NETWORKS) -> dict:
+    """The settings for the networks, with their digest, and with those of their dataset."""
+    config = load(path)
+    config["sha256"] = digest(path.read_bytes())
+    for name in ("problems", "dataset_config"):
+        config[f"{name}_settings"] = load(ROOT / config[name])
+        config[f"{name}_sha256"] = digest((ROOT / config[name]).read_bytes())
+    return config
 
 
 def values(name: str, value: object) -> list[object]:

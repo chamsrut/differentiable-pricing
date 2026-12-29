@@ -1,0 +1,17 @@
+format american-dividend-network/1
+name random weights for tests
+dataset random weights for tests
+attempt random weights for tests
+selected_step random weights for tests
+source random weights for tests
+commit random weights for tests
+limits random weights for tests
+form value_of_early_exercise
+widths 6 8
+activation x/sqrt(1+x^2)
+promised 0.05 1.0 0.0027397260273972603 3.0 1.0 0.005 0.08 0.0 0.5 12.0 0.0005 0.03 0.1 3.0 0.7 1.0 0.5 2.0
+trained 0.04 1.25 0.0027397260273972603 3.5 1.2 0.0025 0.1 0.0 0.6 14.0 0.0003 0.035 0.12 0.0 0.8 0.0 0.5 2.0
+number_format float32
+weights_sha256 6c0e1530ccf48417cf1680f5d4215ef8d09210be844b836f5fc33a20ac360223
+test_vectors_sha256 d389460250c695a125c95ec44f3ce94dada15b1a5dd0c7a140ea31904c5fa9aa
+sha256 36b3b021475a83022d32f04f995d7c526338d0c86e0570b49afb332017bc0c3a

@@ -1975,3 +1975,27 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#exact-form),
   [american-dividend-attempts.jsonl](american-dividend-attempts.jsonl), DEC-063, DEC-064, DEC-066
+
+### DEC-068 — The training of task 10C should use second-order steps from the beginning
+
+- **Status:** Proposed. It needs the approval of the project owner, and no attempt starts before that
+- **Context:** The plan that DEC-063 approved says "Adam first, then second-order steps". The
+  training code now exists and has been tried on random problems that belong to no partition. The
+  pricer itself, in C++, gives every error and how it reacts to the network.
+- **Decision:**
+  - **No Adam.** With at most 4,233 weights, a second-order step can use the whole dataset, and it
+    improves on the start curve from the first step on. In a test of the code with 8,000 problems,
+    the price error of the smallest network fell to about 1e-5 of spot in 36 steps.
+  - **Outliers count less** in the goal. Outside the promised range, the formula itself can be wrong,
+    and no network can correct that.
+  - **The control network is fixed**: a memory of 32 numbers and two layers of 38, with 4,207 weights.
+    That is about as many as attempt 3 has, and data, goal, method, and time are the same. So the
+    comparison only shows what the formula is worth.
+  - **MLflow only shows the results.** A script builds its database from the record and the training
+    curves. Nothing on the rented machine needs MLflow.
+- **Consequences:** No range, no limit, and no budget changes. All attempts share their training
+  settings, and `configs/american_dividend_network_v1.toml` must not change once the first one has
+  started.
+- **Authoritative links:**
+  [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#dataset-and-training),
+  DEC-063, DEC-067
