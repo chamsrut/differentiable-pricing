@@ -1899,3 +1899,25 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md),
   [pde-numerical-contract.md](pde-numerical-contract.md), DEC-063
+
+### DEC-065 — Task 10C goes on although the network missed the speed limit for single prices
+
+- **Status:** Active
+- **Context:** DEC-063 wanted single prices at least 3 times as fast as the fastest method that
+  starts from nothing and is at least as accurate. The first speed comparison came before any
+  training. In it, the prototype of the network's pricer was 2.7 times as fast as a classical method
+  that was written and tuned for this comparison. The plan then called for a stop and a decision by
+  the project owner.
+- **Decision:** The project owner decided to go on, before any training and any rental.
+  - The limit of 3 times is not lowered. It counts as missed, and every report of this task says so.
+  - It no longer decides whether the task succeeds. The limit for a whole stock does: at most 80% of
+    the time of every other method that is at least as accurate, with all its preparation. It has to
+    hold for the price alone and with all Greeks. The volatility surface of step 5 needs that job.
+  - The whole stock is measured next, before any training and any rental. If the limit is out of
+    reach there, the network is dropped. Steps 4 and 5 then use the classical method, which needs no
+    training.
+- **Consequences:** The decision was made after the measurement was known, so it is an exception to
+  "never loosen a gate after seeing a result". All other limits of DEC-063 stay as they are.
+- **Authoritative links:**
+  [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#first-speed-comparison),
+  [project-state.md](project-state.md), DEC-063

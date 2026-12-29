@@ -2,12 +2,13 @@
 
 ## Status
 
-`Active`, and waiting for the project owner. The project owner approved the design and the [open
-values](#open-values) before any network was trained (DEC-063). Gate 1 has passed. In the [first
-speed comparison](#first-speed-comparison), the network's pricer was 2.7 times as fast as the best
-classical method for single prices, and the limit is 3 times. By the rules below, the work on the
-network stops until the project owner decides how to go on. No network has been trained, no dataset
-exists, and no machine has been rented for this task.
+`Active`. The project owner approved the design and the [open values](#open-values) before any
+network was trained (DEC-063). Gate 1 has passed. In the [first speed
+comparison](#first-speed-comparison), the network's pricer was 2.7 times as fast as the best
+classical method for single prices, and the limit is 3 times. **That limit was missed.** The project
+owner decided to go on, and to let the speed for a whole stock decide instead (DEC-065). That is
+measured next. No network has been trained, no dataset exists, and no machine has been rented for
+this task.
 
 This is step 3 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -22,8 +23,9 @@ between the strikes of a stock.
 
 - **Go:** a network passes every gate below, including the final set, which nobody has opened
   before.
-- **No-go:** a speed limit is out of reach, the declared attempts run out, or the chosen network
-  fails on the second holdout or on the final set.
+- **No-go:** the speed limit for a whole stock is out of reach, the declared attempts run out, or
+  the chosen network fails on the second holdout or on the final set. Steps 4 and 5 then use the
+  classical method, which needs no training (DEC-065).
 
 Both are valid results, and both are reported.
 
@@ -201,9 +203,11 @@ of the spot. They come from 5,399 of the puts for the classical method, and from
 | Before five or more | 22% | 1.88 µs | 6.50 µs | 3.5 |
 
 - **The limit of 3 times is missed.** Before the tuning, the classical method took about 4.2 times
-  as long as the network's pricer. Both can probably still gain some speed. A network that turns out
-  more accurate than 2.3 millionths would help, because the classical method then has to become more
-  accurate too, and slower.
+  as long as the network's pricer. Both can probably still gain some speed. If the network turns out
+  more accurate than 2.3 millionths, the classical method has to become more accurate as well. More
+  steps of Newton's method do not help there: with three steps in place of two, and twice the
+  points, it took 3.2 times as long as the network's pricer, and its RMSE rose to 3.7. A few
+  contracts cause most of that, because the steps do not converge for them.
 - **The other two limits look reachable.** One price takes well below 3 µs. For a whole stock,
   nothing was measured yet. Suppose that both methods price a few strikes of each expiry and
   interpolate between them. By the times above, the limit of 80% then holds as long as the work that
@@ -275,7 +279,7 @@ Errors in the price, vega, theta, and rho are divided by the spot, as section 3 
 | Value | Setting |
 |---|---|
 | Time for one price without Greeks, on one core | At most 3 µs on average |
-| Speed for single prices | At least 3 times as fast as the fastest method that starts from nothing and is at least as accurate |
+| Speed for single prices | At least 3 times as fast as the fastest method that starts from nothing and is at least as accurate. **Missed before any training, and no longer decides (DEC-065)** |
 | Speed for a whole stock with new rates | At most 80% of the time of every other method that is at least as accurate, with all its preparation |
 | Machine for the speed test | `CPU-TURIN.360V.1440G` at Verda, as in step 2 |
 | Number of attempts | 10 |
@@ -301,9 +305,12 @@ Where the values come from:
   up to 2e-5 inside the range (DEC-064).
 - **3 µs** is the target of the roadmap.
 - **Three times as fast** is a clear advantage. If the network cannot reach it, the classical method
-  is the better choice, because it needs no training.
+  is the better choice, because it needs no training. That was the reasoning before the measurement.
+  The network's pricer then reached 2.7 times. The project owner kept the limit, counts it as
+  missed, and decided that the next one decides (DEC-065).
 - **80% of the time** for a whole stock only says that the network has to win. A classical method
-  can share its work between strikes there, so the advantage is smaller.
+  can share its work between strikes there, so the advantage is smaller. The volatility surface of
+  step 5 needs this job.
 
 **Which contracts count.** Every limit holds for the promised range, and `validation`, both
 holdouts, and `final` contain nothing else. `stress` lies in the margin around it and in the gap.
@@ -344,8 +351,8 @@ An attempt is one training run, or one weight edit together with its comparison.
 | 7–10 | Reserve | | The reason is recorded before the run |
 
 - **Speed comes first.** The time of the pricer does not depend on the values of its weights. So it
-  is compared with all rivals before anything is trained and before any machine is rented. If a
-  speed limit is out of reach, the work stops, and the project owner decides how to go on.
+  is compared with all rivals before anything is trained and before any machine is rented. If the
+  speed limit for a whole stock is out of reach, the network is dropped (DEC-065).
 - **Record.** As in step 2, an append-only file in Git records when each attempt starts and ends,
   with its configuration, seed, commit, training rows, and result. MLflow shows the training curves
   beside it. If the two disagree, the file in Git counts. MLflow is installed separately, because
@@ -436,8 +443,9 @@ Calls take the same time in every method that uses the formula, because all of t
    step 2. The loader refuses a file that was changed. On 2,000 random contracts, every exact Greek
    agrees with shifted inputs, with an RMSE of at most a tenth of its limit.
 4. **Accuracy.** On `validation`, the pricer meets every error limit, for puts and for calls.
-5. **Speed.** It meets the three speed limits. The two comparisons also have to hold with all
-   Greeks.
+5. **Speed.** It meets the limit for the time of one price and the one for a whole stock. The latter
+   also has to hold with all Greeks. The report shows the comparison for single prices too, and says
+   that its limit was missed (DEC-065).
 6. **Shape.** It has no material shape violation, also at the switches.
 7. **Second holdout.** On `holdout_2`, opened once after gates 4 to 6 have passed, the chosen
    network meets every error limit.
@@ -502,7 +510,8 @@ session, as described in [../../agent-system.md](../../agent-system.md).
 ## Stop conditions
 
 - Gate 1 or gate 2 fails, and the cause cannot be found.
-- A speed limit is out of reach before any training.
+- The speed limit for a whole stock is out of reach before any training. The network is then
+  dropped, and steps 4 and 5 use the classical method (DEC-065).
 - The rented machines would cost more than €15 before VAT.
 - A locked file would have to change.
 - The declared attempts are used up.
@@ -510,4 +519,5 @@ session, as described in [../../agent-system.md](../../agent-system.md).
 
 ## Next step
 
-The project owner decides how to go on after the [first speed comparison](#first-speed-comparison).
+The speed for a whole stock, in the cloud session, before any training or rental: puts and calls,
+the price alone and with all Greeks.

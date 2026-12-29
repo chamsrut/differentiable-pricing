@@ -235,8 +235,7 @@ authoritative for them.
 
 ## Exact next task
 
-**Step 3, cash dividends: the project owner decides how to go on after the first speed
-comparison.**
+**Step 3, cash dividends: measure the speed for a whole stock, before any training.**
 [Task 10C](tasks/active/task-10c-cash-dividends.md) has the plan, and the project owner approved its
 settings (DEC-063). The solver for the training prices of puts is done
 (`cpp/fast/src/dividend_put.cpp`), and gate 1 passed: on 4,000 prices, the PDE differs from it by an
@@ -245,13 +244,16 @@ result. All five Greeks of the pricer are exact derivatives of its own price.
 
 **The first speed comparison missed one limit.** For single prices, the network's pricer was 2.7
 times as fast as the best classical method, a new one that was written for this comparison. The
-limit is 3 times. The plan says that the work then stops before any training. It has the
-[numbers](tasks/active/task-10c-cash-dividends.md#first-speed-comparison). Both pricers are still
-prototypes outside the repository.
+limit is 3 times. The plan has the
+[numbers](tasks/active/task-10c-cash-dividends.md#first-speed-comparison). The project owner decided
+to go on (DEC-065): this limit counts as missed, and the speed for a whole stock decides instead.
+There the network's pricer may take at most 80% of the time of every other method, with all
+preparation. If it takes longer, the network is dropped, and steps 4 and 5 use the new classical
+method. Both pricers are still prototypes outside the repository.
 
-**After the decision**, the pricer in C++ and gate 2 come next, in the cloud session. The plan also
-settles the condition of DEC-062: how the pricer passes from the network to another method without a
-jump, and how a test looks at both sides of every switch.
+**After that**, the pricer in C++ and gate 2 come next, in the cloud session. The plan also settles
+the condition of DEC-062: how the pricer passes from the network to another method without a jump,
+and how a test looks at both sides of every switch.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes
