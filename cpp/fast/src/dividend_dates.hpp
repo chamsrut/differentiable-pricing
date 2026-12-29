@@ -1,9 +1,11 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <stdexcept>
 
 #include "dp/finite_difference_pde.hpp"
 #include "numbers.hpp"
@@ -21,6 +23,21 @@ struct ExpiryTerms {
     double maturity;
     std::span<const dp::CashDividend> dividends;  // sorted, and paid before expiry
 };
+// Returns the terms, or throws if the formulas do not hold for them. This is no promise about how
+// accurate a price is.
+[[nodiscard]] inline const ExpiryTerms& checked(const ExpiryTerms& terms) {
+    bool valid = terms.rate > 0.0 && terms.borrow >= 0.0 && terms.borrow < terms.rate &&
+                 std::isfinite(terms.rate) && std::isfinite(terms.maturity);
+    double before = 0.0;
+    for (const dp::CashDividend& dividend : terms.dividends) {
+        valid &= dividend.ex_time > before && dividend.amount > 0.0;
+        before = dividend.ex_time;
+    }
+    if (!valid || !(terms.maturity > before) || terms.dividends.size() > most_dividends) {
+        throw std::invalid_argument("no formula for this rate, borrow cost, date, or dividend");
+    }
+    return terms;
+}
 
 // --- Groups of dividends -------------------------------------------------------------------------
 //

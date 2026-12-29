@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,9 @@ using Weights = dp::fast::DividendWeights<32>;
 // --- European puts -------------------------------------------------------------------------------
 
 [[nodiscard]] double normal_cdf(const double x) { return 0.5 * std::erfc(-x / std::sqrt(2.0)); }
+[[nodiscard]] double normal_pdf(const double x) {
+    return std::exp(-0.5 * x * x) / std::sqrt(2.0 * std::acos(-1.0));
+}
 
 // A European put on a stock that is worth `stock` right after the dividend before `next`. A stock
 // that is worth less than a dividend falls to zero, or below zero.
@@ -54,9 +58,8 @@ using Weights = dp::fast::DividendWeights<32>;
         const double z = widest * rule.nodes[k];
         const double after =
             forward * std::exp(deviation * (z - 0.5 * deviation)) - problem.dividends[next].amount;
-        const double density = std::exp(-0.5 * z * z) / std::sqrt(2.0 * std::acos(-1.0));
         value +=
-            widest * rule.weights[k] * density *
+            widest * rule.weights[k] * normal_pdf(z) *
             european(problem, next + 1U, below_zero ? after : std::max(after, 0.0), below_zero);
     }
     return discount * value;
@@ -82,6 +85,61 @@ void european_puts_match_direct_integration() {
             const double without = european(problem, 0, spot, false) / spot;
             expect_near(dp::fast::below_zero<false>(terms, put.option().volatility, 1.0 / spot),
                         with - without, 1e-6, name + ", what is below zero");
+        }
+    }
+}
+
+// The same with as many dividends as the pricer allows, step by step from expiry back to today.
+// Each step adds up the values at evenly spaced prices of the stock, which is very accurate for
+// smooth functions. A stock that falls below a dividend does not matter here.
+[[nodiscard]] double european_step_by_step(const DividendProblem& problem, const double spot) {
+    const double spacing = 0.2 * problem.volatility * std::sqrt(first_date(problem));
+    const int each_side =
+        static_cast<int>(9.0 * problem.volatility * std::sqrt(problem.maturity) / spacing) + 1;
+    std::vector<double> values;  // right before the ex-date that was handled last
+    // What the put is worth at `stock`, right after the dividend before `next`.
+    const auto after = [&](const std::size_t next, const double stock) {
+        const bool last = next == problem.dividends.size();
+        const double from = next > 0U ? problem.dividends[next - 1U].ex_time : 0.0;
+        const double time = (last ? problem.maturity : problem.dividends[next].ex_time) - from;
+        const double drift = (problem.rate - problem.yield) * time;
+        const double deviation = problem.volatility * std::sqrt(time);
+        if (stock <= 0.0) {
+            return 1.0;
+        }
+        if (last) {
+            return european(problem, next, stock, true);
+        }
+        double sum = 0.0;
+        for (int k = -each_side; k <= each_side; ++k) {
+            const double z = (spacing * k - std::log(stock) - drift) / deviation + 0.5 * deviation;
+            sum += values[static_cast<std::size_t>(k + each_side)] * normal_pdf(z);
+        }
+        return std::exp(-problem.rate * time) * sum * spacing / deviation;
+    };
+    for (std::size_t next = problem.dividends.size(); next > 0U; --next) {
+        std::vector<double> before;
+        for (int k = -each_side; k <= each_side; ++k) {
+            before.push_back(
+                after(next, std::exp(spacing * k) - problem.dividends[next - 1U].amount));
+        }
+        values = before;
+    }
+    return after(0, spot);
+}
+void european_puts_with_many_dividends() {
+    for (const double volatility : {0.1, 0.35}) {
+        DividendProblem problem{0.06, 0.02, volatility, 3.0, {}};
+        for (std::size_t j = 0; j < dp::fast::most_dividends; ++j) {
+            const auto place = static_cast<double>(j);
+            problem.dividends.push_back({0.2 * place + 0.15, 0.003 + 0.002 * std::sin(place)});
+        }
+        const ExpiryTerms terms = terms_of(problem);
+        for (const double spot : {0.8, 1.0, 1.25}) {
+            const SinglePut<false> put(terms, spot, 1.0, volatility);
+            expect_near(
+                put.european().value, european_step_by_step(problem, spot) / spot, 5e-7,
+                "volatility " + std::to_string(volatility) + ", spot " + std::to_string(spot));
         }
     }
 }
@@ -146,6 +204,38 @@ void prices_match_the_solver() {
     expect_near(near_boundary.largest(), 0.0, 1e-5, "largest error near the boundary");
 }
 
+// Contracts for which the formula once was off by much more than for random ones.
+void prices_of_hard_contracts() {
+    const auto compare = [](const DividendProblem& problem, const double spot,
+                            const std::string& name) {
+        const DividendPut solution(problem, dp::fast::dividend_put_labels);
+        expect_near(price_with_exact_boundary(problem, solution, spot) / spot,
+                    solution.at(spot).price / spot, 1e-5, name);
+    };
+    // Far below the boundary right before the ex-date, a small borrow cost decides whether exercise
+    // still pays. Very volatile stocks get there.
+    for (const double share : {0.0, 1e-12, 1e-6, 1e-4, 1e-2, 0.03, 0.1, 0.2, 0.3, 0.5}) {
+        const std::string name = "borrow cost of " + std::to_string(share) + " times the rate";
+        for (const double spot : {0.712, 0.9, 1.2}) {
+            compare({0.08, 0.08 * share, 1.0, 1.0007, {{1.0, 0.03}}}, spot, name);
+            compare({0.08, 0.08 * share, 1.0, 1.1, {{0.95, 0.03}}}, spot, name);
+        }
+        compare({0.005,
+                 0.005 * share,
+                 0.707,
+                 2.0007,
+                 {{0.0007, 0.0035}, {1.0007, 0.0035}, {2.0, 0.0035}}},
+                0.504, name);
+    }
+    // Two dividends within a day.
+    for (const double between : {1e-9, 1e-4, 1.0 / 365.0}) {
+        for (const double spot : {0.6, 0.9, 1.2}) {
+            compare({0.005, 0.001, 0.9, 1.05, {{0.9, 0.01}, {0.9 + between, 0.01}}}, spot,
+                    std::to_string(365.0 * between) + " days between two dividends");
+        }
+    }
+}
+
 // --- With made-up weights ------------------------------------------------------------------------
 
 template <bool greeks>
@@ -184,6 +274,102 @@ void any_weights_give_a_price() {
         }
         expect_near(differences.largest(), 0.0, 5e-7, "the price alone and with all Greeks");
     }
+}
+
+// The same for two dividends with almost the same ex-date.
+void close_dates_give_a_price() {
+    const DividendRequest request = random_problems(4);
+    const Weights weights(random_weights<32>(0.02, 3));
+    int tested = 0;
+    for (const double between : {1e-12, 1e-9, 1e-7, 1e-5, 1e-3}) {
+        for (std::uint64_t row = 0; row < 1500; ++row) {
+            auto [problem, spots, stratum] = sample_row(request, row);
+            const std::size_t count = problem.dividends.size();
+            if (count == 0U || count == dp::fast::most_dividends) {
+                continue;
+            }
+            // Splits one dividend into two halves.
+            const std::size_t split = row % count;
+            CashDividend half = problem.dividends[split];
+            half.amount *= 0.5;
+            problem.dividends[split] = half;
+            half.ex_time += between;
+            const auto place = static_cast<std::ptrdiff_t>(split + 1U);
+            problem.dividends.insert(problem.dividends.begin() + place, half);
+            if (half.ex_time >=
+                (split + 1U < count ? problem.dividends[split + 2U].ex_time : problem.maturity)) {
+                continue;
+            }
+            ++tested;
+            const AllGreeks all = priced<true>(weights, problem, spots[0]).quote();
+            for (const double number :
+                 {all.price, all.delta, all.gamma, all.vega, all.theta, all.rho}) {
+                expect_true(std::isfinite(number), "row " + std::to_string(row) + ", " +
+                                                       std::to_string(between) + " years between");
+            }
+        }
+    }
+    expect_true(tested > 5000, "enough pairs of dividends");
+}
+
+// Without a borrow cost, the pricer has formulas of its own. The price does not depend on them.
+void a_tiny_borrow_cost_changes_nothing() {
+    const DividendRequest request = random_problems(4);
+    for (const double size : {0.0, 0.02}) {
+        const Weights weights(random_weights<32>(size, 3));
+        Errors differences;
+        for (std::uint64_t row = 0; row < 3000; ++row) {
+            auto [problem, spots, stratum] = sample_row(request, row);
+            const auto held = [&](const double cost) {
+                problem.yield = cost * problem.rate;
+                const SinglePut<false> put = priced<false>(weights, problem, spots[0]);
+                return put.exercised() ? 1.0 / spots[0] - 1.0 : put.held().value;
+            };
+            const double without = held(0.0);
+            differences.add(held(1e-12) - without);
+            differences.add(held(1e-6) - without);
+        }
+        expect_near(differences.rmse(), 0.0, 5e-7, "a tiny borrow cost, RMSE");
+        expect_near(differences.largest(), 0.0, 1e-5, "a tiny borrow cost, largest difference");
+    }
+}
+
+void impossible_contracts_are_refused() {
+    const auto price_of = [](const DividendProblem& problem, const double spot,
+                             const double strike) {
+        static_cast<void>(SinglePut<false>(terms_of(problem), spot, strike, problem.volatility));
+    };
+    const auto refused = [&](const DividendProblem& problem, const double spot, const double strike,
+                             const std::string& name) {
+        expect_throws<std::invalid_argument>([&] { price_of(problem, spot, strike); }, name);
+    };
+    const auto with_dividends = [](const std::size_t count) {
+        DividendProblem problem{0.05, 0.01, 0.3, 3.0, {}};
+        for (std::size_t j = 1; j <= count; ++j) {
+            problem.dividends.push_back({0.1 * static_cast<double>(j), 0.002});
+        }
+        return problem;
+    };
+    price_of(with_dividends(14), 1.0, 1.0);
+    for (const std::size_t count : {15U, 16U, 17U, 40U}) {
+        refused(with_dividends(count), 1.0, 1.0, std::to_string(count) + " dividends");
+    }
+    const DividendProblem good = with_dividends(2);
+    const double nothing = std::nan("");
+    for (const double bad : {0.0, -1.0, nothing}) {
+        const std::string name = std::to_string(bad);
+        refused(good, bad, 1.0, "spot " + name);
+        refused(good, 1.0, bad, "strike " + name);
+        refused({0.05, 0.01, bad, 3.0, good.dividends}, 1.0, 1.0, "volatility " + name);
+        refused({bad, 0.0, 0.3, 3.0, good.dividends}, 1.0, 1.0, "rate " + name);
+        refused({0.05, 0.01, 0.3, bad, {}}, 1.0, 1.0, "maturity " + name);
+        refused({0.05, 0.01, 0.3, 3.0, {{0.1, bad}}}, 1.0, 1.0, "dividend " + name);
+        refused({0.05, 0.01, 0.3, 3.0, {{bad, 0.002}}}, 1.0, 1.0, "ex-date " + name);
+    }
+    refused({0.05, 0.05, 0.3, 3.0, {}}, 1.0, 1.0, "a borrow cost as high as the rate");
+    refused({0.05, -0.01, 0.3, 3.0, {}}, 1.0, 1.0, "a negative borrow cost");
+    refused({0.05, 0.01, 0.3, 3.0, {{3.0, 0.002}}}, 1.0, 1.0, "a dividend at expiry");
+    refused({0.05, 0.01, 0.3, 3.0, {{0.2, 0.002}, {0.1, 0.002}}}, 1.0, 1.0, "dates out of order");
 }
 
 // Along a line, a jump changes some fourth difference by three times its size. A smooth function
@@ -251,14 +437,61 @@ void prices_have_no_jumps() {
             ++kinks;
             continue;
         }
+        // Periods with much interest get more points, so the rate has a switch of its own.
         expect_near(largest_jump([&](const int step) {
                         DividendProblem moved = problem;
                         moved.rate *= 1.0 + 0.001 * step;
                         return held(moved, spot);
                     }),
-                    0.0, 1e-6, name + "rate");
+                    0.0, 3e-6, name + "rate");
     }
     expect_true(kinks < 60, "few problems are left out");
+}
+
+// While the spot or the volatility changes, a jump is only possible where the pricer starts to
+// decide something else. This finds all these places along long lines.
+void prices_do_not_jump_where_the_pricer_switches() {
+    const DividendRequest request = random_problems(4);
+    const Weights weights(random_weights<32>(0.02, 3));
+    Errors jumps;
+    for (std::uint64_t row = 0; row < 6000; ++row) {
+        const DividendSample sample = sample_row(request, row);
+        const DividendProblem& problem = sample.problem;
+        const auto search = [&](const Range& line, const auto& put_at) {
+            constexpr int steps = 50;
+            double from = line.low;
+            auto choices = put_at(from).choices();
+            for (int step = 1; step <= steps; ++step) {
+                const double to = line.low + (line.high - line.low) * step / steps;
+                const auto new_choices = put_at(to).choices();
+                if (new_choices != choices && !new_choices.exercised && !choices.exercised) {
+                    double before = from;
+                    double behind = to;
+                    while (behind - before > 1e-9) {
+                        const double middle = 0.5 * (before + behind);
+                        (put_at(middle).choices() == choices ? before : behind) = middle;
+                    }
+                    jumps.add(put_at(behind).held().value - put_at(before).held().value);
+                }
+                from = to;
+                choices = new_choices;
+            }
+        };
+        search(allowed_spots(request.range, problem), [&](const double log_spot) {
+            return priced<false>(weights, problem, std::exp(log_spot));
+        });
+        const double highest = std::min(1.0, 1.0 / std::sqrt(problem.maturity));
+        DividendProblem moved = problem;
+        search(
+            {std::max(0.05, 0.6 * problem.volatility), std::min(highest, 1.4 * problem.volatility)},
+            [&](const double volatility) {
+                moved.volatility = volatility;
+                return priced<false>(weights, moved, sample.spots[0]);
+            });
+    }
+    expect_true(jumps.count() > 9000U, "enough switches");
+    expect_near(jumps.rmse(), 0.0, 2e-8, "jumps, RMSE");
+    expect_near(jumps.largest(), 0.0, 5e-7, "largest jump");
 }
 
 // At today's boundary, a put is worth what exercise pays, whatever the weights are. From some
@@ -315,10 +548,19 @@ template <class Function>
     });
 }
 
+// How the Greeks are judged: in units of the spot, gamma for a change of 1%, theta for a day, and
+// rho for a percentage point.
+constexpr std::array<const char*, 5> greek_names{"delta", "gamma", "vega", "theta", "rho"};
+[[nodiscard]] std::array<double, 5> in_units(const AllGreeks& all, const double spot) {
+    return {all.delta, 0.01 * spot * all.gamma, all.vega / spot, all.theta / (365.0 * spot),
+            0.01 * all.rho / spot};
+}
+
+// The Greeks away from today's boundary. Near it, a shift may cross it, and theta leaves a small
+// part out.
 void greeks_match_shifted_inputs() {
     const DividendRequest request = random_problems(1'000'000);  // no corners
     const Weights weights(random_weights<32>(0.02, 1));
-    constexpr std::array<const char*, 5> names{"delta", "gamma", "vega", "theta", "rho"};
     // About a tenth of what the pricer itself may be off. Theta assumes that the boundary stays
     // where it is from one day to the next. Made-up weights move it, so theta may be off by more.
     constexpr std::array<double, 5> allowed{1e-5, 3e-5, 2e-5, 1e-6, 1e-6};
@@ -330,9 +572,9 @@ void greeks_match_shifted_inputs() {
         const double deviation = problem.volatility * std::sqrt(problem.maturity);
         const double move = std::min(0.02, 0.1 * deviation);
         const SinglePut<true> put = priced<true>(weights, problem, spot);
-        // Near today's boundary, a shift may cross it, and theta leaves a small part out.
-        if (put.exercise_pays() &&
-            static_cast<double>(put.boundary_today().value) > -(0.25 * deviation + 2.2 * move)) {
+        if (has_kink_nearby(problem) ||
+            (put.exercise_pays() &&
+             static_cast<double>(put.boundary_today().value) > -(0.25 * deviation + 2.2 * move))) {
             continue;
         }
         ++puts;
@@ -347,15 +589,12 @@ void greeks_match_shifted_inputs() {
             });
         };
         const Estimate delta = slope(move, by_spot);
-        const double here = by_spot(0.0);
-        const Estimate second = best(2.0 * move, [&](const double h) {
-            return (16.0 * (by_spot(h) + by_spot(-h)) - (by_spot(2.0 * h) + by_spot(-2.0 * h)) -
-                    30.0 * here) /
-                   (12.0 * h * h);
+        // From the change of delta, because the prices are rounded.
+        const Estimate gamma = slope(move, [&](const double h) {
+            return priced<true>(weights, problem, spot * std::exp(h)).quote().delta;
         });
         const std::array<Estimate, 5> shifted{
-            delta,
-            Estimate{0.01 * (second.value - delta.value), 0.01 * (second.doubt + delta.doubt)},
+            delta, gamma,
             by(0.04 * problem.volatility,
                [](DividendProblem& p, const double h) { p.volatility += h; }),
             by(0.1 * first_date(problem),
@@ -366,21 +605,118 @@ void greeks_match_shifted_inputs() {
                    }
                }),
             by(0.04 * problem.rate, [](DividendProblem& p, const double h) { p.rate += h; })};
-        const AllGreeks own = put.quote();
-        const std::array<double, 5> exact{own.delta, 0.01 * spot * own.gamma, own.vega / spot,
-                                          own.theta / spot, own.rho / spot};
-        constexpr std::array<double, 5> units{1.0, 1.0, 1.0, 1.0 / 365.0, 0.01};
-        for (std::size_t k = 0; k < names.size(); ++k) {
+        const std::array<double, 5> exact = in_units(put.quote(), spot);
+        constexpr std::array<double, 5> units{1.0, 0.01, 1.0, 1.0 / 365.0, 0.01};
+        for (std::size_t k = 0; k < units.size(); ++k) {
             if (units[k] * shifted[k].doubt < allowed[k]) {
-                errors[k].add(units[k] * (exact[k] - shifted[k].value));
+                errors[k].add(exact[k] - units[k] * shifted[k].value);
             }
         }
     }
-    for (std::size_t k = 0; k < names.size(); ++k) {
+    for (std::size_t k = 0; k < greek_names.size(); ++k) {
         // The rest are puts where the estimates depend on the shift, because one of them crosses a
-        // kink. A few more kinks are too close to notice.
-        expect_true(errors[k].count() > static_cast<std::size_t>(0.98 * puts), names[k]);
-        expect_near(errors[k].most_of(0.99), 0.0, allowed[k], names[k]);
+        // kink.
+        expect_true(errors[k].count() > static_cast<std::size_t>(0.98 * puts), greek_names[k]);
+        expect_near(errors[k].most_of(0.99), 0.0, allowed[k], greek_names[k]);
+        expect_near(errors[k].rmse(), 0.0, allowed[k], greek_names[k]);
+        // In a few cases, the slope of the price is off, and not the Greek. The points of the
+        // integrals move with the inputs, and so does the small error of the price.
+        expect_near(errors[k].largest(), 0.0, 30.0 * allowed[k], greek_names[k]);
+    }
+}
+
+// Near today's boundary, a price is what `held` returns, less a share of what `held` gets wrong at
+// the boundary. This is the same in double precision, for a put that is worth holding.
+struct PlainPrice {
+    PlainPrice(const Weights& weights, const DividendProblem& problem_, const double spot)
+        : problem(problem_), put(priced<false>(weights, problem, spot)) {
+        distance = -static_cast<double>(put.boundary_today());
+        // A little above the boundary, because the put is exercised below it.
+        const double boundary = spot * std::exp(1e-7 - distance);
+        const double held_there = priced<false>(weights, problem, boundary).held().value;
+        error = (boundary * held_there - (1.0 - boundary)) / spot;
+        value = put.held().value - correction(problem.maturity);
+    }
+    // With the error and the boundary as they are.
+    [[nodiscard]] double correction(const double maturity) const {
+        const double h = distance / (0.25 * problem.volatility * std::sqrt(maturity));
+        return error * std::pow(1.0 - h, 3) * (1.0 + 3.0 * h + 6.0 * h * h);
+    }
+
+    DividendProblem problem;
+    SinglePut<false> put;
+    double distance;  // from the boundary, in ln(spot)
+    double error;     // there, in units of the spot
+    double value;     // in units of the spot
+};
+
+void greeks_match_where_the_known_error_fades() {
+    const DividendRequest request = random_problems(1'000'000);  // no corners
+    // Rounding errors of the prices matter more here, because the shifts are smaller.
+    constexpr std::array<double, 5> allowed{1e-4, 4e-4, 4e-4, 1e-9, 2e-5};
+    for (const double size : {0.0, 0.02}) {
+        const Weights weights(random_weights<32>(size, 3));
+        std::array<Errors, 5> errors;
+        std::array<Errors, 5> corrections_;
+        for (std::uint64_t row = 0; row < 3000; ++row) {
+            const auto [problem, spots, stratum] = sample_row(request, row);
+            const double deviation = problem.volatility * std::sqrt(problem.maturity);
+            const SinglePut<false> somewhere = priced<false>(weights, problem, spots[0]);
+            if (!somewhere.exercise_pays() || deviation < 0.1 || has_kink_nearby(problem)) {
+                continue;
+            }
+            const double reach = 0.25 * deviation;
+            const double spot =
+                spots[0] * std::exp(static_cast<double>(somewhere.boundary_today()) + 0.35 * reach);
+            const SinglePut<true> put = priced<true>(weights, problem, spot);
+            const AllGreeks all = put.quote();
+            if (all.gamma == 0.0) {
+                continue;  // Exercise pays more than what the formula finds for waiting.
+            }
+            const PlainPrice plain(weights, problem, spot);
+            expect_near(all.price / spot, plain.value, 1e-6, "row " + std::to_string(row));
+
+            const auto by = [&](const double shift, const auto& change) {
+                return slope(shift, [&](const double h) {
+                    DividendProblem moved = problem;
+                    change(moved, h);
+                    return PlainPrice(weights, moved, spot).value;
+                });
+            };
+            const Estimate delta = slope(0.1 * reach, [&](const double h) {
+                const double at = spot * std::exp(h);
+                return PlainPrice(weights, problem, at).value * at / spot;
+            });
+            const Estimate gamma = slope(0.1 * reach, [&](const double h) {
+                return priced<true>(weights, problem, spot * std::exp(h)).quote().delta;
+            });
+            const Estimate vega = by(0.01 * problem.volatility,
+                                     [](DividendProblem& p, const double h) { p.volatility += h; });
+            const Estimate rho =
+                by(0.01 * problem.rate, [](DividendProblem& p, const double h) { p.rate += h; });
+            const std::array<double, 5> uncorrected = in_units(
+                quote_of<true>(terms_of(problem), spot, problem.volatility, put.held()), spot);
+            const double day = 1.0 / 365.0;
+            const double later = 1e-4 * problem.maturity;
+            const double theta = uncorrected[3] - day *
+                                                      (plain.correction(problem.maturity - later) -
+                                                       plain.correction(problem.maturity + later)) /
+                                                      (2.0 * later);
+            const std::array<double, 5> expected{delta.value, 0.01 * gamma.value, vega.value, theta,
+                                                 0.01 * rho.value};
+            const std::array<double, 5> exact = in_units(all, spot);
+            for (std::size_t k = 0; k < exact.size(); ++k) {
+                errors[k].add(exact[k] - expected[k]);
+                corrections_[k].add(exact[k] - uncorrected[k]);
+            }
+        }
+        expect_true(errors[0].count() > 400U, "enough puts near the boundary");
+        for (std::size_t k = 0; k < greek_names.size(); ++k) {
+            const std::string name = greek_names[k];
+            expect_near(errors[k].most_of(0.9), 0.0, allowed[k], name + " near the boundary");
+            expect_true(corrections_[k].most_of(0.5) > 10.0 * allowed[k],
+                        name + ": the correction matters");
+        }
     }
 }
 
@@ -389,10 +725,18 @@ void greeks_match_shifted_inputs() {
 int main() {
     return run_tests({
         {"european_puts_match_direct_integration", european_puts_match_direct_integration},
+        {"european_puts_with_many_dividends", european_puts_with_many_dividends},
         {"prices_match_the_solver", prices_match_the_solver},
+        {"prices_of_hard_contracts", prices_of_hard_contracts},
         {"any_weights_give_a_price", any_weights_give_a_price},
+        {"close_dates_give_a_price", close_dates_give_a_price},
+        {"a_tiny_borrow_cost_changes_nothing", a_tiny_borrow_cost_changes_nothing},
+        {"impossible_contracts_are_refused", impossible_contracts_are_refused},
         {"prices_have_no_jumps", prices_have_no_jumps},
+        {"prices_do_not_jump_where_the_pricer_switches",
+         prices_do_not_jump_where_the_pricer_switches},
         {"the_known_error_fades", the_known_error_fades},
         {"greeks_match_shifted_inputs", greeks_match_shifted_inputs},
+        {"greeks_match_where_the_known_error_fades", greeks_match_where_the_known_error_fades},
     });
 }

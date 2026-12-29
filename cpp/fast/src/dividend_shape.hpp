@@ -155,6 +155,21 @@ alignas(64) inline constexpr std::array<std::array<float, 32>, 4> place_cubics{{
            share_of_b * minimum(b + straight, Wide{});
 }
 
+// With a borrow cost, the place where the start curve has come down by `depth`, in units of the
+// deviation. That is where -b - zeta / tilt equals depth * (1 + zeta). One step of Newton's method
+// is enough. If the place it finds is too high, hardly any time is left from there on.
+[[nodiscard]] inline Wide where_down(const Wide tilt, const Wide depth) {
+    const Wide both = 1.0F + tilt * depth;
+    const Wide close = quick_logarithm(maximum(0.3F * tilt * reciprocal(both), all<Wide>(5e-5)));
+    const Wide p = minimum(place_of(close), roughly_where(-depth));
+    const auto [b, slope, curvature] = at(p);
+    const Wide rise = safe_exponential(p - share_of_b * b) * zeta_scale;
+    const Wide value = tilt * (b + depth) + both * (rise - zeta_scale);
+    const Wide steepness = tilt * slope + both * rise * (1.0F - share_of_b * slope);
+    const Wide step = value * reciprocal(maximum(steepness, all<Wide>(1e-12)));
+    return p - minimum(maximum(step, all<Wide>(-0.5)), all<Wide>(0.5));
+}
+
 // The curve at the beginning of a period. Far below the boundary p - 0.6 b is almost zero, so the
 // width of a period is a little larger than that.
 inline constexpr float least_width = 0.05F;

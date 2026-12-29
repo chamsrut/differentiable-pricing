@@ -1,9 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <span>
+#include <stdexcept>
 #include <tuple>
 #include <type_traits>
 
@@ -129,6 +131,10 @@ struct DividendWeights {
     // numbers of the option first; the direct way from the numbers of the period to its terms; and
     // the way from the hidden units to the terms, without constants.
     explicit DividendWeights(std::span<const double> file) {
+        const auto is_number = [](const double x) { return std::isfinite(static_cast<float>(x)); };
+        if (file.size() != count || !std::all_of(file.begin(), file.end(), is_number)) {
+            throw std::invalid_argument("not the weights of this network");
+        }
         const auto take_layer = [&](const std::size_t from, const std::size_t to,
                                     const auto& weight, const auto& constant) {
             for (std::size_t output = 0; output < to; ++output) {

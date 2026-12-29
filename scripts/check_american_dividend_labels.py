@@ -18,7 +18,7 @@ import math
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 
 from american_dividend_config import CONFIG, load, request
@@ -33,6 +33,18 @@ GREEKS = ("price", "delta", "gamma", "vega", "theta", "rho")
 # divided by the spot.
 SCALES = {"price": 1.0, "delta": 1.0, "gamma": 1.0, "vega": 1.0, "theta": 1 / 365, "rho": 0.01}
 PER_SPOT = {"price", "vega", "theta", "rho"}
+
+PRICES = (
+    "puts: labels with PDE",
+    "puts: PDE with the grid before",
+    "calls: PDE with the grid before",
+)
+CHANGES = ("puts: changes of labels with PDE", "calls: changes of PDE with the grid before")
+CHECKS = {
+    "labels with reference, price",
+    *(f"{pair}, {error}" for pair in PRICES for error in ("price", "largest")),
+    *(f"{pair}, {greek}" for pair in CHANGES for greek in GREEKS[1:]),
+}
 
 Row = dict
 Values = Callable[[Row], list[float]]
@@ -109,19 +121,12 @@ def judge(found: dict[str, dict[str, dict[str, float]]], limits: dict) -> dict[s
             limits["reference_price"],
         )
     }
-    for name in (
-        "puts: labels with PDE",
-        "puts: PDE with the grid before",
-        "calls: PDE with the grid before",
-    ):
+    for name in PRICES:
         error = found[name]["price"]
         checks[f"{name}, price"] = (error["rmse"], limits["pde_price"])
         checks[f"{name}, largest"] = (error["largest"], limits["pde_price_largest"])
     for name in GREEKS[1:]:
-        for pair in (
-            "puts: changes of labels with PDE",
-            "calls: changes of PDE with the grid before",
-        ):
+        for pair in CHANGES:
             checks[f"{pair}, {name}"] = (found[pair][name]["rmse"], limits[name])
     return {
         name: {"error": error, "limit": limit, "passed": error <= limit}
@@ -129,15 +134,18 @@ def judge(found: dict[str, dict[str, dict[str, float]]], limits: dict) -> dict[s
     }
 
 
-def record(report: Path, path: Path = RECORD, gate: int = 1) -> None:
-    """Adds a finished report of a gate to the record, once."""
+def record(report: Path, gate: int, checks: Collection[str], path: Path = RECORD) -> None:
+    """Adds a finished report of a gate with these checks to the record, once."""
     from differentiable_pricing.ml.american_network_record import add_entry
 
     content = report.read_bytes()
     found = json.loads(content)
-    passed = all(check["passed"] for check in found["checks"].values())
+    if found.get("gate") != gate or set(found["checks"]) != set(checks):
+        raise ValueError(f"{report} is not a finished report of gate {gate}")
+    passed = all(check["passed"] is True for check in found["checks"].values())
     key = {"gate": gate, "report_sha256": digest(content)}
-    add_entry(path, "gate", {"gate": gate, "passed": passed, **key, **found}, once=key)
+    entry = {"gate": gate, "passed": passed, **key}
+    add_entry(path, "gate", {**entry, **found, **entry}, once=key)
 
 
 def main() -> None:
@@ -145,7 +153,7 @@ def main() -> None:
     parser.add_argument("--record", type=Path, metavar="REPORT")
     report_to_record = parser.parse_args().record
     if report_to_record is not None:
-        record(report_to_record)
+        record(report_to_record, 1, CHECKS)
         return
     if git("status", "--porcelain"):
         sys.exit("commit your changes first, so that the results belong to a commit")
@@ -190,6 +198,7 @@ def main() -> None:
     checks = judge(found, config["label_limits"])
     corners = [row for row in rows if row["stratum"] == "corner"]
     report = {
+        "gate": 1,
         **made_by,
         "prices": len(rows),
         "checks": checks,

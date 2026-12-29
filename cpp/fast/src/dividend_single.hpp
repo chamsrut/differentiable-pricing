@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 
 #include "dividend_european.hpp"
 #include "dividend_first_period.hpp"
@@ -39,6 +40,7 @@ struct SingleCorrections {
     Wide gaps_by_date{};
 };
 
+// One put. It does not copy the dividends of `terms`, so they have to stay in memory.
 template <bool greeks>
 class SinglePut {
    public:
@@ -50,7 +52,7 @@ class SinglePut {
 
     SinglePut(const ExpiryTerms& terms, const double spot, const double strike,
               const double volatility)
-        : terms_(terms),
+        : terms_(checked(terms)),
           spot_(spot),
           strike_(strike / spot),
           log_strike_(logarithm(strike_)),
@@ -62,6 +64,10 @@ class SinglePut {
                   Wide{} + static_cast<float>(log_strike_),
                   Volatility<greeks>(Wide{} + static_cast<float>(volatility))},
           first_(dates_.count) {
+        if (!(spot > 0.0 && strike_ > 0.0 && volatility > 0.0) || !std::isfinite(strike_) ||
+            !std::isfinite(volatility)) {
+            throw std::invalid_argument("no formula for this spot, strike, or volatility");
+        }
         if (dates_.count > 0U) {
             at_expiry_ = dates_.at_expiry();
         }
@@ -200,32 +206,35 @@ class SinglePut {
 
     // What both of them leave out, see dividend_near_zero.hpp. That is almost always nothing.
     [[nodiscard]] SpotScalar near_zero() const {
-        if (dates_.count == 0U) {
-            return {};
-        }
-        // The stock before the ex-date against three times the dividend, in standard deviations.
-        // The first test is a quick one, because (1 - x / 8)^8 is less than exp(-x).
-        const Wide volatility = option_.volatility.value;
-        const float widest = volatility[0] * std::sqrt(dates_.last_ex_date);
-        float bound = std::max(1.0F - widest * (4.5F + 0.5F * widest) * 0.125F, 0.0F);
-        bound *= bound;
-        bound *= bound;
-        bound *= bound;
-        if (bits_of(3.0F * dates_.amount > (1.0F - jet::value(dates_.paid)) * bound) == 0U) {
-            return {};
-        }
-        const Wide per_root = reciprocal_root(dates_.to);
-        const Wide deviations = (quick_logarithm(Wide(3.0F * dates_.amount)) - net_stock() -
-                                 jet::value(dates_.growth) * dates_.to) *
-                                    (per_root * option_.volatility.per) +
-                                0.5F * volatility * (dates_.to * per_root);
-        const WideBits count = WideBits{} + static_cast<std::int32_t>(dates_.count);
-        const std::uint32_t matters = bits_of((all_places < count) & (deviations > -4.5F));
+        const std::uint32_t matters = may_lose_all();
         if (matters == 0U) {
             return {};
         }
         return dates_.borrow > 0.0F ? near_zero_with<true>(matters)
                                     : near_zero_with<false>(matters);
+    }
+
+    // What the pricer decides for this put, with a bit for each period. While the spot or the
+    // volatility changes, the price can only jump where one of these changes.
+    struct Choices {
+        bool exercised;
+        std::uint32_t used;       // periods with exercise at prices that matter
+        std::uint32_t certain;    // those that begin with certain exercise
+        std::uint32_t rich;       // those with twice as many points
+        std::uint32_t worthless;  // those that end with a dividend that may be all that is left
+        [[nodiscard]] bool operator==(const Choices&) const = default;
+    };
+    [[nodiscard]] Choices choices() const {
+        Choices result{exercised(), 0U, 0U, 0U, may_lose_all()};
+        if (first_ < dates_.count) {
+            const Placement placed = dates_.borrow > 0.0F
+                                         ? placement<true>(option_, curves_, period_times())
+                                         : placement<false>(option_, curves_, period_times());
+            result.used = used(placed);
+            result.certain = result.used & bits_of(placed.top < jet::value(curves_.beginning.p));
+            result.rich = result.used & rich_periods();
+        }
+        return result;
     }
 
     [[nodiscard]] const DividendDates<greeks>& dates() const { return dates_; }
@@ -325,6 +334,41 @@ class SinglePut {
     [[nodiscard]] Wide net_stock() const {
         return quick_logarithm(maximum(1.0F - jet::value(dates_.paid), all<Wide>(0.05)));
     }
+    [[nodiscard]] PeriodTimes<Wide> period_times() const {
+        return {dates_.from, dates_.to, dates_.maturity - dates_.to, dates_.amount, net_stock()};
+    }
+    // The periods in which someone exercises at prices that matter.
+    [[nodiscard]] std::uint32_t used(const Placement& placed) const {
+        return bits_of(placed.height > 0.0F) & ((1U << dates_.count) - 1U);
+    }
+    // The periods in which the strike earns much interest.
+    [[nodiscard]] std::uint32_t rich_periods() const {
+        return bits_of(jet::value(option_.rate) * (dates_.to - dates_.from) > much);
+    }
+    // The dividends that may be worth more than a third of the stock when they are paid.
+    [[nodiscard]] std::uint32_t may_lose_all() const {
+        if (dates_.count == 0U) {
+            return 0U;
+        }
+        // The stock before the ex-date against three times the dividend, in standard deviations.
+        // The first test is a quick one, because (1 - x / 8)^8 is less than exp(-x).
+        const Wide volatility = option_.volatility.value;
+        const float widest = volatility[0] * std::sqrt(dates_.last_ex_date);
+        float bound = std::max(1.0F - widest * (4.5F + 0.5F * widest) * 0.125F, 0.0F);
+        bound *= bound;
+        bound *= bound;
+        bound *= bound;
+        if (bits_of(3.0F * dates_.amount > (1.0F - jet::value(dates_.paid)) * bound) == 0U) {
+            return 0U;
+        }
+        const Wide per_root = reciprocal_root(dates_.to);
+        const Wide deviations = (quick_logarithm(Wide(3.0F * dates_.amount)) - net_stock() -
+                                 jet::value(dates_.growth) * dates_.to) *
+                                    (per_root * option_.volatility.per) +
+                                0.5F * volatility * (dates_.to * per_root);
+        const WideBits count = WideBits{} + static_cast<std::int32_t>(dates_.count);
+        return bits_of((all_places < count) & (deviations > -4.5F));
+    }
     template <bool Cost>
     [[nodiscard, gnu::noinline]] SpotScalar near_zero_with(std::uint32_t periods_) const {
         const EarlierDividends<Rated, most_groups> earlier = dates_.earlier();
@@ -412,11 +456,9 @@ class SinglePut {
         if (first_ == count) {
             return result;
         }
-        const PeriodTimes<Wide> times{dates_.from, dates_.to, dates_.maturity - dates_.to,
-                                      dates_.amount, net_stock()};
+        const PeriodTimes<Wide> times = period_times();
         const Placement placed = placement<Cost>(option_, curves_, times);
-        // Periods in which nobody exercises at prices that matter are left out.
-        const std::uint32_t active = bits_of(placed.height > 0.0F) & ((1U << count) - 1U);
+        const std::uint32_t active = used(placed);
         if (active == 0U) {
             return result;
         }
@@ -426,9 +468,7 @@ class SinglePut {
         }
         result = result + for_all_periods<Cost>(in, active);
 
-        // Periods that can earn much need more points.
-        const std::uint32_t rich =
-            bits_of((jet::value(option_.rate) * option_.strike) * (times.to - times.from) > much);
+        const std::uint32_t rich = rich_periods();
         const auto is_rich = [&](const std::size_t i) { return ((rich >> i) & 1U) != 0U; };
         if ((active & 1U) != 0U) {
             const PointRule& rule = is_rich(0U) ? rules.thirty_two : rules.sixteen;

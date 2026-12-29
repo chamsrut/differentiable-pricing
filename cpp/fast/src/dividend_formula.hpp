@@ -281,7 +281,9 @@ struct PointRule {
     return rule;
 }
 
-// A period that can earn more than this, in units of the spot, gets twice as many points.
+// A period in which the strike earns more interest than this gets twice as many points. That
+// depends neither on the spot nor on the volatility, so prices do not jump along a line in one of
+// them.
 inline constexpr float much = 0.02F;
 struct PointRules {
     PointRule eight = gauss_points(8);
@@ -366,11 +368,17 @@ template <bool Cost, bool greeks, class Time>
     if constexpr (Cost) {
         const Wide lowest = times.net_stock + minimum(growth * times.from + Wide{}, moved) -
                             reach_down * spread - 0.5F * volatility * volatility * latest - base;
-        // A put is never worth more than the strike. That lifts the boundary near the ex-date above
-        // the start curve, by about the size of the dividend.
+        // How far down the curve matters, relative to its level after the ex-date. A put is never
+        // worth more than the strike. That lifts the boundary near the ex-date above the start
+        // curve, by about the size of the dividend.
         const Wide lifted = 3.0F * times.amount * quick_exponential(-base);
-        const Wide lowest_place =
-            place_of((safe_exponential(minimum(lowest, Wide{})) - 1.0F) - lifted);
+        const Wide down = 1.0F - safe_exponential(minimum(lowest, Wide{})) + lifted;
+        // The curve without a borrow cost lies higher, so it comes down to that level further on.
+        // From a place of about -2.1 on, it leaves no time.
+        const Wide tilt = jet::value(period.tilt);
+        const Wide without = maximum(place_of(lowest - lifted), -2.1F - 1e6F * tilt);
+        Wide lowest_place = maximum(
+            without, shape::where_down(tilt, minimum(down, all<Wide>(1.0)) * per_deviation));
         // If the stock is surely below the boundary when the period begins, the points only cover
         // the time from when that ends. See `surely_earned` for the time before. The end is where
         // the boundary meets the highest stock price of the whole period, which is a little early.
@@ -381,6 +389,7 @@ template <bool Cost, bool greeks, class Time>
         if (bits_of(certain) != 0U) {
             const Wide highest = minimum(surely_below(latest), Wide{});
             at.top = certain ? minimum(place_of(safe_exponential(highest) - 1.0F), end) : end;
+            lowest_place = certain ? minimum(lowest_place, at.top - 0.1F) : lowest_place;
         }
         // The chance of exercise falls to zero in the tail. How many points the tail gets depends
         // on how many standard deviations the boundary falls there.

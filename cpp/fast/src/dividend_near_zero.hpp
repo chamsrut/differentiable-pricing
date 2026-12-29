@@ -57,14 +57,16 @@ template <bool Cost, bool greeks, class Amount, std::size_t Groups>
     const BeforeExDate<greeks>& at, const Wide node, const Wide weight) {
     using Rated = RateNumber<greeks, Wide>;
     using Vector = Number<greeks, Wide>;
-    const Rated left = at.length * node;  // the time from the point to the ex-date
+    // The time from the point to the ex-date. It is not zero, even if the ex-dates of two dividends
+    // are so close that they are the same number here.
+    const Rated left = at_least(Rated(at.length * node), all<Wide>(1e-9));
     const Rated discount = quick_exponential(Rated(-(option.rate * left)));
     const Rated carry = quick_exponential(Rated(-(option.borrow * left)));
     // Exercise gives up a call on the stock with the dividend as its strike, and saves the
     // interest. Here is what waiting earns in units of the dividend, if the stock is worth y
     // dividends.
     const float per_amount = 1.0F / at.amount;
-    const Rated interest = (1.0F - discount) * (option.strike * per_amount);
+    const Rated interest = decay(Rated(option.rate * left)) * (option.strike * per_amount);
     const Vector deviation = option.volatility.times(square_root(left));
     const Vector per_deviation = reciprocal(deviation);
     const Vector drift = option.growth * left * per_deviation + 0.5F * deviation;

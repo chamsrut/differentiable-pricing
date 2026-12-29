@@ -9,15 +9,16 @@ the formula the exact boundary, from the solver of the labels at its finest sett
 far the formula itself is off, before any training. It takes the random problems of gate 1, which
 belong to no partition. Every put that may be exercised today is also priced near its boundary.
 
-The pricer has other code for processors without AVX-512, so both builds are checked. With four
-cores, this takes less than a minute. The script fails if an error is too large. With --record, it
-only adds a finished report to the record of task 10C in Git.
+The pricer has other code for processors without AVX-512, so two builds are checked, and the machine
+has to have AVX-512. With four cores, this takes less than a minute. The script fails if an error is
+too large. With --record, it only adds a finished report to the record of task 10C in Git.
 """
 
 import argparse
 import json
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 from american_dividend_config import CONFIG, load, request
@@ -31,6 +32,18 @@ PROGRAMS = {
 }
 # The RMSE of the price, in units of the spot, from the specification.
 LIMITS = {"all": 1e-6, "near the boundary": 2e-6}
+CHECKS = {f"{build_name}, {part}" for build_name in PROGRAMS for part in LIMITS}
+
+
+def read(output: bytes, build_name: str, problems: int) -> list[Row]:
+    """The rows of one build: both spots of every problem, and some near the boundary."""
+    about, *rows = map(json.loads, output.splitlines())
+    if about["avx512"] is not (build_name == "native"):
+        raise ValueError(f"the {build_name} build does not use the code that it should check")
+    spots = Counter(row["row"] for row in rows if not row["near_boundary"])
+    if spots != dict.fromkeys(range(problems), 2):
+        raise ValueError("a problem or one of its spots is missing")
+    return rows
 
 
 def error(row: Row) -> float:
@@ -74,7 +87,7 @@ def main() -> None:
     parser.add_argument("--record", type=Path, metavar="REPORT")
     report_to_record = parser.parse_args().record
     if report_to_record is not None:
-        record(report_to_record, gate=2)
+        record(report_to_record, 2, CHECKS)
         return
     if git("status", "--porcelain"):
         sys.exit("commit your changes first, so that the results belong to a commit")
@@ -104,17 +117,25 @@ def main() -> None:
         print(f"pricing {check['rows']} problems with the {name} build", flush=True)
         result = subprocess.run([program], input=asked, stdout=subprocess.PIPE, check=True)
         write(output / f"{name}.jsonl", result.stdout)
-        rows[name] = [json.loads(line) for line in result.stdout.splitlines()]
+        rows[name] = read(result.stdout, name, check["rows"])
     if git("status", "--porcelain") or git("rev-parse", "HEAD") != made_by["commit"]:
         sys.exit(f"the repository changed during the run; go back to {made_by['commit']}")
 
     found = {name: errors(lines) for name, lines in rows.items()}
     checks = judge(found)
-    exercised = [row for row in rows["native"] if len(row["reference_and_formula"]) == 1]
+    corners = [row for row in rows["native"] if row["stratum"] == "corner"]
     report = {
+        "gate": 2,
         **made_by,
         "problems": check["rows"],
-        "exercised_today": len(exercised),
+        # Some corners come up more than once.
+        "distinct_corners": len(
+            {(*row["rate_yield_volatility_maturity"], *row["dividends"]) for row in corners}
+        ),
+        "exercised_today": {
+            name: sum(len(row["reference_and_formula"]) == 1 for row in lines)
+            for name, lines in rows.items()
+        },
         "checks": checks,
         "errors": found,
     }

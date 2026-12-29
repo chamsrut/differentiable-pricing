@@ -195,6 +195,34 @@ void places_on_the_curve_are_found() {
     }
 }
 
+// With a borrow cost, the integrals begin where the start curve has come down by some depth. They
+// may only leave out what makes no difference.
+void places_far_down_the_curve_are_found() {
+    // How far the curve has come down, in units of the deviation. See dividend_shape.hpp.
+    const auto depth_at = [](const double tilt, const double place) {
+        const double zeta = theta_at(place) - 1.0;
+        return (-curve_at(place) - zeta / tilt) / (1.0 + zeta);
+    };
+    for (const double tilt : {1e-12, 1e-9, 1e-6, 1e-4, 1e-3, 1e-2, 0.1, 0.5, 2.0}) {
+        for (const double depth : {0.03, 0.3, 1.0, 3.0, 10.0, 30.0}) {
+            double low = -25.0;
+            double high = 11.0;
+            while (high - low > 1e-6) {
+                const double middle = 0.5 * (low + high);
+                (depth_at(tilt, middle) > depth ? low : high) = middle;
+            }
+            const double place = dp::fast::shape::where_down(all<Wide>(tilt), all<Wide>(depth))[0];
+            const std::string name = "log10 of tilt " + std::to_string(std::log10(tilt)) +
+                                     ", depth " + std::to_string(depth);
+            // The time in between, compared with that from where exercise stops paying to the
+            // ex-date.
+            const double time = theta_at(place) - theta_at(low);
+            expect_true(place < low + 0.05 || time < 2e-3, name + ": too much is left out");
+            expect_true(place > low - 1.0, name + ": far too low");
+        }
+    }
+}
+
 // The beginning of a period is where the time to its ex-date is its length.
 void periods_begin_at_the_right_place() {
     std::mt19937 random(6);
@@ -329,6 +357,7 @@ int main() {
         {"sums_over_dividends", sums_over_dividends},
         {"the_stored_curve_solves_its_equation", the_stored_curve_solves_its_equation},
         {"places_on_the_curve_are_found", places_on_the_curve_are_found},
+        {"places_far_down_the_curve_are_found", places_far_down_the_curve_are_found},
         {"periods_begin_at_the_right_place", periods_begin_at_the_right_place},
         {"the_late_curve_is_that_of_step_2", the_late_curve_is_that_of_step_2},
         {"the_points_integrate", the_points_integrate},

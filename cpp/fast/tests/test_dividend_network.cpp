@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -245,8 +246,33 @@ void the_network_matches_a_plain_one() {
     }
 }
 
+void other_weights_are_refused() {
+    std::vector<double> weights = random_weights<32>(0.02, 1);
+    const auto refused = [&](const std::string& name) {
+        expect_throws<std::invalid_argument>(
+            [&] { static_cast<void>(DividendWeights<32>(weights)); }, name);
+    };
+    expect_throws<std::invalid_argument>([&] { static_cast<void>(DividendWeights<48>(weights)); },
+                                         "weights of another network");
+    for (const double bad : {std::nan(""), HUGE_VAL, 1e300}) {
+        const double good = weights[700];
+        weights[700] = bad;
+        refused("a weight of " + std::to_string(bad));
+        weights[700] = good;
+    }
+    weights.push_back(0.0);
+    refused("one weight too many");
+    weights.pop_back();
+    static_cast<void>(DividendWeights<32>(weights));
+    weights.pop_back();
+    refused("one weight is missing");
+}
+
 }  // namespace
 
 int main() {
-    return run_tests({{"the_network_matches_a_plain_one", the_network_matches_a_plain_one}});
+    return run_tests({
+        {"the_network_matches_a_plain_one", the_network_matches_a_plain_one},
+        {"other_weights_are_refused", other_weights_are_refused},
+    });
 }

@@ -3,10 +3,11 @@
 //
 // scripts/check_american_dividend_formula.py runs this program and judges the results. Standard
 // input holds the request, one setting per line, for the same problems as
-// dp_compare_dividend_labels. Each line of the output is one JSON object: a problem, one of its
-// spots, and the prices of the formula and of the solver at its finest setting. If a put may be
-// exercised today, it gets one more spot, near today's boundary. For a spot at which it is
-// exercised, there is no price of the formula. Runs on every core.
+// dp_compare_dividend_labels. Each line of the output is one JSON object. The first one says
+// whether this build uses AVX-512. Every other one is a problem, one of its spots, and the prices
+// of the formula and of the solver at its finest setting. If a put may be exercised today, it gets
+// one more spot, near today's boundary. For a spot at which it is exercised, there is no price of
+// the formula. Runs on every core.
 
 #include <cmath>
 #include <cstddef>
@@ -58,9 +59,14 @@ using dp::fast::DividendPut;
 void run() {
     const DividendRequest request =
         read_request(std::cin, 0, [](const std::string&, std::istream&) { return false; });
-    std::vector<std::string> lines(request.rows);
+#if defined(DP_FAST_AVX512)
+    const std::string about = "{\"avx512\": true}\n";
+#else
+    const std::string about = "{\"avx512\": false}\n";
+#endif
+    std::vector<std::string> lines(request.rows + 1U, about);
     on_all_cores(request.rows, [&](const std::size_t index) {
-        lines[index] = check(request, request.first_row + index);
+        lines[index + 1U] = check(request, request.first_row + index);
     });
     write_lines(lines);
 }

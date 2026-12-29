@@ -81,6 +81,31 @@ def test_the_report_names_the_worst_problem(checks) -> None:
     assert found["corners"]["largest"] == pytest.approx(3e-6)
 
 
+def output(avx512: bool, rows: list[dict]) -> bytes:
+    return "\n".join(map(json.dumps, [{"avx512": avx512}, *rows])).encode()
+
+
+def test_a_run_has_to_be_complete(checks) -> None:
+    two_spots = [row(number, spot=spot) for number in range(3) for spot in (0.9, 1.1)]
+    near = row(1, near_boundary=True)
+    assert checks.read(output(True, [*two_spots, near]), "native", 3) == [*two_spots, near]
+    for incomplete in (two_spots[1:], [*two_spots[:-1], near], two_spots + two_spots[:1], []):
+        with pytest.raises(ValueError, match="missing"):
+            checks.read(output(True, incomplete), "native", 3)
+
+
+def test_each_build_has_to_check_its_own_code(checks) -> None:
+    two_spots = [row(0), row(0)]
+    assert checks.read(output(False, two_spots), "portable", 1) == two_spots
+    for build_name, avx512 in (("native", False), ("portable", True)):
+        with pytest.raises(ValueError, match=build_name):
+            checks.read(output(avx512, two_spots), build_name, 1)
+
+
+def test_the_names_of_the_checks(checks) -> None:
+    assert set(checks.judge(dict.fromkeys(checks.PROGRAMS, checks.errors(rows())))) == checks.CHECKS
+
+
 def test_a_price_that_is_not_a_number_is_an_error(checks) -> None:
     broken = json.loads(json.dumps(row(0)).replace("0.1]", "NaN]"))
     with pytest.raises(ValueError, match="not finite"):
