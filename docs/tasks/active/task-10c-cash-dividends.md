@@ -6,9 +6,10 @@
 network was trained (DEC-063). Gate 1 has passed. In the [first speed
 comparison](#first-speed-comparison), the network's pricer was 2.7 times as fast as the best
 classical method for single prices, and the limit is 3 times. **That limit was missed.** The project
-owner decided to go on, and to let the speed for a whole stock decide instead (DEC-065). That is
-measured next. No network has been trained, no dataset exists, and no machine has been rented for
-this task.
+owner decided to go on, and to let the speed for a [whole stock](#whole-stock) decide instead
+(DEC-065). There, an untrained network keeps the limit: its pricer needs 58% to 76% of the time of
+the fastest classical method, and the limit is 80%. No network has been trained, no dataset exists,
+and no machine has been rented for this task.
 
 This is step 3 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -165,7 +166,8 @@ The rows about the start curve and the network count only the error that comes f
 - **A whole stock: probably faster, but not by much.** A classical method can find the boundary for
   a few strikes and interpolate. Then most of the time goes into the formula, which is the same for
   both. We estimate that it takes 1.3 to 5 times as long as the network. So the limit below may turn
-  out to be out of reach, and the first speed comparison shows that before any training.
+  out to be out of reach, and the first speed comparison shows that before any training. (The
+  [measurement](#whole-stock) gave 1.3 to 1.7 times for the fastest classical setting.)
 - **A table that is already filled: about equal.** Both use the same formula. If the table wins, the
   report says so first.
 - **Not proven: the accuracy.** The training test above had at most four dividends.
@@ -208,14 +210,69 @@ of the spot. They come from 5,399 of the puts for the classical method, and from
   steps of Newton's method do not help there: with three steps in place of two, and twice the
   points, it took 3.2 times as long as the network's pricer, and its RMSE rose to 3.7. A few
   contracts cause most of that, because the steps do not converge for them.
-- **The other two limits look reachable.** One price takes well below 3 µs. For a whole stock,
-  nothing was measured yet. Suppose that both methods price a few strikes of each expiry and
-  interpolate between them. By the times above, the limit of 80% then holds as long as the work that
-  both share, such as calls and European prices, takes less than about five times as long as the
-  network's part.
+- **The limit for the time of one price looks reachable.** It takes well below 3 µs. The whole stock
+  was measured next, see below.
 - **Greeks.** The network's pricer takes about 5 µs for a price with all five exact Greeks. The
   classical method has no exact Greeks yet, and with shifted inputs it would need seven prices, or
   about 17 µs. With exact ones, it would be much closer.
+
+### Whole stock
+
+This was also measured before any training, with code that is not in the repository yet. The job is
+the second one under [fair timing](#fair-timing). There are three made-up stocks: an index that pays
+0.28% of the spot every quarter, a stock that pays 0.15%, and one that pays 0.2% and costs 0.5% a
+year to borrow. Each has 30 expiries between one day and three years. Each expiry has 83 strikes
+with a put and a call, so a stock has 4,980 options. The volatilities come from a smile. Everything
+is computed anew in every pass, on one core of the cloud session. The times are medians of 100
+rounds in random order. A second run gave nearly the same ones, and the ratios moved by at most one
+percentage point.
+
+- **Both methods share most of the work.** They price the puts of an expiry at 16 strikes side by
+  side. A polynomial through these prices gives the puts at the listed strikes, up to the first one
+  that is exercised today. The calls and the European prices are the same code, too.
+- **Only the boundary is found differently.** The network, or Newton's method, finds it at three of
+  the 16 strikes. For the Greeks, its derivatives are found at two of them. Newton's method starts
+  from the solution at the strike above, so it needs one or two steps there.
+- **The network has made-up weights.** After it has run, an accurate boundary that was stored before
+  replaces its result. So the time is that of a trained network, but the error is only the one of the
+  rest of the pricer. The error of a trained network comes on top.
+
+| Time for 4,980 options, in µs | Index | Low dividend | Borrow cost | Price RMSE of the puts | Largest |
+|---|---:|---:|---:|---:|---:|
+| **Prices alone** | | | | | |
+| Network, 32 wide | 208 | 210 | 322 | 1.3 | 12 |
+| Network, 48 wide | 211 | 213 | 327 | 1.3 | 12 |
+| Network, 96 wide | 222 | 224 | 334 | 1.3 | 12 |
+| Classical, one step | 350 | 360 | 502 | 2.8 | 45 |
+| Classical, two steps | 373 | 385 | 532 | 1.4 | 13 |
+| **With all Greeks** | | | | | |
+| Network, 32 wide | 467 | 476 | 696 | 1.3 | 12 |
+| Network, 48 wide | 470 | 477 | 700 | 1.3 | 12 |
+| Network, 96 wide | 500 | 511 | 725 | 1.3 | 12 |
+| Classical, one step | 683 | 700 | 961 | 2.8 | 45 |
+| Classical, two steps | 701 | 729 | 997 | 1.4 | 12 |
+
+Errors are in millionths of the spot, against the solver of the training prices, on every sixth
+strike.
+
+- **The limit of 80% holds in every case.** Against the fastest classical setting, the network's
+  pricer needs 58% to 67% of the time for the prices, and 68% to 76% with all Greeks. If the trained
+  network is more accurate than 2.8 millionths, the classical method needs two steps, and the
+  network's pricer needs 54% to 63% and 65% to 74% of its time.
+- **The width of the network hardly matters.** 96 units take 4% to 7% longer than 32. So accuracy can
+  decide between the networks.
+- **The Greeks are accurate enough** with the stored boundary. The RMSE over the three stocks is 0.3
+  for delta, 0.13 for gamma, and 0.65 for vega, all in units of 1e-4. It is 0.7e-5 for rho and 0.1e-6
+  for theta. For the calls, rho has the largest error with 0.4e-5, and the price is off by 0.5
+  millionths.
+- **The other rivals are far behind or cannot win.** A table for one stock has to be filled again
+  after the rates have changed. It needs at least two volatilities for every strike, so it needs at
+  least twice as many solutions as the classical method above. A PDE needs about 0.4 ms for one
+  strike of one expiry. Even if one solution for each expiry were enough, that is 12 ms, or more than
+  20 times as long as the classical method for prices alone. These two are estimates. The official
+  speed test measures them.
+
+The official speed test repeats all of this on the rented machine, with the trained network.
 
 ## In scope
 
@@ -519,5 +576,5 @@ session, as described in [../../agent-system.md](../../agent-system.md).
 
 ## Next step
 
-The speed for a whole stock, in the cloud session, before any training or rental: puts and calls,
-the price alone and with all Greeks.
+The pricer in C++ in the repository, and gate 2, in the cloud session. After that come the generator
+and the training code.

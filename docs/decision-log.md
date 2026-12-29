@@ -1921,3 +1921,24 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#first-speed-comparison),
   [project-state.md](project-state.md), DEC-063
+
+### DEC-066 — The network of task 10C stays, because it keeps the speed limit for a whole stock
+
+- **Status:** Active
+- **Context:** After the missed limit for single prices, DEC-065 made the speed for a whole stock
+  decide, before any training: at most 80% of the time of every other method that is at least as
+  accurate, for the price alone and with all Greeks.
+- **Decision:** The condition is met with an untrained network, so the network stays, and the work
+  on task 10C goes on.
+  - On three made-up stocks with 4,980 options each, its pricer needs 58% to 67% of the time of the
+    fastest classical method for the prices, and 68% to 76% with all Greeks. That holds for networks
+    of 32, 48, and 96 units. The width costs at most 7% more time.
+  - Both methods find the boundary at three strikes of each expiry and share all other code. The
+    classical method was written and tuned for this comparison.
+- **Consequences:** These are measurements of prototypes, on the cloud session's machine. Gate 5
+  still has to pass on the rented machine, with the trained network and every rival. The error of a
+  trained network is not known yet. Its rho has the least room: the rest of the pricer already uses
+  up two thirds of that limit for puts.
+- **Authoritative links:**
+  [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#whole-stock),
+  [project-state.md](project-state.md), DEC-065

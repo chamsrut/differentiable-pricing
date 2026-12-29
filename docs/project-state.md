@@ -235,7 +235,7 @@ authoritative for them.
 
 ## Exact next task
 
-**Step 3, cash dividends: measure the speed for a whole stock, before any training.**
+**Step 3, cash dividends: write the pricer in C++ in the repository, and pass gate 2.**
 [Task 10C](tasks/active/task-10c-cash-dividends.md) has the plan, and the project owner approved its
 settings (DEC-063). The solver for the training prices of puts is done
 (`cpp/fast/src/dividend_put.cpp`), and gate 1 passed: on 4,000 prices, the PDE differs from it by an
@@ -248,12 +248,19 @@ limit is 3 times. The plan has the
 [numbers](tasks/active/task-10c-cash-dividends.md#first-speed-comparison). The project owner decided
 to go on (DEC-065): this limit counts as missed, and the speed for a whole stock decides instead.
 There the network's pricer may take at most 80% of the time of every other method, with all
-preparation. If it takes longer, the network is dropped, and steps 4 and 5 use the new classical
-method. Both pricers are still prototypes outside the repository.
+preparation.
 
-**After that**, the pricer in C++ and gate 2 come next, in the cloud session. The plan also settles
-the condition of DEC-062: how the pricer passes from the network to another method without a jump,
-and how a test looks at both sides of every switch.
+**For a whole stock, the untrained network keeps that limit.** For 4,980 options on one stock, its
+pricer needs 58% to 67% of the time of the fastest classical method for the prices, and 68% to 76%
+with all Greeks. That is 0.2 to 0.3 ms and 0.5 to 0.7 ms on one core. The plan has the
+[numbers](tasks/active/task-10c-cash-dividends.md#whole-stock). So the network stays. What it does to
+the accuracy is only known after the training. All of these pricers are still prototypes outside the
+repository.
+
+**Next**, the pricer in C++ and gate 2, in the cloud session, then the generator and the training
+code. The plan also settles the condition of DEC-062: how the pricer passes from the network to
+another method without a jump, and how a test looks at both sides of every switch. The first rental
+of a machine comes after that, and the project owner starts it.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes
