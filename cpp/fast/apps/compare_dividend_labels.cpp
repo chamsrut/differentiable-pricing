@@ -13,14 +13,14 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
+#include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <iostream>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
-#include "dividend_sampling.hpp"
+#include "dividend_rows.hpp"
 #include "dp/fast/dividend_put.hpp"
 #include "dp/fast/pde.hpp"
 #include "parallel.hpp"
@@ -35,17 +35,10 @@ using dp::fast::DividendProblem;
 using dp::fast::DividendPut;
 using dp::fast::PdeResult;
 
-struct Request {
-    std::uint64_t seed;
-    std::uint64_t partition;
-    std::uint64_t first_row;
-    std::size_t rows;
-    std::size_t corners;  // of so many rows, the first is at a corner of the range
-    std::vector<int> price_grids;
-    std::vector<int> put_grids;  // for the changes
-    std::vector<int> call_grids;
-    DividendRange range;
-    std::vector<DividendStratum> strata;
+struct Grids {
+    std::vector<int> prices;
+    std::vector<int> puts;  // for the changes
+    std::vector<int> calls;
 };
 
 [[nodiscard]] std::vector<int> read_numbers(std::istream& stream) {
@@ -58,50 +51,8 @@ struct Request {
     return numbers;
 }
 
-[[nodiscard]] Request read_request(std::istream& stream) {
-    Request request{};
-    int settings = 0;
-    for (std::string name; stream >> name; ++settings) {
-        if (name == "seed") {
-            stream >> request.seed;
-        } else if (name == "partition") {
-            stream >> request.partition;
-        } else if (name == "first_row") {
-            stream >> request.first_row;
-        } else if (name == "rows") {
-            stream >> request.rows;
-        } else if (name == "corners") {
-            stream >> request.corners;
-        } else if (name == "price_grids") {
-            request.price_grids = read_numbers(stream);
-        } else if (name == "put_grids") {
-            request.put_grids = read_numbers(stream);
-        } else if (name == "call_grids") {
-            request.call_grids = read_numbers(stream);
-        } else if (name == "range") {
-            stream >> request.range;
-        } else if (name == "stratum") {
-            stream >> request.strata.emplace_back();
-        } else {
-            throw std::runtime_error("unknown setting: " + name);
-        }
-        if (!stream) {
-            throw std::runtime_error("cannot read the value of " + name);
-        }
-    }
-    if (request.strata.empty() || request.corners == 0U ||
-        settings != static_cast<int>(9U + request.strata.size())) {
-        throw std::runtime_error("the request is incomplete");
-    }
-    return request;
-}
-
 // Half of the move of the spot for gamma, relative to the spot.
 constexpr double half_move = 0.005;
-
-[[nodiscard]] double first_date(const DividendProblem& problem) {
-    return problem.dividends.empty() ? problem.maturity : problem.dividends.front().ex_time;
-}
 
 [[nodiscard]] DividendProblem more_volatile(const DividendProblem& problem, const double shift) {
     DividendProblem shifted = problem;
@@ -187,43 +138,24 @@ void set_changes(AllGreeks& greeks, const DividendProblem& problem, const Price&
     return greeks;
 }
 
-[[nodiscard]] std::string numbers(const std::vector<double>& values) {
-    std::string text = "[";
-    for (const double value : values) {
-        char number[32];
-        std::snprintf(number, sizeof(number), "%s%.17g", text.size() > 1U ? ", " : "", value);
-        text += number;
-    }
-    return text + "]";
-}
 [[nodiscard]] std::string all_numbers(const AllGreeks& greeks) {
     return numbers(
         {greeks.price, greeks.delta, greeks.gamma, greeks.vega, greeks.theta, greeks.rho});
 }
 
-[[nodiscard]] std::string compare(const Request& request, const std::size_t index) {
-    const std::uint64_t row = request.first_row + index;
-    const RowRandom random(request.seed, request.partition, row);
-    const bool corner = row % request.corners == 0U;
-    const auto [problem, spots, stratum] =
-        corner ? sample_corner({1.0 / 12.0, 0.25, 0.5, 1.0}, request.range, random)
-               : sample(request.strata, request.range, 2U, random);
+[[nodiscard]] std::string compare(const DividendRequest& request, const Grids& grids,
+                                  const std::uint64_t row) {
+    const DividendSample sample = sample_row(request, row);
+    const DividendProblem& problem = sample.problem;
+    const std::vector<double>& spots = sample.spots;
     const auto labels = dividend_put_greeks(problem, spots, dp::fast::dividend_put_labels);
     const auto changes = label_changes(problem, spots);
     const auto reference = dividend_put_greeks(problem, spots, dp::fast::dividend_put_reference);
-    std::vector<double> dividends;
-    for (const auto& [date, amount] : problem.dividends) {
-        dividends.insert(dividends.end(), {date, amount});
-    }
 
     std::string text;
     for (std::size_t place = 0; place < spots.size(); ++place) {
         const double spot = spots[place];
-        text += "{\"row\": " + std::to_string(row) +
-                ", \"stratum\": " + (corner ? "\"corner\"" : std::to_string(stratum)) +
-                ", \"rate_yield_volatility_maturity\": " +
-                numbers({problem.rate, problem.yield, problem.volatility, problem.maturity}) +
-                ", \"dividends\": " + numbers(dividends) + ", \"spot\": " + numbers({spot}) +
+        text += start_of_line(request, row, sample, spot) +
                 ", \"labels\": " + all_numbers(labels[place]) +
                 ", \"label_changes\": " + all_numbers(changes[place]) +
                 ", \"reference\": " + all_numbers(reference[place]);
@@ -231,15 +163,14 @@ void set_changes(AllGreeks& greeks, const DividendProblem& problem, const Price&
             const std::string name = type == OptionType::put ? "put" : "call";
             std::vector<double> prices;
             std::vector<double> mixed;
-            for (const int space : request.price_grids) {
+            for (const int space : grids.prices) {
                 const PdeResult result = pde(type, problem, spot, space);
                 prices.push_back(result.price);
                 mixed.push_back(result.mixed_steps);
             }
             text += ", \"" + name + "_prices\": " + numbers(prices) + ", \"" + name +
                     "_mixed_steps\": " + numbers(mixed);
-            for (const int space :
-                 type == OptionType::put ? request.put_grids : request.call_grids) {
+            for (const int space : type == OptionType::put ? grids.puts : grids.calls) {
                 text += ", \"" + name + "_changes_" + std::to_string(space) +
                         "\": " + all_numbers(pde_changes(type, problem, spot, space));
             }
@@ -250,16 +181,24 @@ void set_changes(AllGreeks& greeks, const DividendProblem& problem, const Price&
 }
 
 void run() {
-    const Request request = read_request(std::cin);
+    Grids grids;
+    const DividendRequest request =
+        read_request(std::cin, 3, [&](const std::string& name, std::istream& stream) {
+            std::vector<int>* const found = name == "price_grids"  ? &grids.prices
+                                            : name == "put_grids"  ? &grids.puts
+                                            : name == "call_grids" ? &grids.calls
+                                                                   : nullptr;
+            if (found == nullptr) {
+                return false;
+            }
+            *found = read_numbers(stream);
+            return true;
+        });
     std::vector<std::string> lines(request.rows);
-    on_all_cores(request.rows,
-                 [&](const std::size_t index) { lines[index] = compare(request, index); });
-    for (const std::string& line : lines) {
-        std::fputs(line.c_str(), stdout);
-    }
-    if (std::fflush(stdout) != 0 || std::ferror(stdout) != 0) {
-        throw std::runtime_error("cannot write the output");
-    }
+    on_all_cores(request.rows, [&](const std::size_t index) {
+        lines[index] = compare(request, grids, request.first_row + index);
+    });
+    write_lines(lines);
 }
 
 }  // namespace

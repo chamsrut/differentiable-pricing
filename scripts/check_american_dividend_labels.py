@@ -129,15 +129,15 @@ def judge(found: dict[str, dict[str, dict[str, float]]], limits: dict) -> dict[s
     }
 
 
-def record(report: Path, path: Path = RECORD) -> None:
-    """Adds a finished report to the record, once."""
+def record(report: Path, path: Path = RECORD, gate: int = 1) -> None:
+    """Adds a finished report of a gate to the record, once."""
     from differentiable_pricing.ml.american_network_record import add_entry
 
     content = report.read_bytes()
     found = json.loads(content)
     passed = all(check["passed"] for check in found["checks"].values())
-    entry = {"gate": 1, "passed": passed, "report_sha256": digest(content), **found}
-    add_entry(path, "gate", entry, once={"gate": 1, "report_sha256": digest(content)})
+    key = {"gate": gate, "report_sha256": digest(content)}
+    add_entry(path, "gate", {"gate": gate, "passed": passed, **key, **found}, once=key)
 
 
 def main() -> None:

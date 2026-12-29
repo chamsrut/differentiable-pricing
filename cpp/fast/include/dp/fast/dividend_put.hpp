@@ -5,6 +5,7 @@
 #include <span>
 #include <vector>
 
+#include "dp/fast/dividends.hpp"
 #include "dp/finite_difference_pde.hpp"
 
 // American puts on a stock that pays cash dividends, from the integral equations of the exercise
@@ -83,18 +84,9 @@ class DividendPut {
     std::shared_ptr<const Solution> solution_;
 };
 
-// In units of the strike. Vega is per unit of volatility, theta per year, and rho per unit of rate.
-struct AllGreeks {
-    double price;
-    double delta;
-    double gamma;
-    double vega;
-    double theta;
-    double rho;
-};
-
-// The price and its Greeks at several spots. Vega and rho come from four more solutions, with a
-// volatility and a rate that are a little higher or lower. Throws if one of them is not accurate.
+// The price and its Greeks at several spots, in units of the strike. Vega and rho come from four
+// more solutions, with a volatility and a rate that are a little higher or lower. Throws if one of
+// them is not accurate.
 //
 // Theta and rho can jump at the boundary. When the next dividend is worth about as much as the
 // interest until then, the choice between exercising now and waiting depends on the rate alone. So

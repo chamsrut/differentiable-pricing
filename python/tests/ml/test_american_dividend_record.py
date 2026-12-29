@@ -1,4 +1,4 @@
-"""The record of task 10C in Git: what it says about gate 1, and how a report gets into it."""
+"""The record of task 10C in Git: what it says about its gates, and how a report gets into it."""
 
 import hashlib
 import importlib
@@ -25,9 +25,11 @@ def test_a_report_is_recorded_once_and_with_its_verdict(tmp_path, monkeypatch) -
     found["checks"]["two"]["passed"] = False
     report.write_text(json.dumps(found), encoding="utf-8")
     checks.record(report, path)
-    first, second = read_record(path)
+    checks.record(report, path, gate=2)
+    first, second, other = read_record(path)
     assert (first["event"], first["gate"], first["commit"]) == ("gate", 1, "abc")
     assert (first["passed"], second["passed"]) == (True, False)
+    assert (other["gate"], other["report_sha256"]) == (2, second["report_sha256"])
     assert second["report_sha256"] == hashlib.sha256(report.read_bytes()).hexdigest()
 
 

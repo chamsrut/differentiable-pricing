@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <istream>
 #include <optional>
 #include <stdexcept>
@@ -105,6 +106,27 @@ inline constexpr double closest_date = 0.25 / 365.0;
            inside(range.borrow_cost, problem.yield / problem.rate) &&
            allowed_dividends(range, problem) && spots.low < spots.high;
 }
+
+// The first ex-date, or expiry without dividends.
+[[nodiscard]] inline double first_date(const dp::fast::DividendProblem& problem) {
+    return problem.dividends.empty() ? problem.maturity : problem.dividends.front().ex_time;
+}
+
+// One more spot for a put that may be exercised today, 0 to 0.5 standard deviations above today's
+// boundary. `log_boundary` is -infinity if nobody exercises. There is none outside the range.
+[[nodiscard]] inline std::optional<double> spot_near_boundary(
+    const DividendRange& range, const dp::fast::DividendProblem& problem, const double log_boundary,
+    RowRandom random) {
+    const double deviation = problem.volatility * dp::fast::square_root(problem.maturity);
+    const double log_spot = log_boundary + random.between(0.0, 0.5) * deviation;
+    const Range limits = allowed_spots(range, problem);
+    if (log_spot > limits.low && log_spot < limits.high) {
+        return dp::fast::exponential(log_spot);
+    }
+    return std::nullopt;
+}
+// Its random numbers are those of a partition that does not exist.
+inline constexpr std::uint64_t near_boundary_partition = 1000;
 
 struct DividendSample {
     dp::fast::DividendProblem problem;

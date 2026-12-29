@@ -1,0 +1,622 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+
+#include "dividend_european.hpp"
+#include "dividend_first_period.hpp"
+#include "dividend_near_zero.hpp"
+
+// One put on a stock with cash dividends. The sixteen places of a vector hold its dividends, or the
+// points of an integral.
+namespace dp::fast {
+
+// Takes the boundary as the pricer has it, see OwnBoundary in dividend_formula.hpp. Here a test
+// also learns which period each place belongs to. The period before expiry comes last.
+struct OwnBoundaries {
+    template <class Time, class Level>
+    [[nodiscard, gnu::always_inline]] const Level& operator()(const WideBits, const Time&,
+                                                              const Level& log_boundary) const {
+        return log_boundary;
+    }
+};
+
+// What a network or a classical method finds for one put.
+template <bool greeks>
+struct SingleCorrections {
+    using Vector = Number<greeks, Wide>;
+
+    // The boundary at `last_points`: ln(strike / boundary) in units of the volatility.
+    Vector gaps;
+    // For each period, its terms in the first places, and then their sum.
+    std::array<Vector, most_dividends> terms;
+    // How the gaps change from day to day, for gamma without dividends. The boundary stays where it
+    // is, but the points move.
+    Wide gaps_by_date{};
+};
+
+template <bool greeks>
+class SinglePut {
+   public:
+    using Scalar = Number<greeks, float>;
+    using Rated = RateNumber<greeks, Wide>;
+    using Vector = Number<greeks, Wide>;
+    using SpotScalar = SpotNumber<greeks, float>;
+    using SpotVector = SpotNumber<greeks, Wide>;
+
+    SinglePut(const ExpiryTerms& terms, const double spot, const double strike,
+              const double volatility)
+        : terms_(terms),
+          spot_(spot),
+          strike_(strike / spot),
+          log_strike_(logarithm(strike_)),
+          dates_(terms, 1.0 / spot),
+          option_{dates_.rate,
+                  dates_.growth,
+                  dates_.borrow,
+                  Wide{} + static_cast<float>(strike_),
+                  Wide{} + static_cast<float>(log_strike_),
+                  Volatility<greeks>(Wide{} + static_cast<float>(volatility))},
+          first_(dates_.count) {
+        if (dates_.count > 0U) {
+            at_expiry_ = dates_.at_expiry();
+        }
+    }
+
+    // --- The start curves ---
+
+    void start() {
+        Scalar volatility{};
+        Scalar per_volatility{};
+        value_in(volatility) = option_.volatility.value[0];
+        value_in(per_volatility) = option_.volatility.per[0];
+        if constexpr (greeks) {
+            volatility.others[1] = 1.0F;
+            per_volatility.others[1] = -per_volatility.value * per_volatility.value;
+        }
+        const LateCurve<Vector, Scalar> curve(volatility, per_volatility, dates_.rate,
+                                              dates_.borrow, dates_.life);
+        start_gaps_ = curve.gaps(
+            Wide(std::sqrt(dates_.life) * load_vector<Wide>(last_points.root.data())),
+            Wide(curve.log_root_of_life + load_vector<Wide>(last_points.log_root.data())));
+        if (dates_.count == 0U) {
+            if constexpr (greeks) {
+                find_start_by_date(curve.log_root_of_life);
+            }
+            return;
+        }
+        const Wide length = dates_.to - dates_.from;
+        curves_.find_waits(reciprocal(dates_.rate),
+                           dates_.amount * static_cast<float>(1.0 / strike_), length);
+        const std::uint32_t active = bits_of(curves_.active) & ((1U << dates_.count) - 1U);
+        if (active == 0U) {
+            return;
+        }
+        first_ = static_cast<std::size_t>(std::countr_zero(active));
+        late_ = late_polynomial(curve, dates_.life, dates_.maturity);
+        const Vector at_end = late_(maximum(dates_.maturity - dates_.to, all<Wide>(1e-9)));
+        // Every period begins where the one before it ends, and the first one today.
+        const Vector at_beginning = part_by_part(at_end, late_.at_longest(), shifted);
+        curves_.begin(option_.volatility, length);
+        curves_.add_late(at_beginning, at_end);
+        curves_.after = levels(curves_.rise, start_gaps_);
+        if (dates_.borrow > 0.0F) {
+            // Behind the last ex-date, there is no limit.
+            const WideBits inner = all_places < static_cast<std::int32_t>(dates_.count) - 1;
+            curves_.keep_below(part_by_part(curves_.per_highest(dates_), [&](const Wide part) {
+                return only(inner, take(part, (all_places + 1) & 15));
+            }));
+            curves_.add_borrow_cost(dates_, option_.volatility);
+        }
+    }
+
+    // --- The boundary with all corrections ---
+
+    void finish(const SingleCorrections<greeks>& found) {
+        last_ = option_.log_strike - option_.volatility.times(found.gaps);
+        gaps_by_date_ = found.gaps_by_date;
+        if (first_ == dates_.count) {
+            return;
+        }
+        Vector sums{};
+        for (std::size_t i = first_; i < dates_.count; ++i) {
+            terms_of_[i] = found.terms[i];
+            sums = part_by_part(sums, terms_of_[i], [&](const Wide x, const Wide terms) {
+                return with(x, i, terms, correction_terms);
+            });
+        }
+        const Vector rise = curves_.rise + curves_.unit * sums;
+        use(levels(rise, found.gaps), jet::value(rise));
+        rise_today_ = at_place(rise, 0U);
+    }
+    // Sets the boundary right after each ex-date, in units of the strike. From there and the
+    // dividend, its logarithm rises by `risen` to the beginning of the period.
+    void use(const Vector& after, const Wide risen) {
+        curves_.after = after;
+        curves_.base = quick_logarithm(Vector(after + curves_.amount)) + option_.log_strike;
+        curves_.risen = risen;
+    }
+
+    // Whether anyone exercises right now, at some spot.
+    [[nodiscard]] bool exercise_pays() const { return dates_.count == 0U || first_ == 0U; }
+    // If so, the log of today's boundary in units of the spot.
+    [[nodiscard]] Scalar boundary_today() const {
+        return dates_.count == 0U ? at_place(last_, LastPoints::points)
+                                  : at_place(curves_.base, 0U) + rise_today_;
+    }
+    [[nodiscard]] bool exercised() const {
+        return exercise_pays() && jet::value(boundary_today()) >= 0.0F;
+    }
+
+    // --- The value ---
+
+    // The price, or all Greeks, in the units of the spot and strike that the constructor got.
+    [[nodiscard]] Quote<greeks> quote() const {
+        const Quote<greeks> exercise = exercised_put<greeks>(spot_, strike_ * spot_);
+        KnownError<greeks> error{};
+        if (exercise_pays()) {
+            const Scalar boundary = boundary_today();
+            if (jet::value(boundary) >= 0.0F) {
+                return exercise;
+            }
+            const KnownErrorReach reach(option_.volatility.value[0], dates_.maturity);
+            if (jet::value(boundary) > -reach.width) {
+                error = reach.template fade<greeks>(boundary, error_at(boundary));
+            }
+        }
+        const OptionValue<greeks> waiting = held();
+        if (waiting.value - static_cast<double>(jet::value(error.value)) <= strike_ - 1.0) {
+            return exercise;
+        }
+        return quote_of(terms_, spot_, static_cast<double>(option_.volatility.value[0]), waiting,
+                        error);
+    }
+
+    // What the put is worth if nobody exercises it right now.
+    [[nodiscard]] OptionValue<greeks> held() const {
+        OptionValue<greeks> result = european();
+        const SpotScalar early = premium() + near_zero();
+        result.value += static_cast<double>(jet::value(early));
+        if constexpr (greeks) {
+            result.parts = result.parts + early;
+        }
+        return result;
+    }
+
+    [[nodiscard]] OptionValue<greeks> european() const {
+        return european_put<greeks>(dates_, at_expiry_, terms_, option_.volatility, strike_,
+                                    log_strike_);
+    }
+
+    // What early exercise is worth.
+    template <class Level = OwnBoundaries>
+    [[nodiscard]] SpotScalar premium(const Level& level = {}) const {
+        return dates_.borrow > 0.0F ? premium_with<true>(level) : premium_with<false>(level);
+    }
+
+    // What both of them leave out, see dividend_near_zero.hpp. That is almost always nothing.
+    [[nodiscard]] SpotScalar near_zero() const {
+        if (dates_.count == 0U) {
+            return {};
+        }
+        // The stock before the ex-date against three times the dividend, in standard deviations.
+        // The first test is a quick one, because (1 - x / 8)^8 is less than exp(-x).
+        const Wide volatility = option_.volatility.value;
+        const float widest = volatility[0] * std::sqrt(dates_.last_ex_date);
+        float bound = std::max(1.0F - widest * (4.5F + 0.5F * widest) * 0.125F, 0.0F);
+        bound *= bound;
+        bound *= bound;
+        bound *= bound;
+        if (bits_of(3.0F * dates_.amount > (1.0F - jet::value(dates_.paid)) * bound) == 0U) {
+            return {};
+        }
+        const Wide per_root = reciprocal_root(dates_.to);
+        const Wide deviations = (quick_logarithm(Wide(3.0F * dates_.amount)) - net_stock() -
+                                 jet::value(dates_.growth) * dates_.to) *
+                                    (per_root * option_.volatility.per) +
+                                0.5F * volatility * (dates_.to * per_root);
+        const WideBits count = WideBits{} + static_cast<std::int32_t>(dates_.count);
+        const std::uint32_t matters = bits_of((all_places < count) & (deviations > -4.5F));
+        if (matters == 0U) {
+            return {};
+        }
+        return dates_.borrow > 0.0F ? near_zero_with<true>(matters)
+                                    : near_zero_with<false>(matters);
+    }
+
+    [[nodiscard]] const DividendDates<greeks>& dates() const { return dates_; }
+    // Nobody exercises before this period. If exercise pays only after the last ex-date, this is
+    // the number of dividends.
+    [[nodiscard]] std::size_t first() const { return first_; }
+    [[nodiscard]] const Option<greeks>& option() const { return option_; }
+    [[nodiscard]] const PeriodCurve<greeks>& curves() const { return curves_; }
+    [[nodiscard]] const Vector& start_gaps() const { return start_gaps_; }
+    [[nodiscard]] Wide start_gaps_by_date() const { return start_by_date_; }
+    // How much higher the log of the start curve is for every year that is left, right after the
+    // ex-date of each period.
+    [[nodiscard]] Vector later_slopes() const {
+        const Scalar last =
+            at_place(Vector(-option_.volatility.times(late_.slope_at_shortest(dates_.life))), 0U);
+        const Vector next = part_by_part(
+            curves_.slope(), [](const Wide part) { return take(part, (all_places + 1) & 15); });
+        return with(next, dates_.count - 1U, last);
+    }
+
+   private:
+    // What `held` gets wrong at today's boundary, in units of the spot. There, it should be what
+    // exercise pays.
+    [[nodiscard, gnu::noinline]] Scalar error_at(const Scalar& log_boundary) const {
+        const double boundary = exponential(static_cast<double>(jet::value(log_boundary)));
+        SinglePut there = *this;
+        there.move_to(spot_ * boundary);
+        const OptionValue<greeks> held_there = there.held();
+        Scalar error{};
+        value_in(error) = static_cast<float>(boundary * (held_there.value - (there.strike_ - 1.0)));
+        if constexpr (greeks) {
+            // The boundary moves with the inputs, too.
+            const float slope = held_there.parts.spot[0] + 1.0F;
+            jet::each<greek_inputs>([&](const auto i) {
+                error.others[i] = static_cast<float>(boundary) *
+                                  (held_there.parts.others[i] + slope * log_boundary.others[i]);
+            });
+        }
+        return error;
+    }
+    // The same put and the same boundary for another spot.
+    void move_to(const double spot) {
+        strike_ *= spot_ / spot;
+        spot_ = spot;
+        const double log_strike = logarithm(strike_);
+        const auto higher = static_cast<float>(log_strike - log_strike_);
+        log_strike_ = log_strike;
+        option_.strike = Wide{} + static_cast<float>(strike_);
+        option_.log_strike = Wide{} + static_cast<float>(log_strike_);
+        dates_ = DividendDates<greeks>(terms_, 1.0 / spot);
+        if (dates_.count > 0U) {
+            at_expiry_ = dates_.at_expiry();
+        }
+        last_ = last_ + higher;
+        curves_.base = curves_.base + higher;
+    }
+
+    // How the start gaps change from day to day, without dividends.
+    void find_start_by_date(const float log_root_of_life) {
+        using ByDate = Jet<Wide, 0, 1>;
+        const float root = std::sqrt(dates_.life);
+        const LateCurve<Wide, float> curve(option_.volatility.value[0], option_.volatility.per[0],
+                                           jet::value(dates_.rate), dates_.borrow, dates_.life);
+        const ByDate roots{root * load_vector<Wide>(last_points.root.data()),
+                           {},
+                           {(-0.5F / root) * load_vector<Wide>(last_points.root.data())}};
+        const ByDate logs{log_root_of_life + load_vector<Wide>(last_points.log_root.data()),
+                          {},
+                          {Wide{} - 0.5F / dates_.life}};
+        start_by_date_ = curve.gaps(roots, logs).others[0];
+    }
+    // The boundary right after each ex-date, from how much it rises in each period. `gaps` give the
+    // level at the last ex-date.
+    [[nodiscard]] Vector levels(const Vector& rise, const Vector& gaps) const {
+        const std::size_t count = dates_.count;
+        const Vector last = -option_.volatility.times(gaps);
+        Row<Vector> factors(
+            quick_exponential(part_by_part(rise, last, [&](const Wide x, const Wide y) {
+                return with(x, count, y, LastPoints::points);
+            })));
+        alignas(64) std::array<float, wide> amounts;
+        store_vector<Wide>(amounts.data(), curves_.amount);
+        reload(factors);
+        reload(amounts);
+        Vector after = as<Vector>(all<Wide>(1.0));
+        typename Row<Vector>::Scalar level = factors[count];
+        for (std::size_t i = count; i-- > 0U;) {
+            after = with(after, i, level);
+            level = (level + amounts[i]) * factors[i];
+        }
+        return after;
+    }
+
+    // --- The integrals ---
+
+    // Log of the spot without the dividends that are paid before each period.
+    [[nodiscard]] Wide net_stock() const {
+        return quick_logarithm(maximum(1.0F - jet::value(dates_.paid), all<Wide>(0.05)));
+    }
+    template <bool Cost>
+    [[nodiscard, gnu::noinline]] SpotScalar near_zero_with(std::uint32_t periods_) const {
+        const EarlierDividends<Rated, most_groups> earlier = dates_.earlier();
+        SpotScalar result = -1.0F * below_zero<greeks>(terms_, option_.volatility, 1.0 / spot_);
+        for (; periods_ != 0U; periods_ &= periods_ - 1U) {
+            const auto i = static_cast<std::size_t>(std::countr_zero(periods_));
+            const BeforeExDate<greeks> at{
+                dates_.to[i], dates_.amount[i],
+                at_most(at_place(curves_.wait, i), dates_.to[i] - dates_.from[i])};
+            result =
+                result +
+                total(nearly_worthless<Cost>(
+                    option_,
+                    earlier_at<most_groups>(earlier, WideBits{} + static_cast<std::int32_t>(i)), at,
+                    load_vector<Wide>(rules.sixteen.node.data()),
+                    load_vector<Wide>(rules.sixteen.weight.data())));
+        }
+        return result;
+    }
+
+    // The numbers for each point, whose period is in `which`.
+    [[nodiscard, gnu::always_inline]] PeriodBoundary<greeks> boundary_at(
+        const WideBits which, const std::size_t first, const std::size_t second) const {
+        const auto of = [&](const auto& x) { return take(x, which); };
+        PeriodBoundary<greeks> at;
+        at.active = of(curves_.active);
+        at.wait = of(curves_.wait);
+        at.unit = of(curves_.unit);
+        at.longer = of(curves_.longer);
+        at.deviation = of(curves_.deviation);
+        at.tilt = of(curves_.tilt);
+        at.beginning = {of(curves_.beginning.p), of(curves_.beginning.b),
+                        of(curves_.beginning.slope), of(curves_.beginning.width),
+                        of(curves_.beginning.rise)};
+        at.late_rest = of(curves_.late_rest);
+        // The terms of the second period are behind those of the first one.
+        const WideBits from = (which != static_cast<std::int32_t>(first)) & 16;
+        for (std::size_t k = 0; k < correction_terms; ++k) {
+            at.terms[k] =
+                part_by_part(terms_of_[first], terms_of_[second], [&](const Wide x, const Wide y) {
+                    return take(x, y, from + static_cast<std::int32_t>(k));
+                });
+        }
+        at.base = of(curves_.base);
+        at.risen = of(curves_.risen);
+        return at;
+    }
+    [[nodiscard, gnu::always_inline]] static PeriodTimes<Wide> times_at(
+        const PeriodTimes<Wide>& times, const WideBits which) {
+        const auto of = [&](const Wide x) { return take(x, which); };
+        return {of(times.from), of(times.to), of(times.rest), of(times.amount),
+                of(times.net_stock)};
+    }
+    [[nodiscard, gnu::always_inline]] static Placement placement_at(const Placement& at,
+                                                                    const WideBits which) {
+        const auto of = [&](const Wide x) { return take(x, which); };
+        return {of(at.low), of(at.height), of(at.steep), of(at.top), of(at.bend), of(at.speed)};
+    }
+    template <std::size_t Groups>
+    using EarlierByPlace = Earlier<greeks, Rated, Groups>;
+    template <std::size_t Groups>
+    [[nodiscard, gnu::always_inline]] EarlierByPlace<Groups> earlier_at(
+        const EarlierDividends<Rated, most_groups>& all_, const WideBits which) const {
+        EarlierDividends<Rated, Groups> result;
+        if constexpr (Groups > 0U) {
+            for (std::size_t g = 0; g < Groups; ++g) {
+                result.value[g] = take(all_.value[g], which);
+                result.date[g] = take(all_.date[g], which);
+                result.overlap[g] = take(all_.overlap[g], which);
+            }
+            result.dates = take(all_.dates, which);
+            result.pairs = take(all_.pairs, which);
+        }
+        return {result, option_.volatility};
+    }
+    template <bool Cost, class Level>
+    [[nodiscard]] SpotScalar premium_with(const Level& level) const {
+        const std::size_t count = dates_.count;
+        if (count == 0U) {
+            return greeks ? alone<Cost>() : before_expiry<Cost, 0>(level);
+        }
+        SpotScalar result = count == 1U   ? before_expiry<Cost, 1>(level)
+                            : count == 2U ? before_expiry<Cost, 2>(level)
+                                          : before_expiry<Cost, 3>(level);
+        if (first_ == count) {
+            return result;
+        }
+        const PeriodTimes<Wide> times{dates_.from, dates_.to, dates_.maturity - dates_.to,
+                                      dates_.amount, net_stock()};
+        const Placement placed = placement<Cost>(option_, curves_, times);
+        // Periods in which nobody exercises at prices that matter are left out.
+        const std::uint32_t active = bits_of(placed.height > 0.0F) & ((1U << count) - 1U);
+        if (active == 0U) {
+            return result;
+        }
+        Periods<Level> in{level, times, placed, {}};
+        if ((active >> 1U) != 0U) {
+            in.earlier = dates_.earlier();
+        }
+        result = result + for_all_periods<Cost>(in, active);
+
+        // Periods that can earn much need more points.
+        const std::uint32_t rich =
+            bits_of((jet::value(option_.rate) * option_.strike) * (times.to - times.from) > much);
+        const auto is_rich = [&](const std::size_t i) { return ((rich >> i) & 1U) != 0U; };
+        if ((active & 1U) != 0U) {
+            const PointRule& rule = is_rich(0U) ? rules.thirty_two : rules.sixteen;
+            if constexpr (greeks) {
+                result = result + first_period<Cost>(in, rule);
+            } else {
+                result = result + periods<Cost, 0>(in, 0U, 0U, rule);
+            }
+        }
+        std::uint32_t left = active & ~1U;
+        const auto next = [](std::uint32_t& some) {
+            const auto i = static_cast<std::size_t>(std::countr_zero(some));
+            some &= some - 1U;
+            return i;
+        };
+        // The integrand of the second period is steep at first if the period begins soon.
+        const auto begins_soon = [&](const float share) {
+            return times.from[1] < share * (times.to[1] - times.from[1]);
+        };
+        if constexpr (Cost) {
+            // Then the points of the first period are better there, too.
+            const bool soon = begins_soon(0.05F);
+            while (left != 0U) {
+                const std::size_t i = next(left);
+                const PointRule& rule =
+                    i == 1U && soon ? (is_rich(i) ? rules.thirty_two : rules.sixteen)
+                                    : (is_rich(i) ? rules.even_thirty_two : rules.even_sixteen);
+                result = result + one_period<Cost>(in, i, rule);
+            }
+        } else {
+            // Two periods share a vector, unless they are rich or steep.
+            const bool soon = begins_soon(0.5F);
+            for (std::uint32_t alone = left & (rich | (soon ? 2U : 0U)); alone != 0U;) {
+                const std::size_t i = next(alone);
+                left &= ~(1U << i);
+                result = result + one_period<Cost>(in, i, rules.sixteen);
+            }
+            while (left != 0U) {
+                const std::size_t i = next(left);
+                if (left == 0U) {
+                    return result + one_period<Cost>(in, i, rules.sixteen);
+                }
+                const std::size_t j = next(left);
+                result = result + (j > 2U ? periods<Cost, 3>(in, i, j, rules.eight)
+                                          : periods<Cost, 2>(in, i, j, rules.eight));
+            }
+        }
+        return result;
+    }
+
+    // Between the last ex-date and expiry.
+    template <bool Cost, std::size_t Groups, class Level>
+    [[nodiscard, gnu::noinline, gnu::flatten]] SpotScalar before_expiry(const Level& level) const {
+        EarlierDividends<Rated, Groups> earlier;
+        if constexpr (Groups > 0U) {
+            for (std::size_t g = 0; g < Groups; ++g) {
+                const WideBits place = WideBits{} + static_cast<std::int32_t>(g);
+                earlier.value[g] = take(at_expiry_.value, place);
+                earlier.date[g] = take(at_expiry_.date, place);
+                earlier.overlap[g] = take(at_expiry_.overlap, place);
+            }
+            earlier.dates = as<Rated>(dates_.all_dates);
+            earlier.pairs = as<Rated>(dates_.all_pairs);
+        }
+        const Wide past = dates_.life * load_vector<Wide>(last_points.past.data());
+        const Wide u = maximum(dates_.last_ex_date + past, all<Wide>(1e-10));
+        const Wide weight = dates_.life * load_vector<Wide>(last_points.weight.data());
+        const WideBits which = WideBits{} + static_cast<std::int32_t>(dates_.count);
+        return total(earned<Cost>(option_, EarlierByPlace<Groups>(earlier, option_.volatility), u,
+                                  level(which, Wide(dates_.maturity - u), last_), weight));
+    }
+    // The same without any dividends, with Greeks.
+    template <bool Cost>
+    [[nodiscard, gnu::noinline, gnu::flatten]] SpotScalar alone() const {
+        if constexpr (greeks) {
+            FirstPeriodSums sums;
+            const Wide u = dates_.life * load_vector<Wide>(last_points.past.data());
+            const Wide weight = dates_.life * load_vector<Wide>(last_points.weight.data());
+            add_earned<Cost>(
+                sums, option_, maximum(u, all<Wide>(1e-10)), last_.value,
+                {last_.others[0], last_.others[1], -option_.volatility.value * gaps_by_date_},
+                weight, Wide{}, Wide{} - 1.0F / dates_.life);
+            return total(sums.finished(option_));
+        } else {
+            return {};
+        }
+    }
+
+    template <class Level>
+    struct Periods {
+        const Level& level;
+        const PeriodTimes<Wide>& times;
+        const Placement& placed;
+        EarlierDividends<Rated, most_groups> earlier;
+    };
+
+    template <bool Cost, class Level>
+    [[nodiscard]] SpotScalar for_all_periods(const Periods<Level>& in,
+                                             const std::uint32_t active) const {
+        SpotScalar result{};
+        // With Greeks, the first period has its own way.
+        const WideBits counts = (all_places < static_cast<std::int32_t>(dates_.count)) &
+                                (all_places >= (greeks ? 1 : 0));
+        const auto counted = [&](const Wide part) { return only(counts, part); };
+        if constexpr (Cost) {
+            if (bits_of(counts & (in.placed.top < jet::value(curves_.beginning.p))) != 0U) {
+                result = total(part_by_part(
+                    surely_earned(option_, curves_, in.times, in.placed, dates_.paid), counted));
+            }
+        }
+        if constexpr (greeks) {
+            if ((active >> 1U) != 0U) {
+                const EarlierByPlace<most_groups> earlier(in.earlier, option_.volatility);
+                const Period<Cost, greeks, Wide, Rated, most_groups> period(
+                    option_, curves_, late_, in.times, in.placed, earlier);
+                result = result + total(part_by_part(period.moving_end(), counted));
+            }
+        }
+        return result;
+    }
+
+    // Any period but the first. Only the dividends before it matter.
+    template <bool Cost, class Level>
+    [[nodiscard, gnu::always_inline]] SpotScalar one_period(const Periods<Level>& in,
+                                                            const std::size_t i,
+                                                            const PointRule& rule) const {
+        return i == 1U   ? periods<Cost, 1>(in, i, i, rule)
+               : i == 2U ? periods<Cost, 2>(in, i, i, rule)
+                         : periods<Cost, 3>(in, i, i, rule);
+    }
+
+    // One period, or two that share a vector.
+    template <bool Cost, std::size_t Groups, class Level>
+    [[nodiscard, gnu::noinline, gnu::flatten]] SpotScalar periods(const Periods<Level>& in,
+                                                                  const std::size_t first,
+                                                                  const std::size_t second,
+                                                                  const PointRule& rule) const {
+        const WideBits which = all_places < 8 ? WideBits{} + static_cast<std::int32_t>(first)
+                                              : WideBits{} + static_cast<std::int32_t>(second);
+        const PeriodBoundary<greeks> boundary = boundary_at(which, first, second);
+        const PeriodTimes<Wide> times = times_at(in.times, which);
+        const Placement placed = placement_at(in.placed, which);
+        const EarlierByPlace<Groups> earlier = earlier_at<Groups>(in.earlier, which);
+        const Period<Cost, greeks, Wide, Rated, Groups> period(option_, boundary, late_, times,
+                                                               placed, earlier);
+        SpotScalar result{};
+        for (std::size_t point = 0; point < rule.vectors * wide; point += wide) {
+            result = result + total(period.at(load_vector<Wide>(rule.node.data() + point),
+                                              load_vector<Wide>(rule.weight.data() + point),
+                                              [&](const auto& left, const auto& own) {
+                                                  return in.level(which, left, own);
+                                              }));
+        }
+        return result;
+    }
+
+    template <bool Cost, class Level>
+    [[nodiscard, gnu::noinline, gnu::flatten]] SpotScalar first_period(
+        const Periods<Level>& in, const PointRule& rule) const {
+        const WideBits which{};
+        const PeriodBoundary<true> boundary = boundary_at(which, 0U, 0U);
+        const PeriodTimes<Wide> times = times_at(in.times, which);
+        const Placement placed = placement_at(in.placed, which);
+        const FirstPeriod<Cost, Wide> period(option_, boundary, late_, times, placed);
+        FirstPeriodSums sums;
+        for (std::size_t point = 0; point < rule.vectors * wide; point += wide) {
+            period.add(sums, load_vector<Wide>(rule.node.data() + point),
+                       load_vector<Wide>(rule.weight.data() + point));
+        }
+        return total(sums.finished(option_));
+    }
+
+    const ExpiryTerms terms_;
+    double spot_;
+    double strike_;  // in units of the spot
+    double log_strike_;
+    DividendDates<greeks> dates_;
+    Option<greeks> option_;
+    typename DividendDates<greeks>::AtExpiry at_expiry_{};
+    PeriodCurve<greeks> curves_;
+    LatePolynomial<Vector> late_;
+    Vector start_gaps_;
+    Wide start_by_date_{};
+    Vector last_;        // log of the boundary at `last_points`, in units of the spot
+    std::size_t first_;  // see first()
+    Scalar rise_today_;
+    std::array<Vector, most_dividends> terms_of_;  // see SingleCorrections
+    Wide gaps_by_date_;
+};
+
+}  // namespace dp::fast

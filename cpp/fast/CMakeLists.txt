@@ -32,7 +32,9 @@ set(
     src/table.cpp
     src/trees.cpp
 )
-set(DP_FAST_WARNINGS -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
+# Without AVX-512, a vector of sixteen floats is passed in memory. GCC notes that other flags would
+# change that, but every program here is built with the same flags as its library.
+set(DP_FAST_WARNINGS -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror -Wno-psabi)
 
 # The same sources are built twice.
 #
@@ -87,7 +89,8 @@ function(dp_fast_record_flags program)
 endfunction()
 
 foreach(library dp_fast dp_fast_portable)
-    foreach(subject math pricers boundary network dividend_put)
+    foreach(subject math pricers boundary network dividend_put wide dividend_curves dividend_network
+                    dividend_formula)
         set(name ${library}_test_${subject})
         add_executable(${name} tests/test_${subject}.cpp)
         target_link_libraries(${name} PRIVATE ${library} dp::core)
@@ -117,6 +120,13 @@ find_package(Threads REQUIRED)
 add_executable(dp_compare_dividend_labels apps/compare_dividend_labels.cpp)
 target_link_libraries(dp_compare_dividend_labels PRIVATE dp_fast_portable Threads::Threads)
 target_compile_options(dp_compare_dividend_labels PRIVATE ${DP_FAST_WARNINGS})
+# The formula has other code for processors without AVX-512, so it is checked with both libraries.
+foreach(library dp_fast dp_fast_portable)
+    string(REPLACE dp_fast dp_check_dividend_formula name ${library})
+    add_executable(${name} apps/check_dividend_formula.cpp)
+    target_link_libraries(${name} PRIVATE ${library} Threads::Threads)
+    target_compile_options(${name} PRIVATE ${DP_FAST_WARNINGS})
+endforeach()
 foreach(program all_cores benchmark compare_labels price time)
     add_executable(dp_${program} apps/${program}.cpp)
     target_link_libraries(dp_${program} PRIVATE dp_fast dp::core Threads::Threads)
@@ -145,3 +155,8 @@ add_test(NAME dp_compare_labels_runs_one_method
          COMMAND dp_compare_labels ${CMAKE_CURRENT_BINARY_DIR}/few.csv 16 10 16 96 grid 200 400)
 add_test(NAME dp_compare_dividend_labels_runs
          COMMAND sh -c "$<TARGET_FILE:dp_compare_dividend_labels> < ${PROJECT_SOURCE_DIR}/tests/dividend_labels.txt")
+# This program needs no grids of the PDE.
+foreach(program dp_check_dividend_formula dp_check_dividend_formula_portable)
+    add_test(NAME ${program}_runs
+             COMMAND sh -c "grep -v grids ${PROJECT_SOURCE_DIR}/tests/dividend_labels.txt | $<TARGET_FILE:${program}>")
+endforeach()
