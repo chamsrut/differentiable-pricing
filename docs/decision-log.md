@@ -1942,3 +1942,36 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#whole-stock),
   [project-state.md](project-state.md), DEC-065
+
+### DEC-067 — The pricer of task 10C passed gate 2, and its networks should change
+
+- **Status:** Active. The change of the networks needs the approval of the project owner, and no
+  attempt starts before that
+- **Context:** The plan that DEC-063 approved describes a formula from throwaway code. The pricer
+  for puts is now in the repository, with all five Greeks (`cpp/fast/src/dividend_*.hpp`). With the
+  exact boundary in place of a network, its prices have an RMSE of 3.7e-7 of spot, and 6.0e-7 near
+  the boundary. The limits of gate 2 are 1e-6 and 2e-6. Two reviews of the code were done before
+  that, and their findings are fixed.
+- **Decision:**
+  - **The formula changed in its details, not in its idea.** The points of the integrals lie
+    elsewhere, and their number depends on the interest in a period. The dividends before a point
+    are gathered in at most three groups. The terms of a correction are powers instead of Chebyshev
+    polynomials, in units of $\sigma\sqrt{\delta_i}$. The start curve has a store of its own, and
+    the boundary without dividends is a polynomial between six times. Two terms for a stock that
+    falls to zero are new (DEC-064). The plan has the whole table.
+  - **The Greeks are exact derivatives with three exceptions**, which the plan lists. The points of
+    the integrals do not move with the inputs. Gamma in the first period, and theta everywhere, come
+    from the Black–Scholes equation. Near the boundary, theta takes the known error and the boundary
+    as fixed from day to day.
+  - **Proposed: networks without memory.** The approved ones walk back from expiry and carry a few
+    numbers along. The new ones work on each period by itself, and also see some numbers of the next
+    two periods. They are 32, 48, and 96 wide, because a vector holds 16 numbers, and they have
+    1,481, 2,169, and 4,233 weights. The measurements of DEC-066 were made with such networks. The
+    control network and the number of attempts stay as they are.
+- **Consequences:** No range and no limit changes. Outside the promised range, the formula itself can
+  be wrong, not only the network. With two dividends within a day of each other among small ones, a
+  price was off by up to 7% of the spot. So the pricer has to check the range before it uses the
+  formula, and give other contracts to a classical method.
+- **Authoritative links:**
+  [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#exact-form),
+  [american-dividend-attempts.jsonl](american-dividend-attempts.jsonl), DEC-063, DEC-064, DEC-066

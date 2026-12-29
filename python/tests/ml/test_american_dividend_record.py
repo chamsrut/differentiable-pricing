@@ -55,8 +55,12 @@ def test_only_a_finished_report_of_the_same_gate_is_recorded(tmp_path, checks) -
     assert not path.exists()
 
 
-def test_the_record_in_git_says_that_gate_1_passed(checks) -> None:
-    gates = [entry for entry in read_record(RECORD) if entry["event"] == "gate"]
-    last = [entry for entry in gates if entry["gate"] == 1][-1]
+@pytest.mark.parametrize(
+    ("gate", "script"),
+    [(1, "check_american_dividend_labels"), (2, "check_american_dividend_formula")],
+)
+def test_the_record_in_git_says_that_a_gate_passed(gate, script, monkeypatch) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    last = [entry for entry in read_record(RECORD) if entry.get("gate") == gate][-1]
     assert last["passed"] is True
-    assert set(last["checks"]) == checks.CHECKS
+    assert set(last["checks"]) == importlib.import_module(script).CHECKS

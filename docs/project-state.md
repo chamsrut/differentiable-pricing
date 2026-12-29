@@ -235,12 +235,18 @@ authoritative for them.
 
 ## Exact next task
 
-**Step 3, cash dividends: write the pricer in C++ in the repository, and pass gate 2.**
+**Step 3, cash dividends: write the model file, the data generator, and the training code.**
 [Task 10C](tasks/active/task-10c-cash-dividends.md) has the plan, and the project owner approved its
-settings (DEC-063). The solver for the training prices of puts is done
-(`cpp/fast/src/dividend_put.cpp`), and gate 1 passed: on 4,000 prices, the PDE differs from it by an
-RMSE of 6e-9 of spot, and the limit is 1e-7. `docs/american-dividend-attempts.jsonl` has the whole
-result. All five Greeks of the pricer are exact derivatives of its own price.
+settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result of every gate.
+
+- **The solver for the training prices** of puts is done (`cpp/fast/src/dividend_put.cpp`), and gate
+  1 passed: on 4,000 prices, the PDE differs from it by an RMSE of 6e-9 of spot. The limit is 1e-7.
+- **The pricer for a single put** is done, with all five Greeks (`cpp/fast/src/dividend_single.hpp`),
+  and gate 2 passed: with the exact boundary in place of a network, its RMSE is 3.7e-7 of spot. The
+  limit is 1e-6. It still lacks a trained network, the calls, the check of the range, and the change
+  to a classical method.
+- **The networks of the first attempts should change**, and the project owner has to approve that
+  before an attempt starts (DEC-067).
 
 **The first speed comparison missed one limit.** For single prices, the network's pricer was 2.7
 times as fast as the best classical method, a new one that was written for this comparison. The
@@ -254,11 +260,11 @@ preparation.
 pricer needs 58% to 67% of the time of the fastest classical method for the prices, and 68% to 76%
 with all Greeks. That is 0.2 to 0.3 ms and 0.5 to 0.7 ms on one core. The plan has the
 [numbers](tasks/active/task-10c-cash-dividends.md#whole-stock). So the network stays. What it does to
-the accuracy is only known after the training. All of these pricers are still prototypes outside the
-repository.
+the accuracy is only known after the training. The pricers for a whole stock and the classical method
+are still prototypes outside the repository.
 
-**Next**, the pricer in C++ and gate 2, in the cloud session, then the generator and the training
-code. The plan also settles the condition of DEC-062: how the pricer passes from the network to
+**Next**, the model file with gate 3, the generator, and the training code, in the cloud session. The
+plan also settles the condition of DEC-062: how the pricer passes from the network to
 another method without a jump, and how a test looks at both sides of every switch. The first rental
 of a machine comes after that, and the project owner starts it.
 

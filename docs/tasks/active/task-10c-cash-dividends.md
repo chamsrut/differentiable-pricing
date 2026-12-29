@@ -3,13 +3,14 @@
 ## Status
 
 `Active`. The project owner approved the design and the [open values](#open-values) before any
-network was trained (DEC-063). Gate 1 has passed. In the [first speed
+network was trained (DEC-063). Gates 1 and 2 have passed. In the [first speed
 comparison](#first-speed-comparison), the network's pricer was 2.7 times as fast as the best
 classical method for single prices, and the limit is 3 times. **That limit was missed.** The project
 owner decided to go on, and to let the speed for a [whole stock](#whole-stock) decide instead
 (DEC-065). There, an untrained network keeps the limit: its pricer needs 58% to 76% of the time of
 the fastest classical method, and the limit is 80%. No network has been trained, no dataset exists,
-and no machine has been rented for this task.
+and no machine has been rented for this task. The networks of the first attempts [should
+change](#attempts), and the project owner has not approved that yet (DEC-067).
 
 This is step 3 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -70,9 +71,10 @@ best to exercise. A formula does the rest.
    without dividends, plus the effect of the next dividend. That effect has almost the same shape
    for all options. The shape depends on the time before the ex-date and, a little, on the borrow
    cost.
-3. **Network.** It corrects the guess. It walks from expiry back to today, one step for each
-   dividend, and carries a few numbers along. So the same few weights work for any number of
-   dividends, of any size, on any date.
+3. **Network.** It corrects the guess, for each period by itself. For that, it also sees some
+   numbers of the next two periods. So the same few weights work for any number of dividends, of any
+   size, on any date. (The first draft walked from expiry back to today and carried a few numbers
+   along, see [attempts](#attempts).)
 4. **Known error.** As in step 2, the pricer measures its own error at today's boundary and
    subtracts it nearby.
 
@@ -100,19 +102,34 @@ crosses it.
 
 ### Exact form
 
-All amounts are in units of the strike. Dividend $D_i$ falls on the ex-date $t_i$.
+All amounts are in units of the strike. Dividend $D_i$ falls on the ex-date $t_i$. The code is
+`cpp/fast/src/dividend_*.hpp`. This table describes the pricer that passed gate 2. It differs from
+the first draft in several places, which DEC-067 lists.
 
 | Part | Form |
 |---|---|
 | Price of a put | European price plus $\sum_i\int e^{-ru}\,\mathbb{E}[(r-qS_u)\,1_{S_u<B(u)}]\,du$, with one integral for each period, where $B$ is the exercise boundary. This needs $q\ge0$. With a negative yield, the exercise region before an ex-date also has a lower end |
 | Where a put is never exercised | In the last $\delta_i=\ln(1+D_i)/r$ years before an ex-date, because the dividend is worth more than the interest until then. If every dividend is worth more than the interest since the ex-date before it, or since today, there is no exercise at all before the last ex-date |
-| Start curve, a time $y+\delta_i$ before the ex-date | $\ln B\approx\ln(L+D_i)+\varepsilon\,b(\xi,a)+\ln(1+\varepsilon t)-\varepsilon t+b_0(\tau+y)-b_0(\tau)$. Here $L$ is the boundary right after the ex-date, $\kappa=qL/(r-qL)$, $\delta'=\delta_i(1+\kappa)$, $\varepsilon=\sigma\sqrt{\delta'}$, $a=\kappa\varepsilon$, $\xi=(y+\delta_i)/\delta'-1$, and $t=\min(0,\xi/(a(1+\xi)))$. $b_0$ is the log-boundary without dividends, as a function of the time to expiry, from the start formula of step 2, and $b_0(\tau)=\ln L$ |
-| The shared shape $b(\xi,a)$ | With $\theta=1+\xi$ it solves $0=1-\theta(1-ab)+\theta H_2(b/\sqrt\theta)-\frac{a}{3}\theta^{3/2}H_3(b/\sqrt\theta)+\int_0^\theta\big[(1-ab)\Phi(d)+a\sqrt{\theta-\theta'}\,\varphi(d)\big]d\theta'$, where $d=(b(\theta')-b(\theta))/\sqrt{\theta-\theta'}$ and $H_n(x)=\mathbb{E}[\max(Z+x,0)^n]$ for a standard normal $Z$. It is solved once and stored. The combination $\xi-a(1+\xi)b$, as a function of $b$, changes little with $a$, so the store is small |
-| Correction by the network | $\sigma\sqrt{y+\delta_i}\,\sum_{k=0}^{4}c_kT_k(2z-1)$ with $z=\ln(1+y/c)/\ln(1+Y/c)$ and $c=\delta_i\,(0.03+\kappa)$, where $Y$ is the length of the period less $\delta_i$. The period before expiry uses the form of step 2 |
-| Points of the integral | 24 Gauss–Legendre points in each period, spread evenly in $z$. They start where the boundary comes within 4.5 standard deviations of the stock. If the stock is close to the boundary when a period begins, the points lie closer together there |
-| The stock after dividends | $S_u=Se^{\mu u+\sigma W_u}-\sum_jD_je^{\mu(u-t_j)+\sigma(W_u-W_{t_j})}$ with $\mu=r-q-\sigma^2/2$. Let $\ell=W_u+\sum_jb_jW_{t_j}$, where $b_j$ is dividend $j$ relative to the boundary. As $\ell$ rises, the mean of $S_u$ for that $\ell$ passes every positive level exactly once. So the chance of $S_u<B$ is one normal probability. The European price also gets a term for the variance that is left |
-| A spot of zero | In the project's dividend model, the spot stops at zero. The labels include that exactly. The formula has to add it for a large dividend shortly before expiry, where it can matter |
-| Inputs of the network | For each period, 13 numbers built from $r$, $q$, $\sigma$, the dividend, the length of the period, and the boundary right after the ex-date, together with the numbers that it carries along |
+| Start curve, a time $y+\delta_i$ before the ex-date | $\ln B\approx\ln(L+D_i)+\varepsilon\,b(\xi,a)+\ln(1+\varepsilon t)-\varepsilon t+b_0(\tau+y+\delta_i)-b_0(\tau)$. Here $L$ is the boundary right after the ex-date, $\kappa=qL/(r-qL)$, $\delta'=\delta_i(1+\kappa)$, $\varepsilon=\sigma\sqrt{\delta'}$, $a=\kappa\varepsilon$, $\xi=(y+\delta_i)/\delta'-1$, and $t=\min(0,\xi/(a(1+\xi)))$. $b_0$ is the log-boundary without dividends, as a function of the time to expiry. The start formula of step 2 gives it at six times, and a polynomial in the fourth root of the time connects them |
+| The shared shape $b(\xi,a)$ | With $\theta=1+\xi$ it solves $0=1-\theta(1-ab)+\theta H_2(b/\sqrt\theta)-\frac{a}{3}\theta^{3/2}H_3(b/\sqrt\theta)+\int_0^\theta\big[(1-ab)\Phi(d)+a\sqrt{\theta-\theta'}\,\varphi(d)\big]d\theta'$, where $d=(b(\theta')-b(\theta))/\sqrt{\theta-\theta'}$ and $H_n(x)=\mathbb{E}[\max(Z+x,0)^n]$ for a standard normal $Z$. The combination $\zeta=\xi-a(1+\xi)b$, as a function of $b$, changes little with $a$. So one curve for $a=0$ is stored, as 32 polynomials of fourth order over the place $p=\ln(1+\zeta/0.02)+0.6\,b$ |
+| Correction by the network | $\sigma\sqrt{\delta_i}\,\sum_{k=0}^{4}c_kz^k$ with $z=(w+0.05)/(W+0.05)$ and $w=\ln(1+\zeta/0.02)$, where $W$ is $w$ at the beginning of the period. Before expiry it is $\sigma\sqrt t\,\sum_{k=0}^{9}c_kT_k(2x-1)$, where $t$ is the time that is left, $x^2$ is $t$ as a share of the time since the last ex-date, and $T_k$ are the Chebyshev polynomials |
+| Points of the integral | They are spread evenly in $p$. Gauss–Legendre points: 16 in the first period, 8 or 16 in the later ones, and 15 before expiry. With a borrow cost, a later period has 16 evenly spaced points with a corrected end. There are twice as many where the strike earns more than 2% interest in a period. They start where the boundary comes within 4 standard deviations of the stock. If the stock is close to the boundary when a period begins, they lie closer together there. While the stock is surely below the boundary, the integral has a closed form |
+| The stock after dividends | $S_u=Se^{\mu u+\sigma W_u}-\sum_jD_je^{\mu(u-t_j)+\sigma(W_u-W_{t_j})}$ with $\mu=r-q-\sigma^2/2$. Let $\ell=W_u+\sum_jb_jW_{t_j}$, where $b_j$ is dividend $j$ relative to the boundary. As $\ell$ rises, the mean of $S_u$ for that $\ell$ passes every positive level exactly once. So the chance of $S_u<B$ is one normal probability. The dividends are gathered in at most three groups for this. The European price also gets a term for the variance that is left |
+| A spot of zero | In the project's dividend model, the spot stops at zero. So the formula subtracts a put with the last dividend as its strike. It also adds the exercise of a stock that is worth less than about one dividend. Both only matter for a large dividend, and otherwise they are skipped |
+| Known error | At today's boundary, a put that is held is worth what exercise pays. The pricer measures its error there and subtracts it. The share that it subtracts falls to zero over the next $0.25\,\sigma\sqrt T$ in $\ln S$ |
+| Inputs of the network | 4 numbers of the option: $r\sqrt t/\sigma$, $q\sqrt t/\sigma$, $\sigma\sqrt t$, and $\sqrt t$, where $t$ is the time from the last ex-date to expiry. For each period, 10 numbers built from $r$, $q$, $\sigma$, the dividend, the length of the period, the time to expiry, and the start curve. A period also sees 5 numbers of the next one and 3 of the one after that |
+
+**How exact the Greeks are.** They are exact derivatives of the price, with three exceptions:
+
+- The points of the integrals stay where they are when an input changes, except at the end of a
+  period. The error of the integral depends a little on where its points lie, and the Greeks leave
+  that out.
+- In the first period, gamma comes from the Black–Scholes equation, and so does theta everywhere.
+  The price solves that equation as long as the boundary stays the same from day to day.
+- Near the boundary, theta leaves out how the known error and the boundary change from day to day.
+
+Gate 3 compares all of them with shifted inputs. Its report shows the puts for which the known error
+matters on their own.
 
 ### Exploratory measurements
 
@@ -407,6 +424,17 @@ An attempt is one training run, or one weight edit together with its comparison.
 | 5, 6 | The best design so far, with two other seeds | | Was the result luck? |
 | 7–10 | Reserve | | The reason is recorded before the run |
 
+**Proposed change, not approved yet (DEC-067).** The networks of attempts 1 to 3 have no memory.
+Each period sees some numbers of the next two periods instead. They are 32, 48, and 96 wide, with
+1,481, 2,169, and 4,233 weights.
+
+- **Why no memory:** the correction of a period depends mostly on the period itself and on the level
+  after its ex-date, and the start curve already carries that level from one period to the next.
+  In a short exploratory training, a memory gave no better result.
+- **Why these widths:** a vector holds 16 numbers, so 24 units take as long as 32.
+- **Before expiry,** the network returns the ten terms of a polynomial instead of the values at the
+  points of the integral, so the boundary stays smooth.
+
 - **Speed comes first.** The time of the pricer does not depend on the values of its weights. So it
   is compared with all rivals before anything is trained and before any machine is rented. If the
   speed limit for a whole stock is out of reach, the network is dropped (DEC-065).
@@ -514,6 +542,14 @@ If gate 1, 2, 3, or 9 fails, fix the cause. If no attempt passes gates 4 to 6, o
 fails gate 7, the result is a no-go, and the final set stays closed. Never loosen a gate after
 seeing a result.
 
+**Passed so far.** [The record](../../american-dividend-attempts.jsonl) has every number.
+
+| Gate | What was compared | RMSE | Limit |
+|---|---|---:|---:|
+| 1 | 4,000 labels of puts with the PDE | 6.0e-9 | 1e-7 |
+| 2 | 3,636 prices of the formula with the reference | 3.7e-7 | 1e-6 |
+| 2 | 653 more prices, near the boundary | 6.0e-7 | 2e-6 |
+
 ## A change to the roadmap
 
 Section 13 of the roadmap said that the labels and the reference come from the PDE. This plan keeps
@@ -576,5 +612,4 @@ session, as described in [../../agent-system.md](../../agent-system.md).
 
 ## Next step
 
-The pricer in C++ in the repository, and gate 2, in the cloud session. After that come the generator
-and the training code.
+The model file, the generator, and the training code, in the cloud session. Then the first rental.
