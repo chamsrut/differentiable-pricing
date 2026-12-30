@@ -235,8 +235,7 @@ authoritative for them.
 
 ## Exact next task
 
-**Step 3, cash dividends: the project owner decides about the last changes of the plan and starts the
-first rental.**
+**Step 3, cash dividends: the project owner starts the first rental.**
 [Task 10C](tasks/active/task-10c-cash-dividends.md) has the plan, and the project owner approved its
 settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result of every gate.
 
@@ -250,9 +249,9 @@ settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result
   model file, the training with its record, the check for gate 3, a script for MLflow, and the
   scripts that rent the machine. Four preliminary reviews looked at it, and their findings are
   fixed. It has only been tried on small random data. There is no dataset yet.
-- **Some parts of the approved plan should change**: the networks of the first attempts, their
-  training, one edge of the range, and which puts count for gamma. The project owner has to approve
-  that before an attempt starts (DEC-067 to DEC-070).
+- **Some parts of the plan changed before any training**: the networks of the first attempts, their
+  training, one edge of the range, and which puts count for gamma. The project owner approved that
+  (DEC-071).
 - **The main risk is the largest error.** In tests with a twentieth of the data, the smallest
   network had a price RMSE of 3.5e-6 of spot on new problems, close to the limit of 3e-6. Its
   largest error was 2.0e-4, and the limit is 1e-4. The RMSE of delta was 1.4e-4, and that limit is
@@ -274,7 +273,7 @@ the accuracy is only known after the training. The pricers for a whole stock and
 are still prototypes outside the repository.
 
 **Next**, the project owner starts the first rental with `scripts/verda_training.py`, for the dataset
-and the first four attempts. Gate 3 then checks each model file. Meanwhile, the pricers for a whole
+and the first four attempts. It is approved (DEC-071). Gate 3 then checks each model file. Meanwhile, the pricers for a whole
 stock, the calls, and the check of the range move into the repository. The plan also settles the
 condition of DEC-062: how the pricer passes from the network to another method without a jump, and
 how a test looks at both sides of every switch.

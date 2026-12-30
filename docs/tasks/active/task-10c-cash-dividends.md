@@ -9,10 +9,10 @@ classical method for single prices, and the limit is 3 times. **That limit was m
 owner decided to go on, and to let the speed for a [whole stock](#whole-stock) decide instead
 (DEC-065). There, an untrained network keeps the limit: its pricer needs 58% to 76% of the time of
 the fastest classical method, and the limit is 80%. No network has been trained, no dataset exists,
-and no machine has been rented for this task. Some parts of the approved plan should change before
-that: [the networks](#attempts), [their training](#dataset-and-training), [one edge of the
-range](#open-values), and [which puts count for gamma](#errors). The project owner has not approved
-these changes yet (DEC-067 to DEC-070).
+and no machine has been rented for this task. Some parts of the plan changed before that: [the
+networks](#attempts), [their training](#dataset-and-training), [one edge of the
+range](#open-values), and [which puts count for gamma](#errors). The project owner approved these
+changes, and the first rental (DEC-071).
 
 This is step 3 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -352,10 +352,10 @@ The project owner approved all of these (DEC-063).
 | Spot | 50% to 200% of the strike | not an input |
 | Calls only: what the borrow cost alone makes early exercise worth, by a bound in closed form | at most 1e-7 of the spot | no network |
 
-**Proposed change, not approved yet (DEC-069).** For small dividends, both ranges would count the
+**Changed before any training (DEC-069, DEC-071).** For small dividends, both ranges count the
 interest *less the borrow cost*: what the strike earns since the ex-date before, less what it costs
 to borrow a stock that is worth the strike. That is what early exercise earns there. If a dividend
-takes most of it, exercise only pays for moments, and a network learns that poorly. The change takes
+takes most of it, exercise only pays for moments, and a network learns that poorly. The change took
 2.6% of the random problems out of the promised range, all with a borrow cost. They go to the
 classical method, like the others in the gap.
 
@@ -446,7 +446,7 @@ An attempt is one training run, or one weight edit together with its comparison.
 | 5, 6 | The best design so far, with two other seeds | | Was the result luck? |
 | 7–10 | Reserve | | The reason is recorded before the run |
 
-**Proposed change, not approved yet (DEC-067, DEC-068).** These designs would replace the first four:
+**Changed before any training (DEC-067, DEC-071).** These designs replace the first four:
 
 | No. | Design | Weights | Purpose |
 |---|---|---:|---|
@@ -479,7 +479,7 @@ An attempt is one training run, or one weight edit together with its comparison.
 - **Holdouts.** `holdout_1` is for checks along the way, and every use is logged. `holdout_2` is
   opened once, for the chosen network.
 - **Tests of the code** use at most 10,000 random contracts of their own and take minutes at most.
-  They are not attempts, and no choice may rest on them. The proposed changes below [make an
+  They are not attempts, and no choice may rest on them. The project owner approved [one
   exception](#tests-of-the-training).
 
 ### Dataset and training
@@ -508,7 +508,7 @@ An attempt is one training run, or one weight edit together with its comparison.
 - **Method.** Adam first, then second-order steps, in double precision. The step with the lowest
   price RMSE on `validation` is kept.
 
-**Proposed changes, not approved yet (DEC-068 to DEC-070).** The training would work like this:
+**Changed before any training (DEC-068 to DEC-071).** The training works like this:
 
 - **Every error is measured after the whole C++ pricer,** with its rounding, its points, and its
   correction at the boundary. The pricer also says how each price and delta reacts to every number
@@ -538,11 +538,12 @@ An attempt is one training run, or one weight edit together with its comparison.
 ### Tests of the training
 
 These settings, the units of the network, and the edge of the range come from tests of the code,
-although no choice may rest on such tests. That is why the project owner has to approve them. They
-are the same for every attempt, and no choice between networks rests on them. The tests trained the
-smallest network on 10,000 random problems, a twentieth of the real dataset, for 40 to 100 steps.
-This table shows its errors on 10,000 other problems from the promised range. Prices are in
-millionths of the spot. Neither set belongs to a partition.
+although no choice may rest on such tests. The project owner knew that and approved the exception
+(DEC-071). They are the same for every attempt, and no choice between networks rests on them.
+
+The tests trained the smallest network on 10,000 random problems, a twentieth of the real dataset,
+for 40 to 100 steps. This table shows its errors on 10,000 other problems from the promised range.
+Prices are in millionths of the spot. Neither set belongs to a partition.
 
 | Changes so far | Price RMSE | 99th percentile | Largest | Delta RMSE |
 |---|---:|---:|---:|---:|
@@ -569,7 +570,7 @@ millionths of the spot. Neither set belongs to a partition.
 ### Errors
 
 - All errors are those of the C++ pricer, for puts and calls separately and together.
-- **Proposed change, not approved yet (DEC-069, DEC-070): which puts count for gamma.** At the
+- **Changed before any training (DEC-069 to DEC-071): which puts count for gamma.** At the
   exercise boundary, gamma jumps from its full size to zero. If the labels hold a put and the pricer
   exercises it, or the other way round, the error is the whole gamma, although both prices are
   almost the same. To keep the limit of 3e-4 with these puts, a method would have to know the
@@ -749,6 +750,5 @@ session, as described in [../../agent-system.md](../../agent-system.md).
 
 ## Next step
 
-The project owner decides about the proposed changes (DEC-067 to DEC-070) and starts the first
-rental. Meanwhile, the pricers for a whole stock, the calls, and the check of the range move into
-the repository.
+The project owner starts the first rental, which is approved (DEC-071). Meanwhile, the pricers for a
+whole stock, the calls, and the check of the range move into the repository.

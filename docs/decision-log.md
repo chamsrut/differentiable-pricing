@@ -2079,3 +2079,29 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#acceptance-gates),
   DEC-067, DEC-068, DEC-069
+
+### DEC-071 — The changed networks, training, range, and rule for gamma of task 10C are approved
+
+- **Status:** Active
+- **Context:** DEC-067 to DEC-070 proposed changes to the plan that DEC-063 approved. No network had
+  been trained, no dataset existed, and no machine had been rented.
+- **Decision:** The project owner approved the changes, together with the first rental:
+  - **Networks.** Attempts 1 to 3 are 32, 48, and 96 wide, with 1,481, 2,169, and 4,233 weights, and
+    they carry no memory. The control has 4,207 weights (DEC-067).
+  - **Training.** It makes second-order steps from the beginning, on the errors of the whole C++
+    pricer, as DEC-068 to DEC-070 describe.
+  - **Range.** For small dividends, the interest counts less the borrow cost (DEC-069).
+  - **Gamma.** Its limit only counts puts for which the labels and the pricer agree on exercise.
+    They may disagree for at most 0.1% of the puts (DEC-070).
+  - **An exception.** These settings come from tests of the code, although the plan says that no
+    choice may rest on such tests. The project owner was told so before approving them.
+  - **The first rental.** One spot machine at Verda writes the dataset and trains attempts 1 to 4.
+    That probably takes two and a quarter hours and costs €3.60 before VAT. The script deletes the
+    machine after three hours in any case, for about €4.80 at most. The project owner starts it.
+- **Consequences:** From the first attempt on, the settings no longer change, and the record holds
+  the digest of `configs/american_dividend_network_v1.toml`. No limit is loosened, and every later
+  rental needs its own approval. The main risk is known: in the tests, the smallest network missed
+  the limits for the RMSE of the price, the largest error, and the RMSE of delta.
+- **Authoritative links:**
+  [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md), DEC-063,
+  DEC-067, DEC-068, DEC-069, DEC-070
