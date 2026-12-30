@@ -3,7 +3,7 @@
 #
 # The project owner approved the limits before any network was trained (DEC-063). The attempts, their
 # training, and which puts count for gamma have changed since then, and that still needs an approval
-# (DEC-067 to DEC-069). The training settings are the same for every attempt. They come from tests of
+# (DEC-067 to DEC-070). The training settings are the same for every attempt. They come from tests of
 # the code on random problems that belong to no partition. Once the first attempt has started, do not
 # edit this file, not even a comment: the record of attempts holds its digest.
 
@@ -18,8 +18,7 @@ record = "docs/american-dividend-attempts.jsonl"
 output = "artifacts/american-dividend-network-v1"
 
 # Largest errors allowed. The price, vega, theta, and rho are divided by the spot. Gamma is the
-# change of delta for a move of 1%, theta is per day, and rho is per percentage point. Gamma counts
-# where the labels and the pricer agree on exercise, because it jumps at the boundary (DEC-069).
+# change of delta for a move of 1%, theta is per day, and rho is per percentage point.
 [limits.all]
 price_rmse = 3e-6
 price_p99 = 1.5e-5
@@ -37,6 +36,12 @@ price_largest = 1e-4
 delta_rmse = 3e-4
 vega_rmse = 5e-4
 
+# Gamma jumps to zero where a put is exercised. So it only counts for a put if the labels and the
+# pricer agree whether it is, which means that its price is exactly its exercise value (DEC-070).
+# They may disagree for this share of the puts.
+[limits.exercise]
+most_disagree = 0.001
+
 # Gate 3: the largest differences between C++ and Python on the test vectors of a model.
 [limits.model_file]
 price = 5e-7
@@ -46,15 +51,19 @@ vega = 1e-4
 theta = 1e-7
 rho = 1e-6
 
-# Gate 3 also compares the Greeks with shifted inputs, on random puts that belong to no partition.
-# Next to a kink, and where rounding errors matter, the slope from shifted inputs is not sure enough.
-# For such puts, the average Greek over a window is compared with the change of the price.
+# Gate 3 also compares the Greeks with shifted inputs, on random puts that belong to no partition:
+# some anywhere, and others up to half a standard deviation above today's boundary. Next to a kink,
+# and where rounding errors matter, the slope from shifted inputs is not sure enough. For such puts,
+# the average Greek over a window is compared with the change of the price.
 [greeks]
 seed = 20270103
 puts = 2_000
-share_of_limit = 0.1   # for the RMSE of each Greek
-most_doubt = 0.3       # largest standard error of a slope, as a share of that
-most_by_average = 0.02 # of the puts, for each Greek
+puts_near_boundary = 1_000
+share_of_limit = 0.1      # for the RMSE of each Greek, as a share of its limit for all contracts
+share_near_boundary = 0.3 # the same near the boundary
+most_doubt = 0.3          # largest standard error of a slope, as a share of the RMSE allowed
+most_by_average = 0.02    # of the puts anywhere, for each Greek
+most_not_compared = 0.01  # of each group, if the put is exercised in every window
 
 # If none of the planned attempts is at least this good on `validation`, the task stops.
 [early_stop]
@@ -95,8 +104,8 @@ least_progress = 0.01
 # A problem counts with the mean square of its errors, in units of their limits. If the root of that
 # is above this size, it counts less.
 outlier = 10.0
-# The loss also grows if the terms of the boundary that have degree k get larger, by the square of
-# this number times k^2 times the size. That keeps the boundary free of ripples, which spoil gamma.
+# Terms of a high degree k give the boundary ripples, which spoil gamma. So the loss also grows with
+# the square of every weight that leads straight to such a term, times (this number times k^2)^2.
 smoothness = 0.1
 # The network's numbers rise by this much to see how the price and the delta react.
 reaction_step = 0.01

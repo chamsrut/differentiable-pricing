@@ -5,8 +5,8 @@
 
 ``model_file`` is gate 3. C++ and Python have to agree on the test vectors of the model, the C++
 program has to refuse a model that was changed, and the exact Greeks have to agree with shifted
-inputs on random puts. This takes less than a minute on four cores and adds its result to the record
-of task 10C.
+inputs on random puts, anywhere and near today's boundary. This takes about a minute on four cores
+and adds its result to the record of task 10C.
 
 All prices come from the C++ program, so the errors include its rounding.
 """
@@ -28,8 +28,14 @@ from typing import Any, Final
 import numpy as np
 from american_dividend_config import load_networks, request
 from differentiable_pricing.ml import american_dividend_greeks as greeks
-from differentiable_pricing.ml.american_dividend_file import read_test_vectors
-from differentiable_pricing.ml.american_dividend_pricer import GREEKS, problems_of
+from differentiable_pricing.ml.american_dividend_file import read_form, read_test_vectors
+from differentiable_pricing.ml.american_dividend_network import FORM
+from differentiable_pricing.ml.american_dividend_pricer import (
+    GREEKS,
+    PERIODS,
+    PROBLEM,
+    problems_of,
+)
 from differentiable_pricing.ml.american_network_record import find_entries
 from generate_american_dataset import ROOT
 from generate_american_dividend_dataset import columns, fields
@@ -43,11 +49,11 @@ from measure_american_network import (
     require_clean_tree,
 )
 
-# So far above today's boundary, in standard deviations, the pricer corrects its own error. The same
-# number is in cpp/fast/src/dividend_quote.hpp.
-ERROR_REACH: Final = 0.25
+# How far above today's boundary, in standard deviations, a put is still near it.
+NEAR: Final = 0.5
 
 Checks = dict[str, dict[str, Any]]
+Puts = tuple[np.ndarray, np.ndarray]  # problems, and one spot for each
 
 
 def price(programs: Programs, model: Path, problems: np.ndarray, spots: np.ndarray) -> np.ndarray:
@@ -104,17 +110,27 @@ def refused_files(programs: Programs, model: Path) -> dict[str, bool]:
     return refused
 
 
-def random_puts(
-    config: Mapping[str, Any], programs: Programs, model: Path
-) -> tuple[np.ndarray, np.ndarray]:
-    """Puts of the promised range that the network does not exercise today, one spot for each."""
-    count, drawn = config["greeks"]["puts"], 2 * config["greeks"]["puts"]
+def lowest_spots(limits: Mapping[str, Any], problems: np.ndarray) -> np.ndarray:
+    """Where a range ends for each problem, as in cpp/fast/apps/dividend_sampling.hpp."""
+    deviations = problems[:, 2] * np.sqrt(problems[:, 3])
+    paid = problems[:, 5 + PERIODS : PROBLEM].sum(1)
+    most = np.minimum(limits["all_dividends"], np.exp(-limits["zero_spot"] * deviations))
+    return np.maximum(np.maximum(limits["spot"][0], np.exp(-5.0 * deviations)), paid / most)
+
+
+def random_puts(config: Mapping[str, Any], programs: Programs, model: Path) -> dict[str, Puts]:
+    """Puts of the promised range that the network does not exercise today.
+
+    One group has a random spot for each problem. The other has spots near the network's own
+    boundary. The control network has none, so there it is missing.
+    """
+    settings = config["greeks"]
     asked = request(
         config["ranges"]["promised"],
         config["problems_settings"]["strata"],
         [
-            *(("seed", config["greeks"]["seed"]), ("partition", 0), ("first_row", 0)),
-            *(("rows", drawn), ("corners", 0), ("spots", 1), ("everything", 0)),
+            *(("seed", settings["seed"]), ("partition", 0), ("first_row", 0)),
+            *(("rows", 2 * settings["puts"]), ("corners", 0), ("spots", 1), ("everything", 0)),
             ("call_grid", config["dataset_config_settings"]["call_grid"]),
         ],
     )
@@ -122,46 +138,54 @@ def random_puts(
     output = subprocess.run(command, input=asked, stdout=subprocess.PIPE, check=True).stdout
     rows = np.frombuffer(output, fields(columns("train", spots=1)))
     problems, spots = problems_of(rows), rows["spot"]
-    held = greeks.is_held(price(programs, model, problems, spots)[:, 0], spots)
-    chosen = np.flatnonzero(held)[:count]
-    if len(chosen) != count:
-        raise RuntimeError("too many of the random puts are exercised today or have no price")
-    return problems[chosen], spots[chosen]
+
+    def held(problems: np.ndarray, spots: np.ndarray, count: int) -> Puts:
+        prices = price(programs, model, problems, spots)[:, 0]
+        if not np.isfinite(prices).all():
+            raise RuntimeError("some of the random puts have no price")
+        chosen = np.flatnonzero(greeks.is_held(prices, spots))[:count]
+        if len(chosen) != count:
+            raise RuntimeError("too many of the random puts are exercised today")
+        return problems[chosen], spots[chosen]
+
+    groups = {"anywhere": held(problems, spots, settings["puts"])}
+    if read_form(model) == FORM:
+        # Not a number if nobody would exercise the put today at any spot.
+        boundary = price(programs, model, problems, spots)[:, -1]
+        above = np.random.default_rng(settings["seed"]).uniform(0.0, NEAR, len(problems))
+        near = np.exp(boundary + above * problems[:, 2] * np.sqrt(problems[:, 3]))
+        inside = near > lowest_spots(config["ranges"]["promised"], problems)
+        near_puts = held(problems[inside], near[inside], settings["puts_near_boundary"])
+        groups["near_boundary"] = near_puts
+    return groups
 
 
-def compare_greeks(config: Mapping[str, Any], programs: Programs, model: Path) -> dict[str, Any]:
-    """The exact Greeks against shifted inputs.
+def compare_group(
+    config: Mapping[str, Any], programs: Programs, model: Path, puts: Puts, share: float
+) -> dict[str, Any]:
+    """The exact Greeks of some puts against shifted inputs.
 
     If the slope at a put is not sure enough, what counts is the average over a window. There is a
-    list of all these puts, because they lie next to the switches of the pricer.
+    list of all these puts, because they lie next to the switches of the pricer. ``share`` says how
+    much of a Greek's limit its RMSE may be.
     """
-    settings = config["greeks"]
-    problems, spots = random_puts(config, programs, model)
+    settings, (problems, spots) = config["greeks"], puts
     quotes = partial(price, programs, model)
     here = quotes(problems, spots)
     exact = greeks.as_judged(here[:, : len(GREEKS)], spots)[:, 1:]
     shifted = greeks.from_shifts(quotes, problems, spots)
     differences = exact - shifted.slopes
-    allowed = {
-        name: settings["share_of_limit"] * config["limits"]["all"][f"{name}_rmse"]
-        for name in greeks.GREEKS
-    }
+    allowed = {name: share * config["limits"]["all"][f"{name}_rmse"] for name in greeks.GREEKS}
     sure = shifted.errors <= settings["most_doubt"] * np.array(list(allowed.values()))
     errors = np.where(sure, differences, shifted.mismatches)
+    statistics = {
+        name: describe(errors[shifted.compared[:, index], index])
+        for index, name in enumerate(greeks.GREEKS)
+    }
 
     # Infinite if nobody would exercise the put today at any spot.
     boundary = np.nan_to_num(here[:, -1], nan=-np.inf)
     above = (np.log(spots) - boundary) / (problems[:, 2] * np.sqrt(problems[:, 3]))
-    groups = {
-        "all": np.ones(len(spots), dtype=bool),
-        "own_error_corrected": above < ERROR_REACH,
-        "others": above >= ERROR_REACH,
-    }
-    result: dict[str, Any] = {name: {"puts": int(group.sum())} for name, group in groups.items()}
-    for title, group in groups.items():
-        if group.any():
-            for index, name in enumerate(greeks.GREEKS):
-                result[title][name] = describe(errors[group, index])
     by_average = [
         {
             "greek": greeks.GREEKS[index],
@@ -173,15 +197,30 @@ def compare_greeks(config: Mapping[str, Any], programs: Programs, model: Path) -
         }
         for index, put in np.argwhere(~sure.T)
     ]
-    rmse = {name: result["all"][name]["rmse"] for name in allowed}
-    shares = dict(zip(allowed, (1.0 - sure.mean(0)).tolist(), strict=True))
-    most = dict.fromkeys(allowed, settings["most_by_average"])
     return {
-        "rmse": compare(rmse, allowed),
-        "by_average": compare(shares, most),
-        "groups": result,
+        "puts": len(spots),
+        "statistics": statistics,
+        "rmse": compare({name: each["rmse"] for name, each in statistics.items()}, allowed),
+        "by_average": dict(zip(allowed, (1.0 - sure.mean(0)).tolist(), strict=True)),
+        "not_compared": dict(zip(allowed, (1.0 - shifted.compared.mean(0)).tolist(), strict=True)),
         "puts_by_average": by_average,
     }
+
+
+def compare_greeks(config: Mapping[str, Any], programs: Programs, model: Path) -> dict[str, Any]:
+    """Each group of random puts, with the checks that it has to pass."""
+    settings, results = config["greeks"], {}
+    for name, puts in random_puts(config, programs, model).items():
+        anywhere = name == "anywhere"
+        share = settings["share_of_limit" if anywhere else "share_near_boundary"]
+        group = compare_group(config, programs, model, puts, share)
+        # Next to the boundary there are many kinks, so any number of puts may need the average.
+        most = settings["most_by_average"] if anywhere else 1.0
+        group["by_average"] = compare(group["by_average"], dict.fromkeys(greeks.GREEKS, most))
+        most = settings["most_not_compared"]
+        group["not_compared"] = compare(group["not_compared"], dict.fromkeys(greeks.GREEKS, most))
+        results[name] = group
+    return results
 
 
 def measure_model_file(
@@ -189,19 +228,19 @@ def measure_model_file(
 ) -> dict[str, Any]:
     vectors = compare(largest_differences(programs, model), config["limits"]["model_file"])
     refused = refused_files(programs, model)
-    shifted = compare_greeks(config, programs, model)
-    checks = {
-        "test_vectors": vectors,  # C++ against Python
-        "greeks": shifted["rmse"],  # against shifted inputs
-        "by_average": shifted["by_average"],  # share of the puts whose slope is not sure enough
-    }
+    groups = compare_greeks(config, programs, model)
+    checks = {"test_vectors": vectors}  # C++ against Python
+    for name, group in groups.items():
+        # Against shifted inputs, the share of the puts whose slope is not sure enough, and that of
+        # the puts that say nothing.
+        for kind in ("rmse", "by_average", "not_compared"):
+            checks[f"{name}, {kind}"] = group.pop(kind)
     passed = [report_checks(title, each) for title, each in checks.items()]
     return {
         "passed": all(passed) and all(refused.values()),
         "checks": checks,
         "changed_files_refused": refused,
-        "greeks": shifted["groups"],
-        "puts_by_average": shifted["puts_by_average"],
+        "greeks": groups,
     }
 
 

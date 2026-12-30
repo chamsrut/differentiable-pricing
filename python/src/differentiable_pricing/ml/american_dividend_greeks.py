@@ -3,11 +3,11 @@
 A slope comes from 33 prices in a window around the put, through which a polynomial of sixth degree
 is fitted. That averages out rounding errors, which matter because the prices are rounded to seven
 or eight digits. What the fit leaves over tells how sure the slope is. A kink nearby spoils the fit
-in a wide window, so there are three windows, and the one with the surest slope counts.
+in a wide window, so there are four windows, and the one with the surest slope counts.
 
 Next to today's boundary and to other switches of the pricer, no window may give a sure slope. There
 is a second check for these puts: what a price gains over a window has to be the integral of the
-exact Greek. That also holds across a kink.
+exact Greek. That also holds across a kink, and it needs only one side of the put.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import numpy as np
 from .american_dividend_pricer import PERIODS
 
 GREEKS: Final = ("delta", "gamma", "vega", "theta", "rho")
-WINDOWS: Final = 0.25 ** np.arange(3)
+WINDOWS: Final = 0.25 ** np.arange(4)
 STEPS: Final = np.arange(17) / 16.0  # through a window. The first one is the put itself.
 SIDES: Final = np.array([-1.0, 1.0])
 THROUGH: Final = np.concatenate((-STEPS[:0:-1], STEPS))  # both sides of the put
@@ -47,12 +47,47 @@ def is_held(prices: np.ndarray, spots: np.ndarray) -> np.ndarray:
     return prices > 1.0 - spots + 1e-12
 
 
+@dataclass(frozen=True)
+class GammaErrors:
+    """How far gamma, for a move of 1%, is from its label.
+
+    Gamma jumps to zero where a put is exercised. So a put only counts if the label and the pricer
+    agree whether it is.
+    """
+
+    rmse: float  # of the puts that count
+    disagree: float  # the share of the puts that do not count
+    rmse_with_all: float
+    largest_price_error: float  # of the puts that do not count, relative to the spot
+
+
+def gamma_errors(labels: np.ndarray, quotes: np.ndarray, spots: np.ndarray) -> GammaErrors:
+    """Compares two methods. Both give the price and the five Greeks, per unit and per year."""
+    apart = as_judged(quotes, spots) - as_judged(labels, spots)
+    counts = is_held(labels[:, 0], spots) == is_held(quotes[:, 0], spots)
+
+    def rmse(which: np.ndarray) -> float:
+        return float(np.sqrt(np.mean(apart[which, 2] ** 2)))
+
+    return GammaErrors(
+        rmse=rmse(counts),
+        disagree=float(np.mean(~counts)),
+        rmse_with_all=rmse(np.ones_like(counts)),
+        largest_price_error=float(np.abs(apart[~counts, 0]).max(initial=0.0)),
+    )
+
+
 # Both functions take numbers with the shape (puts, 2, windows, steps): below and above each put,
 # for every window and step. ``widths`` says how far the largest window of each put reaches.
 
 
-def slopes(values: np.ndarray, widths: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """The slope of a function for each put, and its standard error."""
+def slopes(
+    values: np.ndarray, held: np.ndarray, widths: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """The slope of a function for each put, and its standard error.
+
+    Only windows count in which the put is ``held`` everywhere. Without any, the error is infinite.
+    """
     through = np.concatenate((values[:, 0, :, :0:-1], values[:, 1]), -1)
     changes = through - values[:, 1, :, :1]
     terms = changes @ FIT.T
@@ -60,6 +95,7 @@ def slopes(values: np.ndarray, widths: np.ndarray) -> tuple[np.ndarray, np.ndarr
     noise = np.sqrt(np.sum(left_over**2, -1) / (len(THROUGH) - len(FIT)))
     reach = np.outer(widths, WINDOWS)
     errors = noise * np.linalg.norm(FIT[1]) / reach
+    errors[~held.all((1, 3))] = np.inf
     puts, best = np.arange(len(values)), errors.argmin(1)
     return (terms[..., 1] / reach)[puts, best], errors[puts, best]
 
@@ -84,7 +120,7 @@ def mismatches(
     doubts[~held.all(-1)] = np.inf
     best = doubts.argmin(-1)[..., None]
     apart = np.abs(np.take_along_axis(terms[..., 1], best, -1)[..., 0])
-    counts = np.isfinite(doubts).any(-1)
+    counts = held.all(-1).any(-1)
     with np.errstate(invalid="ignore"):
         return np.where(counts, apart, 0.0).sum(1) / counts.sum(1)
 
@@ -96,6 +132,7 @@ class Shifted:
     slopes: np.ndarray  # (puts, 5)
     errors: np.ndarray  # the standard errors of the slopes
     mismatches: np.ndarray  # of the exact Greeks
+    compared: np.ndarray  # false if the put is exercised in every window, on both sides
 
 
 def from_shifts(quotes: Quotes, problems: np.ndarray, spots: np.ndarray) -> Shifted:
@@ -118,16 +155,24 @@ def from_shifts(quotes: Quotes, problems: np.ndarray, spots: np.ndarray) -> Shif
             changed[:, {"rate": 0, "volatility": 2}[name]] += by
         shape = (-1, len(spots), *shifts.shape)
         results = quotes(changed, at).T.reshape(shape)
+        if not np.isfinite(results[0]).all():
+            raise RuntimeError("some of the shifted puts have no price")
         at = at.reshape(shape[1:])
         return at, results, is_held(results[0], at)
 
     found = []
 
     def compare(function: np.ndarray, greek: np.ndarray, held: np.ndarray, widths: Any) -> None:
-        found.append((*slopes(function, widths), mismatches(function, greek, held, widths)))
+        found.append(
+            (
+                *slopes(function, held, widths),
+                mismatches(function, greek, held, widths),
+                held.all(-1).any((1, 2)),
+            )
+        )
 
     here = spots[:, None, None, None]
-    width = np.minimum(0.04, 0.2 * volatility * np.sqrt(maturity))
+    width = np.minimum(0.04, 0.8 * volatility * np.sqrt(maturity))
     at, (price, delta, gamma, *_), held = moved("spot", width)
     compare(price / here, at * delta / here, held, width)
     # Gamma comes from the change of delta, because the prices are rounded.

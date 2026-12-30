@@ -56,6 +56,12 @@ def read_test_vectors(folder: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]
     return problems, first[:, 0], first[:, 5:]
 
 
+def read_form(folder: Path) -> str:
+    """Whether the network corrects the start curve, or is the control. C++ checks the rest."""
+    settings = dict(line.split(" ", 1) for line in (folder / "manifest.txt").open())
+    return settings["form"].strip()
+
+
 def write_model(
     folder: Path,
     *,
