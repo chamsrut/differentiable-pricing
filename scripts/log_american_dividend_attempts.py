@@ -2,13 +2,14 @@
 """Show the training attempts of task 10C in MLflow.
 
     pip install mlflow
-    python3 scripts/log_american_dividend_attempts.py [--root FOLDER] [--every SECONDS]
+    python3 scripts/log_american_dividend_attempts.py [FOLDER] [--watch]
 
 It reads the record of attempts and the history of each training run, and adds what is new to a
-database, which `mlflow ui` shows. The files of the project count, and the database is only a view
-of them. It can be deleted and made again at any time. FOLDER holds the files of the project, or a
-copy of those that a rented machine sent. With --every, new steps are added again and again, so a
-training run can be watched.
+database. The files of the project count, and the database is only a view of them. It can be deleted
+and made again at any time. FOLDER holds a copy of the project's files that came from a rented
+machine. Without it, the files here are read.
+
+With --watch, it also starts the web page of MLflow, and adds the new steps every minute.
 
 Apart from MLflow, this needs only Python 3.8 or newer.
 """
@@ -20,6 +21,8 @@ import calendar
 import json
 import os
 import re
+import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -30,6 +33,7 @@ OUTPUT = "artifacts/american-dividend-network-v1"
 EXPERIMENT = "American options with cash dividends"
 ABOUT = ("form", "widths", "reason", "seed", "training_rows", "cpu", "cores", "commit")
 BATCH = 100  # steps in one call
+SECONDS = 60.0  # between two looks for new steps
 
 
 def milliseconds(utc: str) -> int:
@@ -115,9 +119,11 @@ def main(arguments: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--root", type=Path, default=ROOT)
-    parser.add_argument("--every", type=float, metavar="SECONDS")
+    parser.add_argument("folder", type=Path, nargs="?", default=ROOT)
+    parser.add_argument("--watch", action="store_true")
     options = parser.parse_args(arguments)
+    if not (options.folder / RECORD).exists():
+        parser.exit(1, f"{options.folder} has no record of attempts\n")
     os.environ.setdefault("MLFLOW_DISABLE_TELEMETRY", "true")
     try:
         from mlflow import entities
@@ -125,22 +131,35 @@ def main(arguments: list[str] | None = None) -> None:
     except ImportError:
         parser.exit(1, "MLflow is missing. Install it with: pip install mlflow\n")
 
-    folder = (ROOT / OUTPUT).resolve()
-    folder.mkdir(parents=True, exist_ok=True)
-    store = f"sqlite:///{folder / 'mlflow.db'}"
+    place = (ROOT / OUTPUT).resolve()
+    place.mkdir(parents=True, exist_ok=True)
+    store = f"sqlite:///{place / 'mlflow.db'}"
     client = MlflowClient(tracking_uri=store)
     known = client.get_experiment_by_name(EXPERIMENT)
-    files = (folder / "mlflow-files").as_uri()
+    files = (place / "mlflow-files").as_uri()
     experiment = known.experiment_id if known else client.create_experiment(EXPERIMENT, files)
-    print(f"To see the runs: mlflow ui --backend-store-uri {store}", flush=True)
-    while True:
-        for attempt in read_attempts(options.root):
-            new = add_attempt(client, entities, experiment, attempt)
-            if new or not options.every:
+
+    def update() -> None:
+        for attempt in read_attempts(options.folder):
+            if new := add_attempt(client, entities, experiment, attempt):
                 print(f"attempt {attempt['number']}: {new} new steps", flush=True)
-        if not options.every:
-            return
-        time.sleep(options.every)
+
+    update()
+    show = [sys.executable, "-m", "mlflow", "ui", "--backend-store-uri", store]
+    if not options.watch:
+        print(f"To see the runs: {' '.join(show)}")
+        return
+    print("The runs are at http://localhost:5000. Ctrl+C ends this.", flush=True)
+    with subprocess.Popen(show, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as page:
+        try:
+            while page.poll() is None:
+                time.sleep(SECONDS)
+                update()
+            sys.exit("The web page of MLflow has ended. Maybe another one uses port 5000 already.")
+        except KeyboardInterrupt:
+            print("\nEnded.")
+        finally:
+            page.terminate()
 
 
 if __name__ == "__main__":

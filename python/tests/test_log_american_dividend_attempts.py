@@ -8,6 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -39,6 +41,14 @@ class Client:
         )
         self.runs.append(run)
         return run
+
+    def get_experiment_by_name(self, name: str) -> Any:
+        assert name == script.EXPERIMENT
+        return None
+
+    def create_experiment(self, name: str, files: str) -> str:
+        assert files.startswith("file:///")
+        return "7"
 
     def _run(self, identity: str) -> Any:
         return next(run for run in self.runs if run.info.run_id == identity)
@@ -135,6 +145,101 @@ def test_results_and_gates_follow(tmp_path: Path) -> None:
     assert run.info.status == "FINISHED"
     assert run.info.end == 1798859045000 + 2 * 3600 * 1000
     assert run.data.models == [(str(attempt["model"]), "model")]
+
+
+class Page:
+    """The web page of MLflow. It ends when it is told to, or on its own."""
+
+    def __init__(self, looks: int) -> None:
+        self.looks, self.command, self.ended = looks, [], False
+
+    def __call__(self, command: list[str], **_: Any) -> Page:
+        self.command = command
+        return self
+
+    def __enter__(self) -> Page:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        assert self.ended
+
+    def poll(self) -> int | None:
+        self.looks -= 1
+        return 1 if self.looks < 0 else None
+
+    def terminate(self) -> None:
+        self.ended = True
+
+
+@pytest.fixture
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Client:
+    """A stand-in for MLflow, for the whole script. The database is new."""
+    client = Client()
+    tracking = SimpleNamespace(MlflowClient=lambda tracking_uri: client)
+    monkeypatch.setitem(sys.modules, "mlflow", SimpleNamespace(entities=ENTITIES))
+    monkeypatch.setitem(sys.modules, "mlflow.tracking", tracking)
+    monkeypatch.setattr(script, "ROOT", tmp_path / "here")
+    monkeypatch.setenv("MLFLOW_DISABLE_TELEMETRY", "true")
+    return client
+
+
+def test_a_folder_with_copies_can_be_watched(
+    client: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    project(tmp_path, [START], 3)
+    page, steps = Page(looks=9), [4, 6]
+
+    def sleep(seconds: float) -> None:
+        assert seconds == 60.0
+        if not steps:
+            raise KeyboardInterrupt
+        project(tmp_path, [START], steps.pop(0))
+
+    monkeypatch.setattr(script.subprocess, "Popen", page)
+    monkeypatch.setattr(script.time, "sleep", sleep)
+    script.main([str(tmp_path), "--watch"])
+    assert client.runs[0].data.tags["steps"] == "6"
+    database = tmp_path / "here" / script.OUTPUT / "mlflow.db"
+    assert page.command[1:] == [
+        "-m",
+        "mlflow",
+        "ui",
+        "--backend-store-uri",
+        f"sqlite:///{database}",
+    ]
+    assert page.ended
+    shown = capsys.readouterr().out
+    assert "attempt 2: 3 new steps" in shown and "attempt 2: 2 new steps" in shown
+    assert "http://localhost:5000" in shown and shown.endswith("Ended.\n")
+
+
+def test_it_says_when_the_page_cannot_start(
+    client: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project(tmp_path, [START], 3)
+    monkeypatch.setattr(script.subprocess, "Popen", Page(looks=0))
+    with pytest.raises(SystemExit, match="uses port 5000 already"):
+        script.main([str(tmp_path), "--watch"])
+
+
+def test_without_watching_it_ends_at_once(client: Client, tmp_path: Path, capsys: Any) -> None:
+    project(tmp_path, [START], 3)
+    script.main([str(tmp_path)])
+    assert client.runs[0].data.tags["steps"] == "3"
+    assert "To see the runs: " in capsys.readouterr().out
+
+
+def test_it_needs_a_record_and_mlflow(
+    client: Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    with pytest.raises(SystemExit):
+        script.main([str(tmp_path)])
+    assert "has no record of attempts" in capsys.readouterr().err
+    project(tmp_path, [START], 3)
+    monkeypatch.setitem(sys.modules, "mlflow", None)
+    with pytest.raises(SystemExit):
+        script.main([str(tmp_path)])
+    assert "pip install mlflow" in capsys.readouterr().err
 
 
 def test_the_committed_record_can_be_read() -> None:
