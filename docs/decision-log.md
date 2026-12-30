@@ -2163,3 +2163,72 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#exact-form),
   DEC-062, DEC-068, DEC-069, DEC-071
+
+### DEC-073 — Errors of the network no longer bend the prices of task 10C
+
+- **Status:** Active, except for the last two points of the decision. They are proposed, and no
+  attempt starts before the project owner has approved them
+- **Context:** The first rental had still not started when gate 6 was tried in full size, with the
+  pricer of DEC-072 and a small test network. All calls passed, and so did the directions of the
+  prices of puts and the switches. But a price has to be convex in the spot, and that failed: on
+  about 1 of 280 lines, a price lay more than 1e-6 of spot above the straight line between its
+  neighbors, by up to 1.1e-4. Another test network did this about as often. Both places where it
+  happened come from how the pricer treats the errors of the network, and such errors remain after
+  any training:
+  - **Waiting for the next dividend.** If the put will almost surely be exercised right after the
+    ex-date, it is worth nearly what exercise pays then. The small errors of the formula bend that.
+    The closed form of DEC-072 only replaced them for some of these puts.
+  - **Today's boundary.** The pricer subtracted the error that it knows there, and let this
+    correction fade away for higher spots. That bends the price as well.
+- **Decision:**
+  - **What waiting is worth** no longer comes from the closed form of DEC-072. The formula also
+    gives the prices right after the ex-date. The pricer first corrects these: up to the boundary at
+    that time, the put is worth what exercise pays, and the rest follows without a jump. The value
+    of waiting is their mean over all stock prices right before the ex-date. If the corrected prices
+    are convex in the stock, so is their mean in today's spot. To wait and exercise right after the
+    ex-date in any case has a closed form, and waiting is never worth less than that.
+  - **At today's boundary,** the pricer scales what exercise before the first ex-date earns, instead
+    of subtracting the error. A multiple of a convex function is convex. The scale goes back to one
+    for higher spots, and only that can still bend the price a little.
+  - **More points** for later periods with a borrow cost. A period gets twice as many if its
+    interest is worth more than 0.8% of the spot. The interest counts less if the stock is far above
+    the boundary. The old rule missed some periods.
+  - **Gate 3** leaves out random puts that shifted inputs would carry out of the range of the
+    network, where it has no price. This happens where every dividend is worth a little more than
+    the interest, and the rate rises. It was about 1% of the puts in tests, and at most 2% may be
+    left out. That is a new setting, `most_left_out`.
+  - **Proposed: the training sees the finished price.** DEC-072 left its closed form out of the
+    training, because prices hardly react to the network there. The new value of waiting does react
+    to it. So the errors are now those of the price that the pricer returns. Only the two rules for
+    puts next to today's boundary stay: a put that the label holds is held, and if the label
+    exercises a put, only its price counts.
+  - **Proposed: the first rental starts before the whole stock is timed again.** The plan settles
+    that speed before any training. DEC-066 did so, but with the old pricer. In tests, a whole stock
+    hardly needed the new value of waiting. Without it, the time stays about the same. With it for
+    two strikes of each expiry, all Greeks would take 79% to 81% of the time of the fastest
+    classical method, and the limit is 80%. If the network misses that limit, it is dropped, and the
+    rental was for nothing. It costs €4.80 before VAT at most.
+- **Consequences:** No limit, no budget, no range, and no network changes.
+  - **The shape.** On a million random lines in the spot for each of two test networks, 0 and 3 were
+    not convex by more than 1e-6 of spot, the worst by 2.1e-6. On 40,000 lines in the volatility, no
+    price fell by more than 2.4e-8. Gate 6 will judge a trained network.
+  - **The accuracy.** The test training of DEC-072 now ends at a price RMSE of 1.4e-6 of spot on
+    other problems, and before at 2.9e-6. The largest error fell from 1.9e-4 to 6.6e-5, and the RMSE
+    of delta from 1.3e-4 to 4.9e-5. On 10,000 more random puts, this network kept every limit for
+    the price and all five Greeks. On 192,000 more prices, the largest error was 1.4e-4, though, and
+    that limit is 1e-4.
+  - **Next to the boundary, a risk is left.** There, the RMSE of delta was 6.5e-4 and that of vega
+    7.1e-4, and the limits are 3e-4 and 5e-4. Single puts cause most of that: the network exercises
+    them, but the labels still hold them. On the problems of its own training, delta was at 2.4e-4.
+    So 20 times as much data should help, but this is not proven.
+  - **Hours before an ex-date, delta can jump.** That is where the plan to exercise right after the
+    ex-date takes over, because the network's boundary is too low. On 40,000 random problems, the
+    jumps were below 1e-5. If the ex-date is 6 hours away and the volatility is 5%, the lowest of
+    the range, they were up to 0.05. Gate 4 reports puts shortly before an ex-date separately.
+  - **The time.** A single price takes about one and a half times as long as before, 1.4 µs on this
+    machine, and so do all Greeks together, with 3.7 µs. The limit for a price is 3 µs. For single
+    prices, the lead over the best classical method probably falls from 2.7 to 1.7 or 1.8 times.
+    That limit was already missed and no longer decides (DEC-065).
+- **Authoritative links:**
+  [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#exact-form),
+  DEC-065, DEC-066, DEC-068, DEC-071, DEC-072

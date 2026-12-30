@@ -5,9 +5,10 @@
 // MODEL is a folder that dividend_model.hpp describes. The input has 34 doubles for each put: rate,
 // yield, volatility, maturity, number of dividends, room for 14 ex-dates, room for 14 amounts, and
 // the spot. The strike is 1. The output has seven doubles for each put: price, delta, gamma, vega,
-// theta, rho, and the log of the spot below which it is exercised today, or NaN if exercise never
-// pays today or if the network does not find a boundary. The Greeks are per unit, and theta is per
-// year. With price-only, they are missing, which saves most of the time.
+// theta, rho, and the log of today's boundary. Below it, the put is exercised, unless waiting for
+// the first ex-date is worth more. It is NaN if exercise never pays today or if the network does
+// not find a boundary. The Greeks are per unit, and theta is per year. With price-only, they are
+// missing, which saves most of the time.
 
 #include <cmath>
 #include <cstddef>

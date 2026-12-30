@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -166,6 +167,15 @@ def programs(tmp_path_factory: pytest.TempPathFactory) -> measure.Programs:
     return measure.Programs(tmp_path_factory.mktemp("programs"))
 
 
+def test_the_trained_test_model_is_nearly_right(programs: measure.Programs) -> None:
+    """Some tests in C++ need such a network. Its weights depend a little on the processor."""
+    new = models.labelled_by_the_solver(300, seed=8)
+    problems, spots = np.repeat(new.problems, new.spots.shape[1], axis=0), new.spots.ravel()
+    found = measure.price(programs, models.FOLDER / "dividends_trained", problems, spots)
+    errors = (found[:, 0] - new.price.ravel()) / spots
+    assert np.sqrt(np.mean(errors**2)) < 2e-5
+
+
 FEW = {"seed": 6, "puts": 120, "puts_near_boundary": 50, "most_by_average": 0.05}
 SMALL = {**CONFIG, "greeks": {**CONFIG["greeks"], **FEW}}
 
@@ -189,6 +199,7 @@ def test_a_model_file_passes(model: str, puts: dict[str, int], programs: measure
     for name, count in puts.items():
         for kind in ("rmse", "by_average", "not_compared"):
             assert set(checks[f"{name}, {kind}"]) == set(greeks.GREEKS)
+        assert set(checks[f"{name}, left_out"]) == {"share"}
         listed = [each["greek"] for each in report["greeks"][name]["puts_by_average"]]
         for greek, check in checks[f"{name}, by_average"].items():
             assert count * check["value"] == pytest.approx(listed.count(greek))
@@ -196,7 +207,9 @@ def test_a_model_file_passes(model: str, puts: dict[str, int], programs: measure
 
 def test_the_puts_near_the_boundary(programs: measure.Programs) -> None:
     model = models.FOLDER / "dividends_48"
-    problems, spots = measure.random_puts(SMALL, programs, model)["near_boundary"]
+    groups, left_out = measure.random_puts(SMALL, programs, model)
+    assert 0.0 < left_out < 0.02
+    problems, spots = groups["near_boundary"]
     results = measure.price(programs, model, problems, spots)
     above = (np.log(spots) - results[:, -1]) / (problems[:, 2] * np.sqrt(problems[:, 3]))
     assert above.min() < 0.1
@@ -228,6 +241,30 @@ def test_the_lowest_spots_are_those_of_the_dataset(programs: measure.Programs) -
     paid = lowest > np.maximum(limits["spot"][0], np.exp(-5.0 * deviations_of(rows)) + 1e-12)
     assert 0 < paid.sum() < 200
     assert 0 < (lowest == limits["spot"][0]).sum() < 200
+
+
+def test_shifted_inputs_keep_large_dividends_large() -> None:
+    rate, apart = 0.04, 0.25
+    interest = math.expm1(rate * apart)
+    # The size of each dividend, compared with the interest since the ex-date before.
+    cases = {
+        (): True,
+        (1.05,): True,  # a single dividend may have any size
+        (0.5, 0.5): True,
+        (1.05, 0.5): True,
+        (1.5, 1.5): True,
+        (1.5, 1.15): True,
+        (1.5, 1.05): False,  # 8% more interest
+        (1.15, 1.5): False,  # 20% more time until the first ex-date
+    }
+    problems = np.zeros((len(cases), measure.PROBLEM))
+    for problem, sizes in zip(problems, cases, strict=True):
+        count = len(sizes)
+        problem[:5] = rate, 0.0, 0.3, apart * (count + 1), count
+        problem[5 : 5 + count] = apart * np.arange(1, count + 1)
+        problem[5 + measure.PERIODS :][:count] = np.multiply(sizes, interest)
+    found = measure.stay_in_range(CONFIG["ranges"]["promised"], problems)
+    assert found.tolist() == list(cases.values())
 
 
 def deviations_of(rows: np.ndarray) -> np.ndarray:

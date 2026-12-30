@@ -108,8 +108,7 @@ class Pricer:
         """The price and delta of each problem at each of its spots: (problems, 2, spots).
 
         ``waiting`` is only for training, and has the shape of the spots. Where it is true, nobody
-        may exercise the put right now, even if the pricer would. All prices then leave out the
-        correction of dividend_waiting.hpp.
+        may exercise the put right now, even if the pricer would.
         """
         return self._price(problems, spots, terms, waiting, 0.0, None)
 

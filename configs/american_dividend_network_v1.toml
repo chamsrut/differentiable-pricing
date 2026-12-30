@@ -64,6 +64,7 @@ share_near_boundary = 0.3 # the same near the boundary
 most_doubt = 0.3          # largest standard error of a slope, as a share of the RMSE allowed
 most_by_average = 0.02    # of the puts anywhere, for each Greek
 most_not_compared = 0.01  # of each group, if the put is exercised in every window
+most_left_out = 0.02      # of all random puts, if shifted inputs would leave the network's range
 
 # If none of the planned attempts is at least this good on `validation`, the task stops.
 [early_stop]

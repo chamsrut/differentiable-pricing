@@ -143,8 +143,8 @@ DividendModel read_dividend_model(const std::filesystem::path& folder) {
     manifest.require("number_format", "float32");
     const std::string bytes = checked_file("weights.bin", "weights_sha256");
     std::vector<float> weights(bytes.size() / sizeof(float));
-    if (weights.size() * sizeof(float) != bytes.size()) {
-        throw std::runtime_error("weights.bin does not hold whole numbers");
+    if (weights.empty() || weights.size() * sizeof(float) != bytes.size()) {
+        throw std::runtime_error("weights.bin is empty or ends within a number");
     }
     std::memcpy(weights.data(), bytes.data(), bytes.size());
     model.weights.assign(weights.begin(), weights.end());

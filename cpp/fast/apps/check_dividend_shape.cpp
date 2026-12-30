@@ -1,14 +1,12 @@
-// How prices move with the spot and the volatility, and what happens where the
-// pricer changes its way of computing (gate 6 of task 10C).
+// How prices move with the spot and the volatility, and what happens where the pricer changes its
+// way of computing (gate 6 of task 10C).
 //
 //     dp_check_dividend_shape MODEL < settings > results
 //
-// scripts/measure_american_dividend_network.py runs this program and judges the
-// results. MODEL is a folder that dividend_model.hpp describes. Standard input
-// holds the settings, one per line: those that dividend_rows.hpp reads, and
-// those of `Settings` below. Each line of the output is a JSON object with the
-// results of one test. All amounts are relative to the spot. Runs on every
-// core.
+// scripts/measure_american_dividend_network.py runs this program and judges the results. MODEL is a
+// folder that dividend_model.hpp describes. Standard input holds the settings, one per line: those
+// that dividend_rows.hpp reads, and those of `Settings` below. Each line of the output is a JSON
+// object with the results of one test. All amounts are relative to the spot. Runs on every core.
 
 #include <algorithm>
 #include <array>
@@ -32,6 +30,7 @@
 #include "../src/dividend_pricer.hpp"
 #include "dividend_rows.hpp"
 #include "parallel.hpp"
+#include "price_lines.hpp"
 
 namespace {
 
@@ -45,8 +44,7 @@ struct Settings {
     std::size_t points_near;  // and so many more near today's boundary
     double near;              // up to so many standard deviations away
     double volatility_step;   // on each line in the volatility
-    double visible_vega;      // relative to the spot. Above it, every step has to
-                              // raise a price
+    double visible_vega;      // relative to the spot. Above it, every step has to raise a price
     std::size_t switches;     // options at each kind of switch
     std::size_t most_rows;    // in which the program looks for them
     std::size_t edges;        // options at each edge of the range
@@ -65,8 +63,7 @@ struct Option {
     }
 };
 
-// --- Results
-// -------------------------------------------------------------------------------------
+// --- Results -------------------------------------------------------------------------------------
 
 // Amounts, and the option with the largest one.
 class Amounts {
@@ -120,14 +117,13 @@ class Amounts {
     return type == OptionType::call ? "call" : "put";
 }
 
-// --- Lines
-// ---------------------------------------------------------------------------------------
+// --- Lines ---------------------------------------------------------------------------------------
 
 enum class Input { spot, volatility, rate, date };
 constexpr std::array<const char*, 4> input_names{"spot", "volatility", "rate", "date"};
 
-// The same option with another input: the log of its spot, its volatility, its
-// rate, or the years that have passed since today.
+// The same option with another input: the log of its spot, its volatility, its rate, or the years
+// that have passed since today.
 [[nodiscard]] Option with(Option option, const Input input, const double place) {
     DividendProblem& problem = option.problem;
     switch (input) {
@@ -148,43 +144,6 @@ constexpr std::array<const char*, 4> input_names{"spot", "volatility", "rate", "
             break;
     }
     return option;
-}
-
-// How far each value lies above the lowest one that follows it.
-[[nodiscard]] std::vector<double> falls(std::vector<double> values) {
-    double lowest = std::numeric_limits<double>::infinity();
-    for (std::size_t point = values.size(); point-- > 0U;) {
-        lowest = std::min(lowest, values[point]);
-        values[point] -= lowest;
-    }
-    return values;
-}
-// How far each value lies above a straight line between two others, at most.
-[[nodiscard]] std::vector<double> above_chords(const std::vector<double>& places,
-                                               std::vector<double> values) {
-    std::vector<std::size_t> hull;  // the lower half of the convex hull
-    for (std::size_t point = 0; point < places.size(); ++point) {
-        while (hull.size() > 1U) {
-            const std::size_t last = hull.back();
-            const std::size_t before = hull[hull.size() - 2U];
-            if ((values[point] - values[before]) * (places[last] - places[before]) >
-                (values[last] - values[before]) * (places[point] - places[before])) {
-                break;
-            }
-            hull.pop_back();
-        }
-        hull.push_back(point);
-    }
-    const std::vector<double> old = values;
-    for (std::size_t side = 1; side < hull.size(); ++side) {
-        const std::size_t from = hull[side - 1U];
-        const std::size_t to = hull[side];
-        for (std::size_t point = from; point <= to; ++point) {
-            const double share = (places[point] - places[from]) / (places[to] - places[from]);
-            values[point] = old[point] - (old[from] + share * (old[to] - old[from]));
-        }
-    }
-    return values;
 }
 
 class Checker {
@@ -261,8 +220,7 @@ class Checker {
 
     // --- Where the pricer changes its way of computing ---
 
-    // A number for each choice that it makes. The price can only jump where one
-    // of them changes.
+    // A number for each choice that it makes. The price can only jump where one of them changes.
     static constexpr std::size_t choices = 6;
     using Ways = std::array<std::uint64_t, choices>;
     [[nodiscard]] static const char* way_name(const OptionType type, const std::size_t way) {
@@ -272,7 +230,7 @@ class Checker {
             "periods that begin with certain exercise",
             "number of points",
             "dividends that may take the whole stock",
-            "closed form for waiting"};
+            "periods after the first ex-date with exercise"};
         static constexpr std::array<const char*, choices> calls{
             "ex-dates with exercise", "number of points", "", "", "", ""};
         return (type == OptionType::call ? calls : puts)[way];
@@ -296,8 +254,8 @@ class Checker {
                                     (volatility * std::sqrt(terms.maturity));
             points = std::abs(distance) < dp::fast::CloserPoints::reach ? 1U : 0U;
         }
-        return {made.exercised ? 1U : 0U, made.used, made.certain, points, made.worthless,
-                made.corrected ? 1U : 0U};
+        return {made.exercised ? 1U : 0U, made.used, made.certain, points,
+                made.worthless,           made.later};
     }
 
     // What happens at one switch.
@@ -358,8 +316,7 @@ class Checker {
 
     struct Edge {
         std::string name;
-        double both_ways;  // the difference of both pricers at the edge of the
-                           // promised range
+        double both_ways;  // the difference of both pricers at the edge of the promised range
         double jump;
         double wrong_way;
         Option option;
@@ -407,14 +364,12 @@ class Checker {
 
     // --- Switches that neither the spot nor the volatility can cross ---
 
-    // Where the pricer passes from the network to the PDE at once. All of them
-    // are about puts.
+    // Where the pricer passes from the network to the PDE at once. All of them are about puts.
     enum Border { last_day, large_dividends, most_dividends, borders };
     static constexpr std::array<const char*, borders> border_names{
         "the last day before expiry", "every dividend above the interest", "one more dividend"};
 
-    // The last put with the network's price on the way to that switch, made from
-    // a random one.
+    // The last put with the network's price on the way to that switch, made from a random one.
     [[nodiscard]] std::optional<Option> at_border(Option option, const Border border,
                                                   RowRandom random) const {
         const DividendRange& range = request_.range;
@@ -431,8 +386,7 @@ class Checker {
             const Range spots = allowed_spots(range, problem);
             option.spot = dp::fast::exponential(random.between(spots.low, spots.high));
         } else if (border == large_dividends) {
-            // Smaller dividends, so that one of them is worth as much as the
-            // interest.
+            // Smaller dividends, so that one of them is worth as much as the interest.
             double least = std::numeric_limits<double>::infinity();
             double before = 0.0;
             for (const auto [date, amount] : problem.dividends) {
@@ -485,8 +439,7 @@ class Checker {
         }
         return highest;
     }
-    // Whether the option lies in the promised range, so that no PDE is a part of
-    // its price.
+    // Whether the option lies in the promised range, so that no PDE is a part of its price.
     [[nodiscard]] bool inside(const Option& option) const {
         const double first = first_date(option.problem);
         return first > 0.0 && allowed(request_.range, option.problem) && share(option) == 1.0;
@@ -533,8 +486,8 @@ class Checker {
         return places;
     }
 
-    // What an option is worth at least: exercise today, or a European price. For
-    // a call, that is the value of a contract to buy the stock at expiry.
+    // What an option is worth at least: exercise today, or a European price. For a call, that is
+    // the value of a contract to buy the stock at expiry.
     [[nodiscard]] double lowest_price(const Option& option) const {
         const DividendProblem& problem = option.problem;
         if (option.type == OptionType::put) {
@@ -551,8 +504,8 @@ class Checker {
         return std::max(option.spot - 1.0, forward - std::exp(-problem.rate * problem.maturity));
     }
 
-    // Halves the distance between two places until there is nothing in between.
-    // `same` says whether a place belongs to the first one.
+    // Halves the distance between two places until there is nothing in between. `same` says whether
+    // a place belongs to the first one.
     template <class Same>
     [[nodiscard]] static std::pair<double, double> narrow(double before, double behind,
                                                           const Same& same) {
@@ -616,8 +569,7 @@ class Checker {
     const Settings& settings_;
 };
 
-// --- The tests
-// -----------------------------------------------------------------------------------
+// --- The tests -----------------------------------------------------------------------------------
 
 constexpr std::array both_types{OptionType::put, OptionType::call};
 
@@ -714,8 +666,7 @@ void test_edges(const Checker& checker, const DividendRequest& request, const Se
                                         {Input::spot, true},
                                         {Input::volatility, false},
                                         {Input::volatility, true}}) {
-            // A put has no edge at high spots, and a call only has one if it is worth
-            // a lot.
+            // A put has no edge at high spots, and a call only has one if it is worth a lot.
             if (type == OptionType::put ? input == Input::spot && up : !up) {
                 continue;
             }

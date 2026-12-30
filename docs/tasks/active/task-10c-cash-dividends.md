@@ -12,8 +12,8 @@ the fastest classical method, and the limit is 80%. No network has been trained,
 and no machine has been rented for this task. Some parts of the plan changed before that: [the
 networks](#attempts), [their training](#dataset-and-training), [one edge of the
 range](#open-values), and [which puts count for gamma](#errors). The project owner approved these
-changes, and the first rental (DEC-071). Before it started, a test found a flaw in the pricer and
-two in the code for the training. They are corrected (DEC-072).
+changes, and the first rental (DEC-071). Before it started, tests found two flaws in the pricer and
+two in the code for the training. They are corrected (DEC-072, DEC-073).
 
 This is step 3 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -78,8 +78,9 @@ best to exercise. A formula does the rest.
    numbers of the next two periods. So the same few weights work for any number of dividends, of any
    size, on any date. (The first draft walked from expiry back to today and carried a few numbers
    along, see [attempts](#attempts).)
-4. **Known error.** As in step 2, the pricer measures its own error at today's boundary and
-   subtracts it nearby.
+4. **Known errors.** At today's boundary, holding the put is worth exactly what exercise pays. Right
+   after the first ex-date, the same holds at the boundary of that time. The pricer measures how far
+   its own price is from both, and corrects it nearby (DEC-073).
 
 **Calls** need no network. As long as the borrow cost is small, early exercise of a call only pays
 just before an ex-date. So the pricer steps back from one ex-date to the one before. On each it
@@ -107,7 +108,7 @@ crosses it.
 
 All amounts are in units of the strike. Dividend $D_i$ falls on the ex-date $t_i$. The code is
 `cpp/fast/src/dividend_*.hpp`. This table describes the pricer that passed gate 2. It differs from
-the first draft in several places, which DEC-067, DEC-069, DEC-070, and DEC-072 list.
+the first draft in several places, which DEC-067, DEC-069, DEC-070, DEC-072, and DEC-073 list.
 
 | Part | Form |
 |---|---|
@@ -116,11 +117,11 @@ the first draft in several places, which DEC-067, DEC-069, DEC-070, and DEC-072 
 | Start curve, a time $y+\delta_i$ before the ex-date | $\ln B\approx\ln(L+D_i)+\varepsilon\,b(\xi,a)+\ln(1+\varepsilon t)-\varepsilon t+b_0(\tau+y+\delta_i)-b_0(\tau)$. Here $L$ is the boundary right after the ex-date, $\kappa=qL/(r-qL)$, $\delta'=\delta_i(1+\kappa)$, $\varepsilon=\sigma\sqrt{\delta'}$, $a=\kappa\varepsilon$, $\xi=(y+\delta_i)/\delta'-1$, and $t=\min(0,\xi/(a(1+\xi)))$. $b_0$ is the log-boundary without dividends, as a function of the time to expiry. The start formula of step 2 gives it at six times, and a polynomial in the fourth root of the time connects them |
 | The shared shape $b(\xi,a)$ | With $\theta=1+\xi$ it solves $0=1-\theta(1-ab)+\theta H_2(b/\sqrt\theta)-\frac{a}{3}\theta^{3/2}H_3(b/\sqrt\theta)+\int_0^\theta\big[(1-ab)\Phi(d)+a\sqrt{\theta-\theta'}\,\varphi(d)\big]d\theta'$, where $d=(b(\theta')-b(\theta))/\sqrt{\theta-\theta'}$ and $H_n(x)=\mathbb{E}[\max(Z+x,0)^n]$ for a standard normal $Z$. The combination $\zeta=\xi-a(1+\xi)b$, as a function of $b$, changes little with $a$. So one curve for $a=0$ is stored, as 32 polynomials of fourth order over the place $p=\ln(1+\zeta/0.02)+0.6\,b$ |
 | Correction by the network | $\sigma\sqrt{\delta_i}\,\sum_{k=0}^{4}c_kz^k$ with $z=(w+0.05)/(W+0.05)$ and $w=\ln(1+\zeta/0.02)$, where $W$ is $w$ at the beginning of the period. Before expiry, $\ln(K/B)$ gets $\sigma\sqrt t\,\sum_{k=0}^{9}c_kT_k(2x-1)$ instead, where $t$ is the time that is left, $x^2$ is $t$ as a share of the time since the last ex-date, and $T_k$ are the Chebyshev polynomials |
-| Points of the integral | They are spread evenly in $p$. Gauss–Legendre points: 16 in the first period, 8 or 16 in the later ones, and 15 before expiry. With a borrow cost, a later period has 16 evenly spaced points with a corrected end, or 32 Gauss–Legendre points if it is the second one and begins almost at once. There are twice as many where the strike earns more than 2% interest in a period. That also holds if there is a borrow cost and the stock is more than 1.5 standard deviations below the boundary at the end of the period: then exercise is almost certain until the boundary falls, and fewer points miss the edge where that begins. Close to today's boundary, the functions under the integral are steep. So the first period has 32 points within 1.5 standard deviations of it and 64 within 0.06, and a put without dividends has 32 within 0.5. The points cover the whole time in which exercise pays, even where the start curve is out of the stock's reach, because the network can lift the boundary from there. With a borrow cost, the curve has a long tail. There, the points stop where the network would have to lift the boundary by more than 3.5 units of its correction to bring it back into reach. A period is left out if the top of its boundary is more than 4 standard deviations below the stock. If the stock is close to the boundary when a period begins, the points lie closer together there. While the stock is surely below the boundary, the integral has a closed form |
+| Points of the integral | They are spread evenly in $p$. Gauss–Legendre points: 16 in the first period, 8 or 16 in the later ones, and 15 before expiry. With a borrow cost, a later period has 16 evenly spaced points with a corrected end, or 32 Gauss–Legendre points if it is the second one and begins almost at once. There are twice as many where the strike earns more than 2% interest in a period. For later periods with a borrow cost, another rule takes its place: the limit is 0.8% of the spot, but if the stock is $x>0$ standard deviations above the boundary at the end of the period, the interest only counts $e^{-2x}$ times. If the stock is below, exercise is almost certain until the boundary falls, and fewer points miss the edge where that begins. Close to today's boundary, the functions under the integral are steep. So the first period has 32 points within 1.5 standard deviations of it and 64 within 0.06, and a put without dividends has 32 within 0.5. The points cover the whole time in which exercise pays, even where the start curve is out of the stock's reach, because the network can lift the boundary from there. With a borrow cost, the curve has a long tail. There, the points stop where the network would have to lift the boundary by more than 3.5 units of its correction to bring it back into reach. A period is left out if the top of its boundary is more than 4 standard deviations below the stock. If the stock is close to the boundary when a period begins, the points lie closer together there. While the stock is surely below the boundary, the integral has a closed form |
 | The stock after dividends | $S_u=Se^{\mu u+\sigma W_u}-\sum_jD_je^{\mu(u-t_j)+\sigma(W_u-W_{t_j})}$ with $\mu=r-q-\sigma^2/2$. Let $\ell=W_u+\sum_jb_jW_{t_j}$, where $b_j$ is dividend $j$ relative to the boundary. As $\ell$ rises, the mean of $S_u$ for that $\ell$ passes every positive level exactly once. So the chance of $S_u<B$ is one normal probability. The dividends are gathered in at most three groups for this. The European price also gets a term for the variance that is left |
 | A spot of zero | In the project's dividend model, the spot stops at zero. So the formula subtracts a put with the last dividend as its strike. It also adds the exercise of a stock that is worth less than about one dividend. Both only matter for a large dividend, and otherwise they are skipped |
-| Known error | At today's boundary, a put that is held is worth what exercise pays. The pricer measures its error there and subtracts it. The share that it subtracts falls to zero over the next $0.25\,\sigma\sqrt T$ in $\ln S$ |
-| Waiting for the first ex-date | If it is best to wait for the first ex-date and to exercise right after it, a put is worth $(K+D_1)e^{-rt_1}-Se^{-qt_1}$ and a small extra value. Let $B$ be the boundary right after the ex-date, $Y=B+D_1$, and $z=\ln(y/Y)$ for the stock $y$ just before it. The extra value is $V=e^{-rt_1}\,\mathbb{E}[h(y)]$ with $h=\frac{rK-qB}{\sigma^2}\big(\frac YB\big)^2z^2e^{cz}$ above $Y$ and $h=0$ below. Here $c=1+\frac23\frac YB\Big[\frac{b'-r+q}{\sigma^2}-1-\frac{qB}{2(rK-qB)}\Big]$, where $b'$ is how fast the start curve of $\ln B$ rises per year. If the integrals give $V+\Delta$ instead, the pricer uses $V+\Delta/(1+(\Delta/L)^2)$ with $L=V\,\big(0.2/(1-m^2)^2+V/(10^{-4}K)\big)$. Here $m$ is about the mean of $cz$, and $h$ is less accurate if it is large. So this correction fades between $m^2=0.3$ and $0.9$. It also fades where the integrals give more than $5\cdot10^{-4}K$, and ends at $4\cdot10^{-3}K$ |
+| Today's boundary | At today's boundary $B_0$, a put that is held is worth what exercise pays. So the pricer can measure its error there. It scales what exercise before the first ex-date earns, so that the error is gone. Above $B_0$, this part of the price is convex in the spot, and so is any multiple of it. The scale is at most 3. It goes back to one over the next $0.7\,\sigma\sqrt T$ in $\ln S$, or over $2\,\sigma\sqrt{t_1}$ if that is less. That can still bend the price a little. Up to $B_0$, a put is worth what exercise pays, or what waiting for the first ex-date is worth if that is more. Above $B_0$, it is never worth less than either |
+| Waiting for the first ex-date | The formula also gives the price $F(x)$ right after the ex-date, if the stock then costs $x$. Let $b$ be the boundary at that time, and $g(x)=K-x-F(x)$. With the exact boundary, $g$ is zero up to $b$. A small error of the boundary changes that, and then the price is no longer convex in today's spot. So the pricer uses $V(x)=K-x$ up to $b$, and $V(x)=F(x)+g(b)\big(\frac{x+D_1}{b+D_1}\big)^{-c}$ above it, with $1/c=0.4\,\sigma\sqrt{t_2-t_1}$, where $t_2$ is the next ex-date or the expiry. The value of waiting is the discounted mean of $V$. There are two ways to that mean. The first one adds the mean of $V-F$ to what the formula says today. The second one adds the mean of $V-(K-x)$ to $(K+D_1)e^{-rt_1}-Se^{-qt_1}$, which is what the plan to exercise right after the ex-date in any case is worth. Both need $g$ at $b$ and at three more points on one side of it. A polynomial goes through them, and its mean has a closed form. Let $z$ be how many standard deviations $b+D_1$ is above the middle of the log of the stock right before the ex-date. The pricer takes the first way up to $z=2$, the second one from $z=2.75$ on, and only the plan from $z=4.5$ on. The plan is also the least that waiting is worth. The correction ends where today's spot is far above $b$. If $b$ is more than 1.25 strikes, which only happens far outside the range, nothing is corrected |
 | Inputs of the network | 4 numbers of the option: $r\sqrt t/\sigma$, $q\sqrt t/\sigma$, $\sigma\sqrt t$, and $\sqrt t$, where $t$ is the time from the last ex-date to expiry. For each period, 10 numbers built from $r$, $q$, $\sigma$, the dividend, the length of the period, the time to expiry, and the start curve. A period also sees 5 numbers of the next one and 3 of the one after that. One hidden layer with units $\sqrt{1+x^2}$ turns them into the terms $c_k$. For a period, the inputs also count directly |
 
 **How exact the Greeks are.** They are exact derivatives of the price, with two exceptions:
@@ -131,20 +132,29 @@ the first draft in several places, which DEC-067, DEC-069, DEC-070, and DEC-072 
   out.
 - In the first period, and for a put without dividends, gamma comes from the Black–Scholes equation,
   because that is more accurate next to the boundary. Theta comes from it everywhere, for a boundary
-  that stays the same from day to day. How the network's boundary and the known error change with
-  the date is added as an exact derivative.
+  that stays the same from day to day. How the network's boundary and the corrections of the last
+  rows above change with the date is added as an exact derivative.
 
 Both make the Greeks more accurate than slopes of the computed price, which contain the changing
 error of the integrals. That was measured with four networks from tests, on 20,000 random puts. Far
 more points changed the price by an RMSE of 1e-7 of spot, and every Greek by at most 2% of its
 limit. For puts up to half a standard deviation above the boundary, it was 1.5e-7, and at most 11%.
-Gate 3 compares all Greeks with shifted inputs.
+These numbers and those of the next paragraph come from before DEC-073. Gate 3 compares all Greeks
+with shifted inputs.
 
-One weak point is known. If exercise only pays for some more hours, a small error of the later
-periods may change a lot within these hours, and theta and rho take the slope of that. In the test,
-one of about 6,700 puts next to the boundary stood out with every network. Its theta was off by up
-to 9e-6 of spot per day, and its rho by up to 5e-5 per percentage point. For all others, that was at
-most 1.4e-6 and 1.9e-5.
+Two weak points are known:
+
+- **Exercise only pays for some more hours.** Then a small error of the later periods may change a
+  lot within these hours, and theta and rho take the slope of that. In the test, one of about 6,700
+  puts next to the boundary stood out with every network. Its theta was off by up to 9e-6 of spot
+  per day, and its rho by up to 5e-5 per percentage point. For all others, that was at most 1.4e-6
+  and 1.9e-5.
+- **The first ex-date is some hours away.** If the network's boundary for the time after it is too
+  low, the plan to exercise then is worth more than what the pricer finds for waiting. Where the
+  plan takes over, delta jumps. On 40,000 random problems, it jumped by less than 1e-5. But if the
+  first ex-date is 6 hours away and the volatility is 5%, the lowest of the range, it jumped by up
+  to 0.05, and the price was off by up to 5e-5 of spot. This was measured with DEC-073 and two
+  networks from tests. Gate 4 reports puts shortly before an ex-date separately.
 
 ### Exploratory measurements
 
@@ -194,7 +204,7 @@ The rows about the start curve and the network count only the error that comes f
 - **Single prices: very likely much faster than methods that start from nothing.** A classical
   method has to find the boundary first, and every step of that costs about as much as a price. We
   estimate that it takes 5 to 30 times as long. (This was wrong. The [first speed
-  comparison](#first-speed-comparison) measured 2.7 times.)
+  comparison](#first-speed-comparison) measured 2.7 times, and DEC-073 makes that less.)
 - **A whole stock: probably faster, but not by much.** A classical method can find the boundary for
   a few strikes and interpolate. Then most of the time goes into the formula, which is the same for
   both. We estimate that it takes 1.3 to 5 times as long as the network. So the limit below may turn
@@ -249,6 +259,11 @@ of the spot. They come from 5,399 of the puts for the classical method, and from
 - **Greeks.** The network's pricer takes about 5 µs for a price with all five exact Greeks. The
   classical method has no exact Greeks yet, and with shifted inputs it would need seven prices, or
   about 17 µs. With exact ones, it would be much closer.
+
+**The network's pricer became slower after this** (DEC-073). On the same machine, a price now takes
+1.4 µs instead of 1.0 µs, and with all Greeks 3.7 µs instead of 2.4 µs. These are medians of 11
+rounds, with the pricer of the repository. So it is probably 1.7 to 1.8 times as fast as the
+classical method for single prices, and no longer 2.7 times.
 
 ### Whole stock
 
@@ -305,6 +320,17 @@ strike.
   strike of one expiry. Even if one solution for each expiry were enough, that is 12 ms, or more than
   20 times as long as the classical method for prices alone. These two are estimates. The official
   speed test measures them.
+
+**All of this was measured before DEC-073,** which makes the network's pricer slower. So it has to
+be measured again. These estimates come from the prototype and two small trained networks:
+
+- **Without the new rule for waiting,** the time stays about the same. The rule only counts for 10%
+  to 16% of these puts. Without it, the RMSE of all puts that are held was between 0.5e-6 and 1.1e-6
+  of spot, and with it between 0.4e-6 and 0.7e-6. Prices along the strikes are then not sure to be
+  convex to 1e-6.
+- **With the rule for the two highest strikes of each expiry,** the network's pricer would need about
+  64% to 70% of the time of the fastest classical method for the prices, and 79% to 81% with all
+  Greeks. The limit is 80%.
 
 The official speed test repeats all of this on the rented machine, with the trained network.
 
@@ -510,13 +536,11 @@ An attempt is one training run, or one weight edit together with its comparison.
 - **Method.** Adam first, then second-order steps, in double precision. The step with the lowest
   price RMSE on `validation` is kept.
 
-**Changed before any training (DEC-068 to DEC-072).** The training works like this:
+**Changed before any training (DEC-068 to DEC-073).** The training works like this:
 
-- **Every error is measured after the whole C++ pricer,** with its rounding, its points, and its
-  correction at the boundary. The pricer also says how each price and delta reacts to every number
-  that the network returns. So the training needs no labels of the boundary. Only the closed form
-  for puts that wait for the first ex-date is left out, because such puts would hardly react to the
-  network. The errors on `validation` include it.
+- **Every error is measured after the whole C++ pricer,** with its rounding, its points, and all its
+  corrections. The pricer also says how each price and delta reacts to every number that the network
+  returns. So the training needs no labels of the boundary.
 - **Second-order steps from the beginning, without Adam.** Each step uses all 200,000 problems. It
   finds the change of all weights that makes the squared errors smallest, if the errors were linear
   in the weights. A damping term keeps it close enough for that, and gets smaller or larger as
@@ -545,8 +569,9 @@ An attempt is one training run, or one weight edit together with its comparison.
 
 These settings, the units of the network, and the edge of the range come from tests of the code,
 although no choice may rest on such tests. The project owner knew that and approved the exception
-(DEC-071). The better steps of DEC-072 came later and need their own approval. All settings are the
-same for every attempt, and no choice between networks rests on these tests.
+(DEC-071). The better steps of DEC-072 and the finished prices of DEC-073 came later and need their
+own approval. All settings are the same for every attempt, and no choice between networks rests on
+these tests.
 
 The tests trained the smallest network on 10,000 random problems, a twentieth of the real dataset,
 for 40 to 100 steps. This table shows its errors on 10,000 other problems from the promised range.
@@ -560,16 +585,23 @@ Prices are in millionths of the spot. Neither set belongs to a partition.
 | Rounding errors and the two rules for puts next to the boundary | 3.6 | 13 | 193 | 1.1e-4 |
 | The penalty for ripples | 3.5 | 13 | 200 | 1.4e-4 |
 | The corrections of DEC-072 | 2.9 | 11 | 188 | 1.3e-4 |
+| The finished prices of DEC-073 | 1.4 | 5.4 | 66 | 4.9e-5 |
 
-- **The largest error is the main risk.** Its limit is 100 millionths, and the last network reached
-  188. On the problems of its own training that lie in the promised range, the RMSE was 1.5 and the
-  largest error 60. With 20 times as much data, the errors on new problems should come closer to
-  these, but those on the training problems may rise. The large errors that are left mostly have two
-  or three years to expiry and many dividends, or yearly ones.
-- **Delta is above its limit, too.** The last network had 1.3e-4 on new problems, and the limit is
-  1e-4.
+- **The last network is the first one within all limits of this table,** 3, 15, and 100 millionths
+  and 1e-4. On the problems of its own training that lie in the promised range, the RMSE was 0.8 and
+  the largest error 16. With 20 times as much data, the errors on new problems should come closer to
+  these, but those on the training problems may rise.
+- **The largest error is still a risk.** On 192,000 more prices, it was 141, and the RMSE was 1.6.
+  The large errors that are left mostly have many small dividends at a high rate, or one that is
+  almost as large as the interest.
+- **Next to the boundary, delta and vega still miss their limits.** On 4,106 puts, their RMSEs were
+  6.5e-4 and 7.1e-4, and the limits are 3e-4 and 5e-4. A single put caused three quarters of the
+  squared error of delta: its label holds it, but the boundary of the network is a little too high.
+  On the problems of its own training, the RMSE of delta was 2.4e-4.
+- **The other Greeks** keep their limits. On 10,000 random puts, the RMSE of gamma, vega, theta, and
+  rho was between 11% and 42% of each limit.
 - **The penalty is for gamma.** Where the labels and the network agree on exercise, its RMSE fell
-  from 6.6e-4 to 2.0e-4. The limit is 3e-4.
+  from 6.6e-4 to 2.0e-4 when it came in. The limit is 3e-4.
 - **Tried and dropped**, because the RMSE on other problems got worse: a size of 100 for outliers
   (7.3 against 4.9), a penalty that is ten times as strong (4.1 against 3.5), and another input for
   the borrow cost together with better first guesses of the start curve (4.5 against 4.1). The first
@@ -663,6 +695,9 @@ Calls take the same time in every method that uses the formula, because all of t
      it skips this part.
    - If a put is exercised in every window, nothing can be compared. That may happen for at most 1%
      of the puts.
+   - If every dividend is worth a little more than the interest, shifted inputs can carry the put
+     into the gap for which the network has no price. Such random puts are left out before anything
+     is compared (DEC-073). That may happen for at most 2% of them, and the report has their share.
 4. **Accuracy.** On `validation`, the pricer meets every error limit, for puts and for calls.
 5. **Speed.** It meets the limit for the time of one price and the one for a whole stock. The latter
    also has to hold with all Greeks. The report shows the comparison for single prices too, and says
@@ -758,6 +793,7 @@ session, as described in [../../agent-system.md](../../agent-system.md).
 
 ## Next step
 
-The project owner starts the first rental, which is approved (DEC-071), if they agree with the
-better steps of the training (DEC-072). Meanwhile, the scripts for gates 4 and 6 and the pricers for
-a whole stock move into the repository.
+The first rental is approved (DEC-071), and the project owner starts it if they also agree with
+three points: the better steps of the training (DEC-072), training on the finished prices, and a
+rental before the speed for a whole stock is measured again (both DEC-073). Meanwhile, that speed is
+measured with the new rule for waiting, and the scripts for gates 4 and 6 move into the repository.

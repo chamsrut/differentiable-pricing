@@ -123,8 +123,10 @@ def test_puts_next_to_the_boundary(examples: Examples, scales: Scales) -> None:
     )
     reactions = np.abs(share._reactions).max(3)
     early = share.examples.held & (priced[:, 1] == -1.0)
-    assert early.sum() > 30
-    assert (reactions.max(1)[early] > 0.0).mean() > 0.9
+    assert early.sum() > 15
+    # If someone almost certainly exercises right after the first ex-date, the price does not depend
+    # on the boundary.
+    assert (reactions.max(1)[early] > 0.0).mean() > 0.5
     # The model that a file holds may exercise them.
     values = share.validation_values(weights.numpy())
     assert ((values[:, 1] == -1.0) & share.validation.held).any()

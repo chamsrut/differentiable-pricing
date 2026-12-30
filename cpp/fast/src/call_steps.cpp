@@ -337,7 +337,8 @@ class Steps {
         const double dividend = terms_.dividends[index].amount * per_strike_;
         const auto held = [&]<Want want>(const Vd log_stock) {
             const Vd stock = quick_exponential(log_stock);
-            const Vd rest = stock - dividend;
+            // With a volatility far outside the range, rounding may leave nothing.
+            const Vd rest = maximum(stock - dividend, constant<Vd>(1e-300));
             Worth worth = after.template operator()<want>(logarithm(rest));
             worth.slope *= stock / rest;
             return worth;

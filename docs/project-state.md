@@ -255,20 +255,25 @@ settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result
 - **Some parts of the plan changed before any training**: the networks of the first attempts, their
   training, one edge of the range, and which puts count for gamma. The project owner approved that
   (DEC-071).
-- **The pricer and its training were corrected** just before the first rental (DEC-072). Prices of
-  puts for which it is best to wait for the next dividend fell while the volatility rose, on 3% of
-  random lines. The pricer now stays close to a closed form there. The training had wrong reactions
-  next to the boundary, and its steps got worse near the end because of rounding errors. Two more
-  preliminary reviews looked at this, and their findings are fixed. One new setting of the training
-  still needs the approval of the project owner.
-- **The main risk is the largest error.** In tests with a twentieth of the data, the smallest
-  network had a price RMSE of 2.9e-6 of spot on new problems, just below the limit of 3e-6. Its
-  largest error was 1.9e-4, and the limit is 1e-4. The RMSE of delta was 1.3e-4, and that limit is
-  1e-4, too.
+- **The pricer and its training were corrected twice** just before the first rental. The first time
+  (DEC-072), some prices of puts fell while the volatility rose. The training also had wrong
+  reactions next to the boundary, and its steps got worse near the end because of rounding errors.
+  The second time (DEC-073), errors of the network bent the price as a function of the spot on 1 of
+  280 random lines. The pricer now treats these errors differently. With the better of two test
+  networks, none of a million lines was bent by more than the limit, and with the weaker one, 3
+  were, the worst by about twice the limit. A single price takes one and a half times as long.
+- **The project owner still has to approve three points:** the better steps of the training
+  (DEC-072), training on the finished prices, and a rental before the speed for a whole stock is
+  measured again (DEC-073).
+- **The main risk is the accuracy next to the boundary.** In tests with a twentieth of the data, the
+  smallest network had a price RMSE of 1.4e-6 of spot on new problems. The limit is 3e-6. On 10,000
+  random puts, it kept every limit for the price and all five Greeks. Next to the boundary, it still
+  missed those for delta and vega: their RMSEs were 6.5e-4 and 7.1e-4, and the limits are 3e-4 and
+  5e-4. On 192,000 more prices, the largest error was 1.4e-4, and that limit is 1e-4.
 
 **The first speed comparison missed one limit.** For single prices, the network's pricer was 2.7
 times as fast as the best classical method, a new one that was written for this comparison. The
-limit is 3 times. The plan has the
+limit is 3 times. Since DEC-073, it is probably 1.7 to 1.8 times. The plan has the
 [numbers](tasks/active/task-10c-cash-dividends.md#first-speed-comparison). The project owner decided
 to go on (DEC-065): this limit counts as missed, and the speed for a whole stock decides instead.
 There the network's pricer may take at most 80% of the time of every other method, with all
@@ -277,15 +282,18 @@ preparation.
 **For a whole stock, the untrained network keeps that limit.** For 4,980 options on one stock, its
 pricer needs 58% to 67% of the time of the fastest classical method for the prices, and 68% to 76%
 with all Greeks. That is 0.2 to 0.3 ms and 0.5 to 0.7 ms on one core. The plan has the
-[numbers](tasks/active/task-10c-cash-dividends.md#whole-stock). So the network stays. What it does to
-the accuracy is only known after the training. The pricers for a whole stock and the classical method
-are still prototypes outside the repository.
+[numbers](tasks/active/task-10c-cash-dividends.md#whole-stock). So the network stays. This was
+before DEC-073 and has to be measured again. In tests, a whole stock hardly needed the new rule for
+waiting, and without it, the time stays about the same. With it, all Greeks would take about 80%,
+which is the limit. What the network does to the accuracy is only known after the training. The
+pricers for a whole stock and the classical method are still prototypes outside the repository.
 
 **Next**, the project owner starts the rental, for the dataset and the first four attempts, if they
-agree with the new setting of the training. The rental itself is approved (DEC-071). Gate 3 then
-checks each model file. Meanwhile, the scripts for gates 4 and 6 and the pricers for a whole stock
-move into the repository. The plan also settles the condition of DEC-062: how the pricer passes from
-the network to another method without a jump, and how a test looks at both sides of every switch.
+agree with the three open points. The rental itself is approved (DEC-071). Gate 3 then checks each
+model file. Meanwhile, the pricers for a whole stock get the new rule and are timed again. They and
+the scripts for gates 4 and 6 move into the repository. The plan also settles the condition of
+DEC-062: how the pricer passes from the network to another method without a jump, and how a test
+looks at both sides of every switch.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes

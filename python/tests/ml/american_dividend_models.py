@@ -1,16 +1,19 @@
-"""Small models with random weights, for the tests of the pricer for cash dividends (task 10C).
+"""Small models for the tests of the pricer for cash dividends (task 10C).
 
     python3 python/tests/ml/american_dividend_models.py
 
-writes them to cpp/fast/tests/models. That is needed only when the format of a model changes.
+writes them to cpp/fast/tests/models. That is needed only when the format of a model or the prices
+of the C++ pricer change. Most have random weights. One is trained for a few seconds, for tests that
+need a boundary that is nearly right. It is not an attempt, and no choice rests on it.
 """
 
 from __future__ import annotations
 
 import math
 import random
+import subprocess
 import sys
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +23,12 @@ from differentiable_pricing.ml import american_dividend_plain as plain
 from differentiable_pricing.ml.american_dividend_file import NOTES, as_stored, write_model
 from differentiable_pricing.ml.american_dividend_network import WIDTHS, layers, weight_count
 from differentiable_pricing.ml.american_dividend_pricer import PERIODS, PROBLEM, Pricer
-from differentiable_pricing.ml.american_dividend_training import Examples
+from differentiable_pricing.ml.american_dividend_training import (
+    CorrectionShare,
+    Examples,
+    Trainer,
+    examples_of,
+)
 from torch import Tensor
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -28,7 +36,9 @@ FOLDER = ROOT / "cpp/fast/tests/models"
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import american_dividend_config  # noqa: E402
-from generate_american_dataset import build  # noqa: E402
+from generate_american_dataset import Part, build  # noqa: E402
+from generate_american_dividend_dataset import columns, fields, part_request  # noqa: E402
+from train_american_dividend_network import goal_and_settings  # noqa: E402
 
 
 @cache
@@ -41,7 +51,8 @@ def random_problems(count: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
 
     Most dividends are smaller than the interest since the one before, so exercise can pay before
     each of them, except perhaps the first. In every seventh problem they are larger, and then it
-    only pays after the last one.
+    only pays after the last one. In every tenth problem the spot is so low that exercise often pays
+    today.
     """
     source = random.Random(seed)
     problems, spots = np.zeros((count, PROBLEM)), np.empty(count)
@@ -59,7 +70,7 @@ def random_problems(count: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
         row[5 : 5 + dividends] = dates
         row[5 + PERIODS : 5 + PERIODS + dividends] = amounts
         away = source.uniform(-1.5, 1.0) * volatility * math.sqrt(maturity)
-        spots[number] = min(max(math.exp(away), 0.5), 2.0)
+        spots[number] = 0.5 if number % 10 == 9 else min(max(math.exp(away), 0.5), 2.0)
     return problems, spots
 
 
@@ -86,22 +97,43 @@ def random_weights(width: int, seed: int) -> Tensor:
 
 
 def labelled(count: int, seed: int) -> Examples:
-    """Problems whose labels come from a network that a trained one could copy exactly.
-
-    Its weights are made up, so the correction of dividend_waiting.hpp does not fit them. Training
-    leaves it out, and these are problems that do not need it.
-    """
-    problems, spots = random_problems(2 * count, seed)
+    """Problems whose labels come from a network that a trained one could copy exactly."""
+    problems, spots = random_problems(count, seed)
     places = spots[:, None] * np.array([0.9, 1.0, 1.1, 1.2])
     late, periods = network.network_terms(
         random_weights(32, seed=8), 32, network.as_seen(pricer().inputs(problems))
     )
     terms = torch.cat((late, periods.flatten(1)), 1).numpy()
     values = pricer().prices(problems, places, terms)
-    in_training = pricer().prices(problems, places, terms, np.zeros(places.shape, bool))
-    same = np.flatnonzero((np.abs(values - in_training) < 1e-9).all((1, 2)))[:count]
-    assert len(same) == count
-    return Examples(problems[same], places[same], *values[same].transpose(1, 0, 2))
+    return Examples(problems, places, *values.transpose(1, 0, 2))
+
+
+def labelled_by_the_solver(count: int, seed: int) -> Examples:
+    """Random problems from the range in which a network is trained, with exact labels."""
+    config = american_dividend_config.load_networks()
+    dataset, problems = config["dataset_config_settings"], config["problems_settings"]
+    asked = part_request(dataset, problems, seed, Part("train", 0, 0, count))
+    program = build("dp_generate_dividends")
+    found = subprocess.run([program], input=asked, stdout=subprocess.PIPE, check=True).stdout
+    return examples_of(np.frombuffer(found, fields(columns("train", dataset["spots"]))))
+
+
+def trained_weights(width: int = 32) -> Tensor:
+    """Weights of a model file after ten steps of training on a few problems."""
+    config = american_dividend_config.load_networks()
+    examples = labelled_by_the_solver(1500, seed=7)
+    scales = network.scales_of(network.as_seen(pricer().inputs(examples.problems)))
+    trainer = Trainer(
+        network.first_weights(width, torch.Generator().manual_seed(1)),
+        partial(CorrectionShare, pricer(), width, scales),
+        *goal_and_settings(config),
+        *(examples, examples[:20]),
+        penalty=network.smoothness_penalty(width, config["training"]["smoothness"]),
+    )
+    for _ in range(10):
+        trainer.step()
+    trainer.close()
+    return scales.to_file(trainer.state.weights, width)
 
 
 def random_plain_weights(size: plain.Size, seed: int) -> Tensor:
@@ -114,7 +146,15 @@ def random_plain_weights(size: plain.Size, seed: int) -> Tensor:
     return weights
 
 
-def write_test_model(folder: Path, form: str, widths: tuple[int, ...], count: int = 60) -> None:
+def write_test_model(
+    folder: Path,
+    form: str,
+    widths: tuple[int, ...],
+    count: int = 60,
+    weights: Tensor | None = None,
+    note: str = "random weights for tests",
+) -> None:
+    """Without ``weights``, they are random."""
     problems, spots = random_problems(count, seed=2)
     limits = american_dividend_config.load_networks()["ranges"]
     ranges = {
@@ -128,10 +168,10 @@ def write_test_model(folder: Path, form: str, widths: tuple[int, ...], count: in
     }
     if form == plain.FORM:
         size = plain.Size(*widths)
-        weights = as_stored(random_plain_weights(size, seed=1))
+        weights = as_stored(random_plain_weights(size, seed=1) if weights is None else weights)
         results = plain.quotes(pricer(), size, weights, problems, spots)
     else:
-        weights = as_stored(random_weights(widths[0], seed=1))
+        weights = as_stored(random_weights(widths[0], seed=1) if weights is None else weights)
         results = network.quotes(pricer(), widths[0], weights, problems, spots)
     write_model(
         folder,
@@ -141,7 +181,7 @@ def write_test_model(folder: Path, form: str, widths: tuple[int, ...], count: in
         problems=problems,
         spots=spots,
         results=results,
-        notes=dict.fromkeys(NOTES, "random weights for tests"),
+        notes=dict.fromkeys(NOTES, note),
         **ranges,
     )
 
@@ -150,3 +190,8 @@ if __name__ == "__main__":
     for each in WIDTHS:
         write_test_model(FOLDER / f"dividends_{each}", network.FORM, (each,))
     write_test_model(FOLDER / "dividends_plain", plain.FORM, (6, 8), count=30)
+    write_test_model(
+        *(FOLDER / "dividends_trained", network.FORM, (32,)),
+        weights=trained_weights(),
+        note="a few seconds of training for tests",
+    )

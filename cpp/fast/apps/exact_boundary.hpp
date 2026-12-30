@@ -8,17 +8,23 @@
 #include "dp/fast/dividend_put.hpp"
 
 // The formula of the pricer for cash dividends, with the exact exercise boundary in place of what a
-// network finds. That leaves only the error of the formula itself (gate 2 of task 10C). In the
-// closed form for waiting (see dividend_waiting.hpp), only the slope of the boundary is that of the
-// start curve, as in the pricer.
+// network finds. That leaves only the error of the formula itself (gate 2 of task 10C).
 
 // Where the solver finds no boundary, nobody exercises at a spot above this one, by its log.
 inline constexpr double lowest_log_boundary = -9.0;
 
-// The boundary at any point of the formula. `log_strike` is in units of the spot.
+// The boundary at any point of the formula. `log_strike` is in units of the spot. The put begins
+// with the period `first` of the solution.
 struct ExactBoundary {
     const dp::fast::DividendPut& solution;
     double log_strike;
+    double move = 0.0;  // of the log of the whole boundary
+    std::size_t first = 0;
+
+    // For the put right after the first ex-date.
+    [[nodiscard]] ExactBoundary after_first(const double log_strike_) const {
+        return {solution, log_strike_, move, first + 1U};
+    }
 
     [[nodiscard]] dp::fast::Wide operator()(const dp::fast::WideBits period,
                                             const dp::fast::Wide left, const dp::fast::Wide) const {
@@ -26,8 +32,9 @@ struct ExactBoundary {
         for (std::size_t point = 0; point < dp::fast::wide; ++point) {
             const double time = std::max(static_cast<double>(left[point]), 1e-9);
             const double level =
-                solution.log_boundary(static_cast<std::size_t>(period[point]), time);
-            result[point] = static_cast<float>(std::max(level, lowest_log_boundary) + log_strike);
+                solution.log_boundary(first + static_cast<std::size_t>(period[point]), time);
+            result[point] =
+                static_cast<float>(std::max(level, lowest_log_boundary) + move + log_strike);
         }
         return result;
     }
@@ -75,11 +82,11 @@ struct ExactBoundary {
     return put;
 }
 
-// What the put is worth if nobody exercises it right now. The correction at today's boundary (see
+// What the put is worth if nobody exercises it right now. The scale at today's boundary (see
 // dividend_quote.hpp) is left out, because it would hide a part of the error.
 [[nodiscard]] inline double price_with_exact_boundary(const dp::fast::DividendProblem& problem,
                                                       const dp::fast::DividendPut& solution,
                                                       const double spot, const double move = 0.0) {
     const auto put = with_exact_boundary(problem, solution, spot, move);
-    return spot * put.held(ExactBoundary{solution, move - std::log(spot)}).value;
+    return spot * put.held(ExactBoundary{solution, -std::log(spot), move}).value;
 }

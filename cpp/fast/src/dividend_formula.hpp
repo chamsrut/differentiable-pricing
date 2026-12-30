@@ -288,9 +288,9 @@ struct PointRule {
     return rule;
 }
 
-// A period in which the strike earns more interest than this gets twice as many points. That
-// depends neither on the spot nor on the volatility, so prices do not jump along a line in one of
-// them.
+// The first period gets twice as many points if the strike earns more interest in it than this.
+// Without a borrow cost, every period does. That depends neither on the spot nor on the volatility,
+// so prices do not jump along a line in one of them.
 inline constexpr float much = 0.02F;
 // So does the first period, if the spot is fewer standard deviations than this away from today's
 // boundary. They are those of the stock until the first ex-date. Along a line in the spot or in the
@@ -327,7 +327,7 @@ struct Placement {
     Wide top;      // the place that belongs to the last point
     Wide bend;     // below one, the points lie closer together where the period begins
     Wide speed;    // there: how fast the time to the ex-date changes with the place
-    std::uint32_t demanding = 0U;  // periods that need twice as many points, see far_below
+    std::uint32_t demanding = 0U;  // periods that need twice as many points
 };
 
 // Stock prices that are this many standard deviations away do not matter.
@@ -348,12 +348,14 @@ inline constexpr float whole_curve = 3.5F;
 inline constexpr float knee = -2.5F;
 // How many standard deviations of the stock sixteen points can cover: 1.4 between two of them.
 inline constexpr float covered = 21.0F;
-// If the stock is so many standard deviations below the boundary at the end of a period, exercise
-// is almost certain until the boundary falls. The integrand then has a steep shoulder where that
-// begins, because the time hardly changes with the place from there on. Sixteen points miss it by
-// up to 2e-6 of the spot, and the price ripples by as much while the volatility or the spot
-// changes.
-inline constexpr float far_below = 1.5F;
+// Exercise is almost certain until the boundary falls if the stock is far below it. The integrand
+// then has a steep shoulder where that begins, because the time hardly changes with the place from
+// there on. Sixteen points miss up to a ten-thousandth of the interest that the strike earns in the
+// period. If the stock is x standard deviations above the boundary at the end of the period, the
+// error is smaller by a factor of about exp(-2 x). A period whose interest times that factor is
+// more than this part of the spot gets twice as many points. So the price jumps by less than 1e-6
+// of the spot there, in tests by at most 6e-7.
+inline constexpr float most_interest = 0.008F;
 [[nodiscard]] inline Wide to_even(const Wide y, const Wide m) {
     return ((1.0F + m) * y + (m - 1.0F) * square_root(y * y + m)) * reciprocal(2.0F * m);
 }
@@ -445,13 +447,16 @@ template <bool Cost, bool greeks, class Time>
                        ? minimum(maximum(tail * reciprocal(share), all<Wide>(0.3)), all<Wide>(30.0))
                        : all<Wide>(1.0);
         const Wide below = (base - times.net_stock - moved) * reciprocal(spread);
-        at.demanding = bits_of((below > far_below) & (at.top > knee));
+        const Wide interest = jet::value(option.rate) * option.strike * (times.to - times.from) *
+                              falling_exponential(2.0F * minimum(below, Wide{}));
+        at.demanding = bits_of((interest > most_interest) & (at.top > knee));
         const Wide high = to_even(at.top - knee, at.steep);
         at.low = minimum(to_even(lowest_place - knee, at.steep), high);
         at.height = high - at.low;
     } else {
         at.low = minimum(all<Wide>(-shape::share_of_b * whole_curve), end);
         at.height = end - at.low;
+        at.demanding = bits_of(jet::value(option.rate) * (times.to - times.from) > much);
     }
     at.height = only(period.active & reached, at.height);
     // If the stock is close to the boundary when the period begins, the integrand is steep there.

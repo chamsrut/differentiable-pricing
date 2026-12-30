@@ -1,5 +1,6 @@
 // Tests of the model file for puts on stocks with cash dividends (task 10C). The models in
-// tests/models have random weights. python/tests/ml/american_dividend_models.py wrote them.
+// tests/models have random weights, except the trained one, which saw a few seconds of training.
+// python/tests/ml/american_dividend_models.py wrote them.
 
 #include <algorithm>
 #include <cmath>
@@ -25,9 +26,10 @@ using dp::fast::DividendPricer;
 using dp::fast::DividendTest;
 using dp::fast::PlainDividendPricer;
 
-const std::vector<std::string> names{"dividends_32", "dividends_48", "dividends_96"};
+const std::vector<std::string> names{"dividends_32", "dividends_48", "dividends_96",
+                                     "dividends_trained"};
 const std::string plain = "dividends_plain";  // the control, a network without the formula
-const std::vector<std::string> all_names{names[0], names[1], names[2], plain};
+const std::vector<std::string> all_names{names[0], names[1], names[2], names[3], plain};
 
 std::filesystem::path model(const std::string& name) {
     return std::filesystem::path(DP_FAST_MODELS) / name;

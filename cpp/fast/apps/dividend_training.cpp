@@ -185,13 +185,9 @@ struct PriceAndDelta {
 // One problem at one spot, for any terms.
 class Trial {
    public:
-    // `training` leaves out the correction of dividend_waiting.hpp.
-    Trial(const DividendProblem& problem, const double spot, const bool training)
+    Trial(const DividendProblem& problem, const double spot)
         : put_(terms_of(problem), spot, 1.0, problem.volatility) {
         put_.start();
-        if (training) {
-            put_.leave_out_closed_form();
-        }
     }
     // If the put `waits`, nobody may exercise it right now.
     [[nodiscard]] PriceAndDelta operator()(const std::array<double, terms>& found,
@@ -241,11 +237,10 @@ const char* dp_dividend_inputs(const std::size_t rows, const double* const probl
 }
 
 // Prices and deltas: for each problem first the prices at all its spots, and then the deltas. If
-// `waiting` is not null, they are for training. Then it says for each of them whether nobody may
-// exercise the put right now, and none gets the correction of dividend_waiting.hpp. If `step` is
-// positive, `reactions` gets how each of these numbers changes with each term: its change when the
-// term rises by `step`, per unit. Where the spot and today's boundary would change sides, there is
-// a kink, so the term falls instead. All reactions of a put that is exercised are zero.
+// `waiting` is not null, it says for each of them whether nobody may exercise the put right now. If
+// `step` is positive, `reactions` gets how each of these numbers changes with each term: its change
+// when the term rises by `step`, per unit. Where the spot and today's boundary would change sides,
+// there is a kink, so the term falls instead. All reactions of a put that is exercised are zero.
 const char* dp_dividend_prices(const std::size_t rows, const std::size_t spots,
                                const double* const problems, const double* const spot,
                                const std::uint8_t* const waiting, const double* const found,
@@ -259,7 +254,7 @@ const char* dp_dividend_prices(const std::size_t rows, const std::size_t spots,
             std::fill_n(by_price, 2U * spots * terms, 0.0F);
         }
         for (std::size_t place = 0; place < spots; ++place) {
-            Trial trial(problem, spot[row * spots + place], waiting != nullptr);
+            Trial trial(problem, spot[row * spots + place]);
             const bool waits = waiting != nullptr && waiting[row * spots + place] != 0;
             const PriceAndDelta here = trial(moved, waits);
             prices[place] = here.price;

@@ -54,6 +54,27 @@ struct PeriodBoundary {
     // period.
     Vector base;
     Wide risen;
+
+    // The same for the put right after the first ex-date, when the first period is over.
+    [[nodiscard]] PeriodBoundary after_first() const {
+        const auto next = [](const auto& x) {
+            return part_by_part(x,
+                                [](const Wide part) { return take(part, (all_places + 1) & 15); });
+        };
+        PeriodBoundary later;
+        later.active = take(active, (all_places + 1) & 15);
+        later.wait = next(wait);
+        later.unit = next(unit);
+        later.longer = next(longer);
+        later.deviation = next(deviation);
+        later.tilt = next(tilt);
+        later.beginning = {next(beginning.p), next(beginning.b), next(beginning.slope),
+                           next(beginning.width), next(beginning.rise)};
+        later.late_rest = next(late_rest);
+        later.base = next(base);
+        later.risen = next(risen);
+        return later;
+    }
 };
 
 // How the numbers at the beginning of a period change per year if it begins later, as the first one

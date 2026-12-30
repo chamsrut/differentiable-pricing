@@ -57,7 +57,7 @@ Puts = tuple[np.ndarray, np.ndarray]  # problems, and one spot for each
 
 
 def price(programs: Programs, model: Path, problems: np.ndarray, spots: np.ndarray) -> np.ndarray:
-    """Price, Greeks, and the log of the spot below which each put is exercised today."""
+    """Price, Greeks, and the log of today's boundary, see cpp/fast/apps/price_dividends.cpp."""
     command = [str(programs.path("dp_price_dividends")), str(model)]
     puts = np.hstack([problems, spots[:, None]]).astype("<f8")
 
@@ -118,11 +118,38 @@ def lowest_spots(limits: Mapping[str, Any], problems: np.ndarray) -> np.ndarray:
     return np.maximum(np.maximum(limits["spot"][0], np.exp(-5.0 * deviations)), paid / most)
 
 
-def random_puts(config: Mapping[str, Any], programs: Programs, model: Path) -> dict[str, Puts]:
+def stay_in_range(limits: Mapping[str, Any], problems: np.ndarray) -> np.ndarray:
+    """Whether shifted inputs keep the dividends of a problem in the range of the network.
+
+    Either all dividends but the first are small, or all of them are large, compared with the
+    interest since the ex-date before. If the interest grows a little, a dividend may no longer be
+    large. The network has no price for puts between both cases.
+    """
+    dates = problems[:, 5 : 5 + PERIODS]
+    amounts = problems[:, 5 + PERIODS : PROBLEM]
+    exists = np.arange(PERIODS) < problems[:, 4:5]
+
+    def all_large(rate: float, first_date: float) -> np.ndarray:
+        years = np.diff(dates, prepend=0.0)
+        years[:, 0] *= first_date
+        interest = np.expm1(rate * problems[:, :1] * years)
+        return ((amounts > limits["large"] * interest) | ~exists).all(1)
+
+    small = (problems[:, 4] <= 1.0) | ~all_large(1.0, 1.0)
+    return small | (
+        all_large(1.0 + greeks.RATE_SHIFT, 1.0) & all_large(1.0, 1.0 + greeks.DATE_SHIFT)
+    )
+
+
+def random_puts(
+    config: Mapping[str, Any], programs: Programs, model: Path
+) -> tuple[dict[str, Puts], float]:
     """Puts of the promised range that the network does not exercise today.
 
     One group has a random spot for each problem. The other has spots near the network's own
-    boundary. The control network has none, so there it is missing.
+    boundary. The control network has none, so there it is missing. Some random puts are left out,
+    because shifted inputs would carry them out of the range of the network. Also returns their
+    share.
     """
     settings = config["greeks"]
     asked = request(
@@ -137,7 +164,8 @@ def random_puts(config: Mapping[str, Any], programs: Programs, model: Path) -> d
     command = [str(programs.path("dp_generate_dividends"))]
     output = subprocess.run(command, input=asked, stdout=subprocess.PIPE, check=True).stdout
     rows = np.frombuffer(output, fields(columns("train", spots=1)))
-    problems, spots = problems_of(rows), rows["spot"]
+    stays = stay_in_range(config["ranges"]["promised"], problems_of(rows))
+    problems, spots = problems_of(rows[stays]), rows["spot"][stays]
 
     def held(problems: np.ndarray, spots: np.ndarray, count: int) -> Puts:
         prices = price(programs, model, problems, spots)[:, 0]
@@ -157,7 +185,7 @@ def random_puts(config: Mapping[str, Any], programs: Programs, model: Path) -> d
         inside = near > lowest_spots(config["ranges"]["promised"], problems)
         near_puts = held(problems[inside], near[inside], settings["puts_near_boundary"])
         groups["near_boundary"] = near_puts
-    return groups
+    return groups, 1.0 - float(stays.mean())
 
 
 def compare_group(
@@ -210,7 +238,8 @@ def compare_group(
 def compare_greeks(config: Mapping[str, Any], programs: Programs, model: Path) -> dict[str, Any]:
     """Each group of random puts, with the checks that it has to pass."""
     settings, results = config["greeks"], {}
-    for name, puts in random_puts(config, programs, model).items():
+    groups, left_out = random_puts(config, programs, model)
+    for name, puts in groups.items():
         anywhere = name == "anywhere"
         share = settings["share_of_limit" if anywhere else "share_near_boundary"]
         group = compare_group(config, programs, model, puts, share)
@@ -219,6 +248,7 @@ def compare_greeks(config: Mapping[str, Any], programs: Programs, model: Path) -
         group["by_average"] = compare(group["by_average"], dict.fromkeys(greeks.GREEKS, most))
         most = settings["most_not_compared"]
         group["not_compared"] = compare(group["not_compared"], dict.fromkeys(greeks.GREEKS, most))
+        group["left_out"] = compare({"share": left_out}, {"share": settings["most_left_out"]})
         results[name] = group
     return results
 
@@ -231,9 +261,9 @@ def measure_model_file(
     groups = compare_greeks(config, programs, model)
     checks = {"test_vectors": vectors}  # C++ against Python
     for name, group in groups.items():
-        # Against shifted inputs, the share of the puts whose slope is not sure enough, and that of
-        # the puts that say nothing.
-        for kind in ("rmse", "by_average", "not_compared"):
+        # Against shifted inputs, and three shares: of the puts whose slope is not sure enough, of
+        # those that say nothing, and of the random puts that this does not look at.
+        for kind in ("rmse", "by_average", "not_compared", "left_out"):
             checks[f"{name}, {kind}"] = group.pop(kind)
     passed = [report_checks(title, each) for title, each in checks.items()]
     return {

@@ -210,13 +210,12 @@ class Share(ABC):
       weights. This never makes an error of a price smaller.
     - If the label exercises a put, only its price counts, and not its delta.
 
-    Where a put should wait for the first ex-date, the pricer knows its price almost without the
-    network, and corrects its own (cpp/fast/src/dividend_waiting.hpp). Training leaves that out.
-    Otherwise such a put would hardly teach the network anything, or even the opposite of what is
-    right.
+    Everything else is the finished price, with all that the pricer corrects by itself, such as the
+    value of waiting for the first ex-date (cpp/fast/src/dividend_waiting.hpp). Without that, the
+    network would spend much of its effort on errors that no price has.
 
-    ``validation_values`` are those of the pricer, without any of this. So the errors on the
-    validation set, which every step reports, also show what these rules hide.
+    ``validation_values`` are those of the pricer, without any of these rules. So the errors on the
+    validation set, which every step reports, also show what the rules hide.
     """
 
     def __init__(

@@ -31,6 +31,10 @@ FIT: Final = np.linalg.pinv(POWERS)
 LINE: Final = STEPS[::2, None] ** (0, 1)
 LINE_FIT: Final = np.linalg.pinv(LINE)
 
+# How far the widest window moves the rate, and today's date towards the first ex-date.
+RATE_SHIFT: Final = 0.08  # relative to the rate
+DATE_SHIFT: Final = 0.2  # relative to the time until that date
+
 # Puts and one spot for each of them, to the price and the five Greeks, per unit and per year.
 Quotes = Callable[[np.ndarray, np.ndarray], np.ndarray]
 
@@ -179,8 +183,8 @@ def from_shifts(quotes: Quotes, problems: np.ndarray, spots: np.ndarray) -> Shif
     compare(0.01 * delta, 0.01 * at * gamma, held, width)
     for name, widths, greek, unit in (
         ("volatility", 0.08 * volatility, 3, 1.0),
-        ("date", 0.2 * first_date, 4, 1.0 / 365.0),
-        ("rate", 0.08 * rate, 5, 0.01),
+        ("date", DATE_SHIFT * first_date, 4, 1.0 / 365.0),
+        ("rate", RATE_SHIFT * rate, 5, 0.01),
     ):
         _, results, held = moved(name, widths)
         judged = results * unit / here
