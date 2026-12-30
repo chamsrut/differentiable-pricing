@@ -24,13 +24,14 @@ import json
 import os
 import secrets
 import sys
+import tarfile
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 import rented_training
 import verda_rental
-from verda_rental import page, say
+from verda_rental import Problem, page, say
 
 ROOT = Path(__file__).resolve().parents[1]
 FOLDER = ROOT / "artifacts/rented-training"
@@ -68,6 +69,16 @@ class Training(verda_rental.Job):
     def is_finished(self) -> bool:
         return rented_training.all_are_finished(self.folder)
 
+    def check(self) -> None:
+        if not self.archive.exists():
+            return
+        committed = (ROOT / rented_training.RECORD).read_bytes()
+        try:
+            files = rented_training.files_in(self.archive.read_bytes())
+            rented_training.newest_record(committed, files[rented_training.RECORD])
+        except (ValueError, KeyError, EOFError, OSError, tarfile.TarError) as error:
+            raise Problem(f"no machine can go on with {self.archive}: {error}") from None
+
     def command(self) -> str:
         waits = "yes" if self.archive.exists() else ""
         return (
@@ -87,6 +98,8 @@ class Training(verda_rental.Job):
             self.told = True
         if status["done"]:
             say(f"\nThe results are here: {self.folder}")
+            if not self.is_finished():
+                say("But some attempts have failed. Put the last lines above into the chat.")
         return status["done"]
 
     def signature(self) -> str | None:

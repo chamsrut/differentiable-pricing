@@ -20,7 +20,7 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 SECRET = "a-secret-that-nobody-may-see"
 START = "2026-12-28 09:00:00 commit 1234 on 360 cores\n"
-FAILURE = "2026-12-28 09:05:00 it failed, and starts again when the branch has a new commit\n"
+FAILURE = "2026-12-28 09:05:00 it failed, and only starts again when main has a new commit\n"
 COMMIT = "1234567890123456789012345678901234567890"
 QUICK = {"PAUSE": 0.01, "MINUTE": 0.1}  # so a minute lasts a tenth of a second here
 ORDER = ("POST", "/v1/instances")

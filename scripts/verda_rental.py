@@ -28,6 +28,7 @@ import urllib.error
 import urllib.request
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -93,6 +94,9 @@ class Job(ABC):
     def is_finished(self) -> bool:
         """Whether all results are here, so that no machine is needed."""
         return False
+
+    def check(self) -> None:  # noqa: B027
+        """Fails with a Problem if a machine could not work with the files that are here."""
 
 
 def version() -> str:
@@ -372,6 +376,7 @@ def is_gone(thing: dict[str, Any]) -> bool:
 
 def rent(verda: Verda) -> str | None:
     """Asks the user, and rents a machine as soon as one is free. Returns nothing after a no."""
+    verda.job.check()
     balance = patiently(lambda: verda.ask("GET", "/balance"))
     verda.currency = balance["currency"].upper()
     most = max(patiently(verda.prices).values())
@@ -426,21 +431,30 @@ def show_log(job: Job, address: str, known: str) -> str:
     if new:
         say(new[:-1])
         job.log.write_text(log, encoding="utf-8")
-    if "it failed, and starts again" in new:
-        say(f"\nThe {job.what} failed. Put the last lines above into the chat, and leave this")
-        say("window open: the machine starts again as soon as GitHub has a fix. It is deleted")
-        say(f"after {job.minutes:.0f} minutes in any case.\n")
+    if "starts again when" in new:
+        say("\nThis has failed. Put the last lines above into the chat, and leave this window")
+        say("open: the machine tries it again as soon as GitHub has a fix. It is deleted after")
+        say(f"{job.minutes:.0f} minutes in any case.\n")
     return log
+
+
+def minutes_in(log: str) -> float:
+    """The time from the first line of a log to the last one, by the clock of the machine."""
+    lines = re.findall(r"^(\d+-\d+-\d+ \d+:\d+:\d+) ", log, re.M)
+    times = [datetime.strptime(each, "%Y-%m-%d %H:%M:%S") for each in lines]
+    return (times[-1] - times[0]).total_seconds() / 60.0 if times else 0.0
 
 
 def watch(verda: Verda, machine_id: str) -> bool:
     """Shows the log of a machine until its results are here. Returns False if it is gone."""
     job, log, address = verda.job, "", None
     start = answered = time.time()  # which goes on while the computer sleeps
+    before = 0.0  # minutes that the machine had worked when this began
     warned = False
     while True:
         machine = patiently(lambda: verda.machine(machine_id))
         minutes = (time.time() - start) / MINUTE
+        looked = False
         if machine is None or machine["status"] in FAILED:
             if address or minutes > MINUTES_TO_APPEAR:
                 return False
@@ -451,12 +465,15 @@ def watch(verda: Verda, machine_id: str) -> bool:
                 say("Its log starts in a few minutes. Please keep the computer awake. To stop,")
                 say("press Ctrl+C and wait for the deletion. Do not just close the window.\n")
             try:
+                first = not log
                 log = show_log(job, address, log)
+                if first:
+                    before = max(0.0, minutes_in(log) - minutes)
                 if job.look(address, log):
                     say("The machine stays two more minutes, so that the chat can fetch them too.")
                     time.sleep(2 * MINUTE)
                     return True
-                answered, warned = time.time(), False
+                answered, warned, looked = time.time(), False, True
             except (*TROUBLE, ValueError) as error:
                 silence = (time.time() - answered) / MINUTE
                 if log and not warned and silence > MINUTES_TO_WARN:
@@ -465,7 +482,8 @@ def watch(verda: Verda, machine_id: str) -> bool:
                     warned = True
         if not log and minutes > MINUTES_WITHOUT_LOG:
             raise Problem("the machine shows no log, so its start must have failed")
-        if minutes > job.minutes:
+        # Before a machine is deleted, there are some tries to copy what is new.
+        if before + minutes > job.minutes and (looked or minutes > MINUTES_TO_WARN):
             raise Problem("the time limit is reached")
         time.sleep(PAUSE)
 

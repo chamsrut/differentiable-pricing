@@ -303,7 +303,7 @@ def test_the_time_limit_also_counts_sleep(last, finished, script, verda, monkeyp
     monkeypatch.setattr(time, "time", lambda: now() + sum(asleep))
     assert script.main() == (0 if finished else 1)
     shown = capsys.readouterr().out
-    assert ("time limit" in shown) is ("The test failed" in shown) is not finished
+    assert ("time limit" in shown) is ("This has failed" in shown) is not finished
     assert not verda.left()
 
 

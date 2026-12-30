@@ -32,7 +32,7 @@ import rented_training as script  # noqa: E402
 KEY = "a-key"
 ATTEMPT = "artifacts/american-dividend-network-v1/attempt-{:02d}"
 
-# It adds one to its state five times. The file "bug" names the attempts that fail.
+# It adds one to its state five times. The file "bug" says what goes wrong with which attempt.
 TRAINING = """
 import fcntl, json, os, sys, time
 from pathlib import Path
@@ -55,6 +55,8 @@ def add(event):
 
 assert (root / "data/american-dividend-v1/manifest.json").exists()
 bugs = (root / "bug").read_text() if (root / "bug").exists() else ""
+if f"early {number}" in bugs:
+    sys.exit("the dataset is wrong")
 steps = int(state.read_text()) if state.exists() else 0
 add("attempt_continued" if steps else "attempt_started")
 print("the log of attempt", number, flush=True)
@@ -66,6 +68,10 @@ while steps < 5:
     write(folder / "history.json", json.dumps({"steps": lines}))
     if f"always {number}" in bugs and steps >= 3 or f"once {number}" in bugs and steps == 3:
         sys.exit(f"a bug in attempt {number}")
+    while f"silent {number}" in bugs and steps == 3 or f"slow {number}" in bugs and steps >= 3:
+        time.sleep(0.05)
+        if "slow" in bugs:
+            print("not yet", flush=True)
     time.sleep(0.05)
 (folder / "model").mkdir(exist_ok=True)
 (folder / "model/weights.bin").write_text(f"weights {number}")
@@ -99,15 +105,18 @@ else:
 """
 
 
-def git(folder: Path, *arguments: str) -> None:
+def git(folder: Path, *arguments: str) -> str:
     about = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
-    subprocess.run(["git", *about, *arguments], cwd=folder, check=True, stdout=subprocess.DEVNULL)
+    done = subprocess.run(["git", *about, *arguments], cwd=folder, check=True, stdout=-1, text=True)
+    return done.stdout.strip()
 
 
 class Machine:
     """A computer of its own: a home folder with a copy of the repository, and the script there."""
 
-    def __init__(self, folder: Path, github: Path, port: int, **variables: str) -> None:
+    def __init__(
+        self, folder: Path, github: Path, port: int, version: str = "HEAD", **variables: str
+    ) -> None:
         self.home, self.address = folder, f"http://127.0.0.1:{port}"
         self.project = folder / "pricing"
         programs = {
@@ -121,6 +130,7 @@ class Machine:
             (folder / name).write_text(f"#!/bin/sh\n{does}\n")
             (folder / name).chmod(0o755)
         git(folder, "clone", "-q", "-b", "main", str(github), str(self.project))
+        git(self.project, "checkout", "-q", "--detach", version)
         self.process = subprocess.Popen(
             [sys.executable, "scripts/rented_training.py"],
             cwd=self.project,
@@ -182,6 +192,7 @@ def github(tmp_path: Path) -> Path:
     done = "INSTALL = 'touch \"$HOME/installed\"'"
     text = re.sub(r'INSTALL = r""".*?"""', done, text, flags=re.S)
     text = re.sub(r"^(PAUSE|SECONDS_BETWEEN_\w+) = [\d.]+", r"\1 = 0.02", text, flags=re.M)
+    text = re.sub(r"^MOST_SILENCE = [\d.]+", "MOST_SILENCE = 3.0", text, flags=re.M)
     text = text.replace("SHARES = 4 ", "SHARES = 1 ").replace("shares[share]", "shares[0]")
     (folder / "scripts/rented_training.py").write_text(text)
     (folder / "scripts/train_american_dividend_network.py").write_text(TRAINING)
@@ -265,15 +276,22 @@ def test_another_machine_goes_on(start):
             after = ["attempt_continued" if has_state else "attempt_started", "attempt_finished"]
         assert events(files, number) == before + after
     runs = (second.home / "dataset runs").read_text()
-    if f"{script.DATASET}/manifest.json" in saved:
+    if b"attempt_started" in saved[script.RECORD]:
         assert runs.startswith("--partitions train validation --expect ")
     assert not second.status()["waits_for_files"]
 
 
-def change(github: Path, bugs: str) -> None:
+def change(github: Path, bugs: str, **files: str) -> str:
+    """A new commit on the branch."""
     (github / "bug").write_text(bugs)
-    git(github, "add", "bug")
+    for name, text in files.items():
+        (github / f"scripts/{name}.py").write_text(text)
+    git(github, "add", "-A")
     git(github, "commit", "-q", "-m", "a change")
+    return git(github, "rev-parse", "HEAD")
+
+
+WAITS = "it failed, and only starts again when main has a new commit"
 
 
 def test_one_failure_does_not_stop_the_others(start, github):
@@ -295,7 +313,7 @@ def test_one_failure_does_not_stop_the_others(start, github):
 def test_all_go_on_after_a_correction(start, github):
     change(github, bugs="always 1, always 2, always 3, always 4")
     machine = start()
-    machine.wait(lambda: "it failed, and starts again when main has a new commit" in machine.log())
+    machine.wait(lambda: WAITS in machine.log())
     assert "no attempt has finished, and these have failed: " in machine.log()
     assert not machine.status()["done"]
     before = ["attempt_started", *["attempt_continued"] * (script.MOST_STARTS - 1)]
@@ -308,6 +326,116 @@ def test_all_go_on_after_a_correction(start, github):
         assert events(files, number) == [*before, "attempt_continued", "attempt_finished"]
         assert files[f"{ATTEMPT.format(number)}/state.pt"] == b"5"
     assert (machine.home / "dataset runs").read_text() == "\n"  # only once
+
+
+def test_a_correction_reaches_a_failed_attempt_while_the_others_run(start, github):
+    change(github, bugs="always 2, slow 1, slow 3, slow 4")
+    machine = start()
+    failure = "attempt 2 only starts again when main has a new commit"
+    machine.wait(lambda: failure in machine.log())
+    time.sleep(0.1)
+    assert WAITS not in machine.log() and not machine.status()["done"]
+    change(github, bugs="none")
+    machine.wait(lambda: machine.status()["done"])
+    assert "all attempts go on with the new commit on main" in machine.log()
+    assert WAITS not in machine.log()
+    files = machine.files()
+    for number in (1, 3, 4):
+        expected = ["attempt_started", "attempt_continued", "attempt_finished"]
+        assert events(files, number) == expected
+    continued = ["attempt_continued"] * script.MOST_STARTS
+    assert events(files, 2) == ["attempt_started", *continued, "attempt_finished"]
+
+
+def saved_by_another_machine(github: Path, *entries: dict[str, Any]) -> bytes:
+    lines = "".join(json.dumps(entry) + "\n" for entry in entries).encode()
+    record = (github / script.RECORD).read_bytes() + lines
+    manifest = f"{script.DATASET}/manifest.json"
+    return script.pack_files({script.RECORD: record, manifest: b"the manifest"})
+
+
+def test_an_attempt_that_finished_elsewhere_does_not_hide_a_failure(start, github):
+    change(github, bugs="always 1, always 2, always 3")
+    done = [{"event": f"attempt_{what}", "attempt": 4} for what in ("started", "finished")]
+    machine = start(WAITS_FOR_FILES="yes")
+    machine.wait(lambda: machine.status()["waits_for_files"])
+    assert machine.upload(saved_by_another_machine(github, *done), KEY) == 204
+    machine.wait(lambda: WAITS in machine.log())
+    assert not machine.status()["done"]
+    change(github, bugs="none")
+    machine.wait(lambda: machine.status()["done"])
+    files = machine.files()
+    assert events(files, 4) == ["attempt_started", "attempt_finished"]
+    assert all(events(files, number)[-1] == "attempt_finished" for number in range(1, 5))
+
+
+def test_a_machine_never_goes_back_to_an_older_version(start, github):
+    """The copy on the owner's computer lacks the correction that the last machine had."""
+    every = "always 1, always 2, always 3, always 4"
+    first = change(github, bugs=every)
+    second = change(github, bugs="none")
+    change(github, bugs=every)  # nobody has asked for this one yet
+    entry = {"event": "attempt_started", "attempt": 1, "commit": second}
+    machine = start(version=first, WAITS_FOR_FILES="yes")
+    machine.wait(lambda: machine.status()["waits_for_files"])
+    assert machine.upload(saved_by_another_machine(github, entry), KEY) == 204
+    machine.wait(lambda: machine.status()["done"])
+    assert f"the last machine had a newer version: {second}" in machine.log()
+    assert git(machine.project, "rev-parse", "HEAD") == second
+    assert "has failed" not in machine.log()
+
+
+def test_a_newer_version_stays(start, github):
+    first = git(github, "rev-parse", "HEAD")
+    second = change(github, bugs="none")
+    machine = start(WAITS_FOR_FILES="yes")
+    machine.wait(lambda: machine.status()["waits_for_files"])
+    entry = {"event": "attempt_started", "attempt": 1, "commit": first}
+    assert machine.upload(saved_by_another_machine(github, entry), KEY) == 204
+    machine.wait(lambda: machine.status()["done"])
+    assert git(machine.project, "rev-parse", "HEAD") == second
+
+
+def test_a_record_that_does_not_fit_is_noticed_first(start, github):
+    machine = start(WAITS_FOR_FILES="yes")
+    machine.wait(lambda: machine.status()["waits_for_files"])
+    files = {script.RECORD: b'{"event": "another"}\n'}
+    assert machine.upload(script.pack_files(files), KEY) == 204
+    machine.wait(lambda: WAITS in machine.log())
+    assert "do not fit together" in machine.log()
+    assert not (machine.home / "installed").exists()
+
+
+def test_a_silent_attempt_starts_again(start, github):
+    change(github, bugs="silent 2")
+    machine = start()
+    machine.wait(lambda: machine.status()["done"])
+    assert machine.log().count("attempt 2 does not answer any more") == 1
+    assert re.search(r"^[-\d]+ [:\d]+ all done$", machine.log(), re.M)
+    files = machine.files()
+    assert events(files, 2) == ["attempt_started", "attempt_continued", "attempt_finished"]
+
+
+def test_it_waits_for_a_version_that_starts(start, github):
+    change(github, bugs="always 1, always 2, always 3, always 4")
+    good = (github / "scripts/rented_training.py").read_text()
+    machine = start()
+    machine.wait(lambda: WAITS in machine.log())
+    change(github, bugs="none", rented_training="this is no program\n")
+    machine.wait(lambda: "this did not work" in machine.log())
+    assert not machine.status()["done"] and b"no attempt" in machine.page("log.txt")
+    change(github, bugs="none", rented_training=good)
+    machine.wait(lambda: machine.status()["done"])
+
+
+def test_a_correction_may_change_the_dataset_before_the_first_attempt(start, github):
+    change(github, bugs="early 1, early 2, early 3, early 4")
+    machine = start()
+    machine.wait(lambda: WAITS in machine.log())
+    assert "the dataset is wrong" in machine.log()
+    change(github, bugs="none")
+    machine.wait(lambda: machine.status()["done"])
+    assert (machine.home / "dataset runs").read_text() == "\n\n"  # twice, and the whole one
 
 
 def test_visitors_cannot_keep_the_machine_busy(tmp_path, monkeypatch):

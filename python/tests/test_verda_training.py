@@ -87,6 +87,8 @@ def verda() -> Iterator[Verda]:
 def script(verda: Verda, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
     monkeypatch.setattr("builtins.input", lambda prompt: "y")
     module = load("verda_training", verda, tmp_path, monkeypatch)
+    monkeypatch.setattr(module, "ROOT", tmp_path / "project")
+    module.rented_training.write(module.ROOT / RECORD, b"")
     folder = tmp_path / "copies"
     module.main = lambda: module.verda_rental.main(module.Training(folder), "")
     with signals_as_before(module):
@@ -114,12 +116,12 @@ def test_the_whole_training(script, verda, machines, tmp_path, capsys):
     machines.damaged = 2
     steps = [
         lambda: machines.train("machine-1", STARTED, b"first state"),
-        lambda: machines.train("machine-1", STARTED + finished(1), b"last state"),
+        lambda: machines.train("machine-1", STARTED + finished(1, 2, 3, 4), b"last state"),
         lambda: machines.done.add("machine-1"),
     ]
     verda.after_a_log = lambda text: steps.pop(0)() if steps else None
     assert script.main() == 0
-    assert copies(tmp_path) == {RECORD: STARTED + finished(1), STATE: b"last state"}
+    assert copies(tmp_path) == {RECORD: STARTED + finished(1, 2, 3, 4), STATE: b"last state"}
     assert (tmp_path / "copies/saved.tar.gz").read_bytes() == machines.archives["machine-1"]
     assert (tmp_path / "copies/log.txt").read_text() == START
     (order,) = verda.orders()
@@ -133,6 +135,7 @@ def test_the_whole_training(script, verda, machines, tmp_path, capsys):
     assert re.fullmatch("[0-9a-f]{64}", given["UPLOAD_KEY"])
     shown = capsys.readouterr().out
     assert "probably takes two and a quarter hours" in shown
+    assert "some attempts have failed" not in shown
     assert shown.count("To watch the training curves") == 1
     assert "Nothing of this training is left at Verda." in shown
     assert not machines.uploads and not verda.left()
@@ -212,6 +215,41 @@ def test_an_unfinished_attempt_needs_a_machine(script, tmp_path):
     assert training.is_finished()
 
 
+def test_no_machine_is_rented_if_it_could_not_go_on(script, verda, machines, tmp_path, capsys):
+    training = script.Training(tmp_path / "copies")
+    machines.train("no machine", STARTED, b"a state")
+    archive = machines.archives["no machine"]
+    training.archive.write_bytes(archive[: len(archive) // 2])
+    assert script.main() == 1
+    assert "no machine can go on with " in capsys.readouterr().out
+    training.archive.write_bytes(archive)
+    (script.ROOT / RECORD).write_bytes(b'{"event": "gate"}\n')
+    assert script.main() == 1
+    assert "do not fit together" in capsys.readouterr().out
+    assert not verda.orders()
+
+
+def test_an_old_machine_gets_no_more_time(script, verda, machines, monkeypatch, tmp_path, capsys):
+    """The computer was off for hours. The files of this time are copied all the same."""
+    verda.logs = [[START + "2026-12-28 12:01:00 attempt 1: no step yet\n"]]
+    verda.add("pricing-training", "pricing-training")
+    script.Training(tmp_path / "copies").key()
+    machines.train("machine-1", STARTED, b"a state")
+    machines.damaged = 1
+    answers(monkeypatch, ("Go on with the training there?", "y"))
+    assert script.main() == 1
+    assert copies(tmp_path) == {RECORD: STARTED, STATE: b"a state"}
+    assert "the time limit is reached" in capsys.readouterr().out
+    assert not verda.orders() and not verda.left()
+
+
+def test_it_says_if_an_attempt_has_failed(script, verda, machines, capsys):
+    machines.train("machine-1", STARTED + finished(1, 2, 4), b"a state")
+    machines.done.add("machine-1")
+    assert script.main() == 0
+    assert "But some attempts have failed" in capsys.readouterr().out
+
+
 def test_only_the_user_can_read_the_key(script, tmp_path):
     training = script.Training(tmp_path / "copies")
     (tmp_path / "copies/key.partial").touch(0o600)  # the computer went off while it was written
@@ -265,5 +303,5 @@ def test_a_failure_on_the_machine_is_shown(script, verda, machines, capsys):
     verda.after_a_log = lambda text: machines.done.add("machine-1") if DONE in text else None
     assert script.main() == 0
     shown = capsys.readouterr().out
-    assert "The training failed. Put the last lines above into the chat" in shown
-    assert "after 180 minutes in any case" in shown
+    assert "This has failed. Put the last lines above into the chat" in shown
+    assert "180 minutes in any case" in shown
