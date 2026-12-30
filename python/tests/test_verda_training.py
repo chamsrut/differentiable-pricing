@@ -88,6 +88,7 @@ def script(verda: Verda, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Ite
     monkeypatch.setattr("builtins.input", lambda prompt: "y")
     module = load("verda_training", verda, tmp_path, monkeypatch)
     monkeypatch.setattr(module, "ROOT", tmp_path / "project")
+    monkeypatch.setattr(module, "PAUSED", "")
     module.rented_training.write(module.ROOT / RECORD, b"")
     folder = tmp_path / "copies"
     module.main = lambda: module.verda_rental.main(module.Training(folder), "")
@@ -202,6 +203,13 @@ def test_nothing_is_rented_for_a_finished_training(script, verda, machines, caps
     assert script.main() == 0
     assert len(verda.orders()) == 1 and not verda.left()
     assert "so no machine is needed" in capsys.readouterr().out
+
+
+def test_nothing_is_rented_during_a_pause(script, verda, monkeypatch, capsys):
+    monkeypatch.setattr(script, "PAUSED", "Please wait.")
+    assert script.main() == 1
+    assert "Please wait." in capsys.readouterr().out
+    assert not verda.orders()
 
 
 def test_an_unfinished_attempt_needs_a_machine(script, tmp_path):

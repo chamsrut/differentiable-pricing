@@ -272,11 +272,19 @@ with all Greeks. That is 0.2 to 0.3 ms and 0.5 to 0.7 ms on one core. The plan h
 the accuracy is only known after the training. The pricers for a whole stock and the classical method
 are still prototypes outside the repository.
 
-**Next**, the project owner starts the first rental with `scripts/verda_training.py`, for the dataset
-and the first four attempts. It is approved (DEC-071). Gate 3 then checks each model file. Meanwhile, the pricers for a whole
-stock, the calls, and the check of the range move into the repository. The plan also settles the
-condition of DEC-062: how the pricer passes from the network to another method without a jump, and
-how a test looks at both sides of every switch.
+**Next**, the pricer gets a correction, and the first training rental waits for it.
+`scripts/verda_training.py` rents nothing until then. A first test of the shape (gate 6) with a
+small test network found the reason. On 483 of 16,000 random lines, the price of a put fell while the
+volatility rose, by up to 7e-4 of the spot, and gate 6 allows 1e-6. In 481 of these cases, the best
+plan at the beginning of the fall is to wait for the next dividend and to exercise right after it.
+That has a price in closed form. The pricer still takes it from the formula with the network, whose
+small errors depend on the volatility.
+
+After that, the project owner starts the rental, for the dataset and the first four attempts. It is
+approved (DEC-071). Gate 3 then checks each model file. Meanwhile, the pricers for a whole stock, the
+calls, and the check of the range move into the repository. The plan also settles the condition of
+DEC-062: how the pricer passes from the network to another method without a jump, and how a test
+looks at both sides of every switch.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes

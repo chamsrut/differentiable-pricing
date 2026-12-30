@@ -35,6 +35,8 @@ from verda_rental import Problem, page, say
 
 ROOT = Path(__file__).resolve().parents[1]
 FOLDER = ROOT / "artifacts/rented-training"
+# Why no machine may be rented for now. Empty if one may.
+PAUSED = "The pricer gets a correction before the training starts. The chat says when it is ready."
 MLFLOW = f"""
 To watch the training curves, open a second window, and run these two lines there. The first one is
 only necessary once. Then open http://localhost:5000 in the browser.
@@ -70,6 +72,8 @@ class Training(verda_rental.Job):
         return rented_training.all_are_finished(self.folder)
 
     def check(self) -> None:
+        if PAUSED:
+            raise Problem(PAUSED)
         if not self.archive.exists():
             return
         committed = (ROOT / rented_training.RECORD).read_bytes()
