@@ -763,6 +763,54 @@ void a_waiting_put_does_not_notice_the_boundary() {
     expect_true(tested > 500, "enough puts that may be exercised");
 }
 
+// Shortly before exercise stops paying, the stock can hardly move any more in that time. Then the
+// boundary matters even where the start curve alone is far below the stock, because the network can
+// lift it from there. If the points of the integral ended too early, theta would not add up to the
+// change of the price.
+void theta_adds_up_when_exercise_pays_for_hours() {
+    const DividendRequest request = random_problems(1'000'000);  // no corners
+    const Weights weights(random_weights<32>(0.5, 5));
+    Errors errors;
+    for (std::uint64_t row = 0; row < 3000; ++row) {
+        auto [problem, spots, stratum] = sample_row(request, row);
+        if (problem.dividends.empty()) {
+            continue;
+        }
+        // Without a borrow cost, exercise stops paying when the interest until the ex-date is worth
+        // less than the dividend. With one, it stops a little earlier.
+        const double wait = std::log1p(problem.dividends[0].amount) / problem.rate;
+        const double pays = 0.01 * wait;
+        if (problem.dividends[0].ex_time < wait + pays) {
+            continue;
+        }
+        move_date(problem, problem.dividends[0].ex_time - wait - pays);
+        const SinglePut<false> somewhere = priced<false>(weights, problem, spots[0]);
+        const double deviation = problem.volatility * std::sqrt(problem.maturity);
+        const double spot =
+            spots[0] * std::exp(static_cast<double>(somewhere.boundary_today()) + 0.1 * deviation);
+        if (!somewhere.exercise_pays() || spot < 0.4) {
+            continue;
+        }
+        // Simpson's rule for theta over most of that time.
+        constexpr int steps = 32;
+        const double step = 0.8 * pays / steps;
+        const auto after = [&](const int k) {
+            DividendProblem moved = problem;
+            move_date(moved, k * step);
+            return quote_of<true>(terms_of(moved), spot, moved.volatility,
+                                  priced<true>(weights, moved, spot).held());
+        };
+        double change = 0.0;
+        for (int k = 0; k <= steps; ++k) {
+            const double weight = k == 0 || k == steps ? 1.0 : k % 2 == 1 ? 4.0 : 2.0;
+            change += weight * step / 3.0 * after(k).theta;
+        }
+        errors.add((after(steps).price - after(0).price - change) / spot);
+    }
+    expect_true(errors.count() > 250U, "enough puts");
+    expect_near(errors.most_of(0.9), 0.0, 1e-6, "the change of the price less the sum of theta");
+}
+
 // Near today's boundary, a price is what `held` returns, less a share of what `held` gets wrong at
 // the boundary. This is the same in double precision, for a put that is worth holding.
 struct PlainPrice {
@@ -870,5 +918,6 @@ int main() {
          gamma_is_the_slope_of_delta_up_to_the_boundary},
         {"a_waiting_put_does_not_notice_the_boundary", a_waiting_put_does_not_notice_the_boundary},
         {"greeks_match_where_the_known_error_fades", greeks_match_where_the_known_error_fades},
+        {"theta_adds_up_when_exercise_pays_for_hours", theta_adds_up_when_exercise_pays_for_hours},
     });
 }

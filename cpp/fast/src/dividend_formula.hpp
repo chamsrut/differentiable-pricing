@@ -333,6 +333,15 @@ struct Placement {
 // Stock prices that are this many standard deviations away do not matter.
 inline constexpr float reach_down = 4.0F;
 inline constexpr float reach_up = 4.5F;
+// A period is left out if the stock cannot fall to the top of its boundary. That top is where the
+// network puts the boundary when the period begins, or this many times PeriodBoundary::unit above
+// the start curve, whichever is higher.
+inline constexpr float most_lift = 1.0F;
+// Otherwise, the points cover the whole curve. Where it is this many units below its top, almost no
+// time is left. The points must not end where only the start curve is out of reach, because the
+// network can lift the boundary from there. That matters when exercise pays for some more hours,
+// because the stock hardly moves until then. Next to the boundary, theta was off by up to a half.
+inline constexpr float whole_curve = 3.5F;
 
 // With a borrow cost, the integrand has a long tail towards the low end. The points then lie evenly
 // in x, where p - knee = ((1 + m) x - (m - 1) sqrt(x^2 + 1)) / 2 and m is `steep`.
@@ -375,20 +384,28 @@ template <bool Cost, bool greeks, class Time>
     const float growth = jet::value(option.growth);
     const Wide base = jet::value(period.base);
     const Wide end = jet::value(period.beginning.p);
-    const Wide per_deviation = reciprocal(jet::value(period.deviation));
+    const Wide unit = jet::value(period.unit);
+    const Wide deviation = jet::value(period.deviation);
     // The latest time at which someone may exercise.
     const Wide latest = maximum(times.to - jet::value(period.wait), all<Wide>(1e-9));
     const Wide spread = volatility * square_root(latest);
     const Wide moved = growth * latest;
-    // The place at which the boundary is this far from ln(after + dividend).
-    const auto place_of = [&](const Wide log_level) {
-        return shape::where(minimum(log_level * per_deviation, all<Wide>(-0.0107)));
-    };
+    // How low the stock can get, relative to ln(after + dividend).
+    const Wide low_stock =
+        times.net_stock + minimum(growth * times.from + Wide{}, moved) - reach_down * spread - base;
+    const Wide top_of_boundary =
+        maximum(deviation * jet::value(period.beginning.b) + most_lift * unit, Wide(period.risen));
+    const WideBits reached = low_stock < top_of_boundary;
     Placement at;
     at.top = end;
     if constexpr (Cost) {
-        const Wide lowest = times.net_stock + minimum(growth * times.from + Wide{}, moved) -
-                            reach_down * spread - 0.5F * volatility * volatility * latest - base;
+        const Wide per_deviation = reciprocal(deviation);
+        // The place at which the boundary is this far from ln(after + dividend).
+        const auto place_of = [&](const Wide log_level) {
+            return shape::where(minimum(log_level * per_deviation, all<Wide>(-0.0107)));
+        };
+        const Wide lowest =
+            low_stock - whole_curve * unit - 0.5F * volatility * volatility * latest;
         // How far down the curve matters, relative to its level after the ex-date. A put is never
         // worth more than the strike. That lifts the boundary near the ex-date above the start
         // curve, by about the size of the dividend.
@@ -416,8 +433,8 @@ template <bool Cost, bool greeks, class Time>
         }
         // The chance of exercise falls to zero in the tail. How many points the tail gets depends
         // on how many standard deviations the boundary falls there.
-        const Wide at_knee = quick_logarithm(maximum(
-            1.0F + (knee / shape::share_of_b) * jet::value(period.deviation), all<Wide>(1e-3)));
+        const Wide at_knee = quick_logarithm(
+            maximum(1.0F + (knee / shape::share_of_b) * deviation, all<Wide>(1e-3)));
         const Wide above = (at_knee + base - times.net_stock - moved) * reciprocal(spread);
         const Wide falls = minimum(maximum(above + reach_down, all<Wide>(0.1)), all<Wide>(7.5));
         const Wide upper = maximum(at.top - knee, all<Wide>(1.0));
@@ -433,12 +450,10 @@ template <bool Cost, bool greeks, class Time>
         at.low = minimum(to_even(lowest_place - knee, at.steep), high);
         at.height = high - at.low;
     } else {
-        at.low = minimum(maximum(place_of(times.net_stock + moved - reach_down * spread - base),
-                                 all<Wide>(shape::share_of_b * -3.5F)),
-                         end);
+        at.low = minimum(all<Wide>(-shape::share_of_b * whole_curve), end);
         at.height = end - at.low;
     }
-    at.height = only(period.active, at.height);
+    at.height = only(period.active & reached, at.height);
     // If the stock is close to the boundary when the period begins, the integrand is steep there.
     const Wide distance =
         (times.net_stock - base - period.risen + growth * times.from) * option.volatility.per;
