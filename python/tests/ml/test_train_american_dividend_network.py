@@ -8,7 +8,7 @@ import json
 import re
 import shutil
 import subprocess
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 
 import american_dividend_models as models
@@ -56,6 +56,9 @@ def test_the_limits_are_those_of_the_specification() -> None:
     tolerances = {"price": 5e-7, "delta": 1e-5, "vega": 1e-4}
     tolerances |= {name: 0.1 * everywhere[f"{name}_rmse"] for name in ("gamma", "theta", "rho")}
     assert CONFIG["limits"]["model_file"] == pytest.approx(tolerances)
+    percent = re.search(r"They may disagree for at\s+most ([\d.]+)% of the puts", text)
+    assert percent, "the specification does not say how many puts may be left out for gamma"
+    assert CONFIG["limits"]["exercise"] == {"most_disagree": float(percent[1]) / 100}
     assert CONFIG["greeks"]["share_of_limit"] == 0.1
     assert f"On {CONFIG['greeks']['puts']:,} random" in " ".join(text.split())
     assert f"a price RMSE of {CONFIG['early_stop']['price_rmse']:.0e}".replace("e-0", "e-") in text
@@ -176,22 +179,22 @@ def test_an_attempt_can_continue_but_not_change_or_start_twice(tmp_path: Path) -
     record, facts = tmp_path / "record.jsonl", FACTS
     attempt = training.Attempt(1, correction.FORM, (32,), "a test")
     with pytest.raises(ValueError, match="no start"):
-        training.start_or_continue(record, attempt, facts, has_state=True)
-    training.start_or_continue(record, attempt, facts, has_state=False)
-    training.start_or_continue(record, attempt, facts, has_state=True)
-    training.start_or_continue(record, attempt, facts, has_state=False)
+        training.start_or_continue(record, attempt, facts, saved_step=3)
+    training.start_or_continue(record, attempt, facts, saved_step=None)
+    training.start_or_continue(record, attempt, facts, saved_step=3)
+    training.start_or_continue(record, attempt, facts, saved_step=None)
     for name in ("seed", "config_sha256", "training_rows"):
         changed = {**facts, name: "new"}
         with pytest.raises(ValueError, match=f"another {name}"):
-            training.start_or_continue(record, attempt, changed, has_state=True, corrected="this")
+            training.start_or_continue(record, attempt, changed, saved_step=3, corrected="this")
     # All attempts have the same dataset.
     second = training.Attempt(2, correction.FORM, (48,), "a test")
     other = {**facts, "attempt": 2, "dataset_sha256": "new"}
     with pytest.raises(ValueError, match="attempt 1 had another dataset"):
-        training.start_or_continue(record, second, other, has_state=False)
+        training.start_or_continue(record, second, other, saved_step=None)
     add_entry(record, "attempt_finished", {"attempt": 1})
     with pytest.raises(ValueError, match="already finished"):
-        training.start_or_continue(record, attempt, facts, has_state=True)
+        training.start_or_continue(record, attempt, facts, saved_step=3)
     events = [entry["event"] for entry in read_record(record)]
     assert events == ["attempt_started", *["attempt_continued"] * 2, "attempt_finished"]
 
@@ -200,14 +203,16 @@ def test_the_record_shows_what_was_corrected_in_the_code_of_an_attempt(tmp_path:
     record = tmp_path / "record.jsonl"
     attempt = training.Attempt(1, correction.FORM, (32,), "a test")
 
-    def go_on(code: str, corrected: str | None, *, has_state: bool = True) -> None:
+    def go_on(code: str, corrected: str | None, saved_step: int | None = 12) -> None:
         facts = {**FACTS, "code_sha256": code}
-        training.start_or_continue(record, attempt, facts, has_state=has_state, corrected=corrected)
+        training.start_or_continue(
+            record, attempt, facts, saved_step=saved_step, corrected=corrected
+        )
 
-    go_on("first", None, has_state=False)
+    go_on("first", None, None)
     with pytest.raises(ValueError, match="attempt 1 had other code"):
         go_on("second", None)
-    go_on("second", "it divided by zero", has_state=False)
+    go_on("second", "it divided by zero", None)
     go_on("second", "it divided by zero")  # another machine goes on with the same version
     with pytest.raises(ValueError, match="attempt 1 had other code"):
         go_on("first", None)  # an older version
@@ -216,8 +221,8 @@ def test_the_record_shows_what_was_corrected_in_the_code_of_an_attempt(tmp_path:
     assert found == [
         (None, None),
         ("from the beginning, because there was no saved state", "it divided by zero"),
-        ("from its saved state", None),
-        ("from its saved state", "it needed too much memory"),
+        ("from its saved state after step 12", None),
+        ("from its saved state after step 12", "it needed too much memory"),
     ]
 
 
@@ -292,13 +297,15 @@ def test_the_list_of_training_code_is_complete() -> None:
 
 
 def test_a_state_survives_the_disk(tmp_path: Path) -> None:
-    state = State(torch.arange(3.0), 0.5, 7, 1.5, 1e-3, 6, torch.ones(3))
+    state = State(torch.arange(3.0), 0.5, 7, 1.5, 1e-3, 6, torch.ones(3), code="this", since=4)
     state.history.append({"step": 7, "seconds": 1.5})
     training.save_state(tmp_path / "state.pt", state)
     loaded = training.load_state(tmp_path / "state.pt")
     assert torch.equal(loaded.weights, state.weights)
     assert torch.equal(loaded.best_weights, state.best_weights)
-    for name in ("damping", "step", "seconds", "best_rmse", "best_step", "history"):
+    for name in (
+        *("damping", "step", "seconds", "best_rmse", "best_step", "history", "code", "since"),
+    ):
         assert getattr(loaded, name) == getattr(state, name)
     assert [path.name for path in tmp_path.iterdir()] == ["state.pt"]
 
@@ -317,9 +324,11 @@ def test_a_run_leaves_a_model_and_an_entry(
     attempt = training.Attempt(1, form, widths, "a test")
     config = {**CONFIG, "training": {**CONFIG["training"], "hours": 1e-6}}  # enough for one step
     folder = tmp_path / "attempt-01"
+    monkeypatch.setattr(training, "code_digest", lambda: "the first version")
     training.run(attempt, config, folder, examples, validation, "a commit")
 
     (entry,) = find_entries(record, "attempt_finished", attempt=1)
+    assert entry["ended_because"] == "the time was over"
     manifest = (folder / "model/manifest.txt").read_bytes()
     assert entry["model_sha256"] == hashlib.sha256(manifest).hexdigest()
     assert entry["selected_step"] == entry["last_step"] == 1
@@ -341,6 +350,15 @@ def test_a_run_leaves_a_model_and_an_entry(
     training.run(attempt, config, folder, examples, validation, "a commit")
     assert (folder / "model/manifest.txt").read_bytes() == manifest
     assert len(find_entries(record, "attempt_finished")) == 2
+
+    # If the code had an error, the corrected one measures the saved weights again.
+    state = training.load_state(folder / "state.pt")
+    assert state.code == "the first version"
+    training.save_state(folder / "state.pt", replace(state, best_rmse=1e-12))
+    monkeypatch.setattr(training, "code_digest", lambda: "the second version")
+    training.run(attempt, config, folder, examples, validation, "a commit")
+    *_, last = find_entries(record, "attempt_finished")
+    assert last["validation_price_rmse"] == pytest.approx(entry["validation_price_rmse"], rel=1e-9)
 
 
 def test_the_final_set_is_not_read(monkeypatch: pytest.MonkeyPatch) -> None:

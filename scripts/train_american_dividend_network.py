@@ -181,6 +181,11 @@ def load_state(path: Path) -> State:
 # --- What guards a run ----------------------------------------------------------------------------
 
 
+def code_digest() -> str:
+    """What identifies the code of a training run."""
+    return digest(b"".join((ROOT / name).read_bytes() for name in TRAINING_CODE))
+
+
 def dataset_manifest(config: Mapping[str, Any]) -> Path:
     """The committed manifest. Until there is one, the one beside the dataset."""
     committed = ROOT / config["dataset_manifest"]
@@ -221,12 +226,13 @@ def start_or_continue(
     attempt: Attempt,
     facts: Mapping[str, Any],
     *,
-    has_state: bool,
+    saved_step: int | None,
     corrected: str | None = None,
 ) -> None:
     """Records the start. After a stop or a failure, the same attempt goes on.
 
     Then only its code may have changed, and only if `corrected` says what was wrong with it.
+    `saved_step` is the last step in its saved state, if there is one.
     """
     if find_entries(record, "attempt_finished", attempt=attempt.number):
         raise ValueError(f"attempt {attempt.number} is already finished")
@@ -235,15 +241,15 @@ def start_or_continue(
             raise ValueError(f"attempt {other['attempt']} had another dataset")
     starts = find_entries(record, "attempt_started", attempt=attempt.number)
     if not starts:
-        if has_state:
+        if saved_step is not None:
             raise ValueError("a saved state exists, but the record has no start of this attempt")
         add_entry(record, "attempt_started", facts)
         return
     for name in ("form", "widths", "seed", "config_sha256", "training_rows"):
         if starts[0][name] != facts[name]:
             raise ValueError(f"attempt {attempt.number} started with another {name}")
-    more = {"how": "from its saved state"}
-    if not has_state:
+    more = {"how": f"from its saved state after step {saved_step}"}
+    if saved_step is None:
         more["how"] = "from the beginning, because there was no saved state"
     last = [*starts, *find_entries(record, "attempt_continued", attempt=attempt.number)][-1]
     if last["code_sha256"] != facts["code_sha256"]:
@@ -280,7 +286,7 @@ def begin(
         "training_rows": len(examples),
         "dataset_sha256": dataset_sha256,
         "config_sha256": config["sha256"],
-        "code_sha256": digest(b"".join((ROOT / name).read_bytes() for name in TRAINING_CODE)),
+        "code_sha256": code_digest(),
         "commit": commit,
         "command": shlex.join(["python3", *sys.argv]),
         "cpu": cpu_model(),
@@ -289,8 +295,9 @@ def begin(
         "torch": torch.__version__,
         "numpy": np.__version__,
     }
-    has_state = (folder / "state.pt").exists()
-    start_or_continue(record, attempt, facts, has_state=has_state, corrected=corrected)
+    path = folder / "state.pt"
+    saved_step = load_state(path).step if path.exists() else None
+    start_or_continue(record, attempt, facts, saved_step=saved_step, corrected=corrected)
     return examples, validation, commit
 
 
@@ -312,8 +319,8 @@ def train(
     examples: Examples,
     validation: Examples,
     folder: Path,
-) -> State:
-    """The state it returns has the best weights."""
+) -> tuple[State, str]:
+    """The last state, which has the best weights, and why the training ended."""
     trainer = Trainer(
         design.first_weights(torch.Generator().manual_seed(seed)),
         design.make_share,
@@ -323,9 +330,6 @@ def train(
         penalty=design.penalty,
     )
     path = folder / "state.pt"
-    if path.exists():
-        trainer.state = load_state(path)
-        print(f"continues after {trainer.state.seconds:.0f} s of training", flush=True)
 
     def report(line: dict[str, Any]) -> None:
         text = " ".join(
@@ -339,12 +343,17 @@ def train(
         write_file(folder / "history.json", as_json({"steps": state.history}))
 
     try:
-        trainer.run(report, save)
+        trainer.state.code = code_digest()
+        if path.exists():
+            trainer.continue_from(load_state(path), code_digest())
+            print(f"continues after {trainer.state.seconds:.0f} s of training", flush=True)
+        reason = trainer.run(report, save)
     finally:
         trainer.close()
     if trainer.state.best_weights is None or not math.isfinite(trainer.state.best_rmse):
         raise RuntimeError("the training gave no usable network")
-    return trainer.state
+    print(f"the training ended because {reason}", flush=True)
+    return trainer.state, reason
 
 
 def run(
@@ -362,7 +371,7 @@ def run(
     ready = time.monotonic() - start
     print(f"{len(examples)} problems are ready after {ready:.0f} s", flush=True)
     seed = config["training"]["seed"] + attempt.number
-    state = train(design, config, seed, examples, validation, folder)
+    state, reason = train(design, config, seed, examples, validation, folder)
 
     assert state.best_weights is not None
     weights = as_stored(design.to_file(state.best_weights))
@@ -395,6 +404,7 @@ def run(
         "validation_price_rmse": state.best_rmse,
         "selected_step": state.best_step,
         "last_step": state.step,
+        "ended_because": reason,
         "seconds": round(state.seconds),
         "model_sha256": digest((folder / "model/manifest.txt").read_bytes()),
         "library_sha256": library_sha256,

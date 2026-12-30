@@ -22,6 +22,7 @@ from differentiable_pricing.ml.american_dividend_network import (
     scales_of,
 )
 from differentiable_pricing.ml.american_dividend_training import (
+    MOST_DAMPING,
     ROUNDING,
     CorrectionShare,
     Examples,
@@ -330,7 +331,7 @@ def test_training_copies_a_network(examples: Examples, scales: Scales) -> None:
 
     # A stopped run goes on in the same way.
     again = new_trainer(examples, scales, 2, seconds=math.inf)
-    again.state = saved[3]
+    again.continue_from(saved[3], saved[3].code)
     with pytest.raises(Enough):
         again.run(lambda line: None, save)
     again.close()
@@ -434,7 +435,8 @@ def test_the_penalty_counts_in_every_part_of_a_step() -> None:
 
 def test_training_ends_when_the_loss_hardly_falls_any_more() -> None:
     trainer = one_problem(Line, penalty=0.25, seconds=60.0, patience=3)
-    trainer.run(lambda line: None, lambda state: None)
+    reason = trainer.run(lambda line: None, lambda state: None)
+    assert reason == "3 steps lowered the loss by less than the least progress"
     losses = [line["after"] for line in trainer.state.history]
     assert 3 < len(losses) < 10
     assert losses[-1] > 0.99 * losses[-4]
@@ -445,10 +447,64 @@ def test_training_ends_when_the_loss_hardly_falls_any_more() -> None:
     trainer.close()
 
 
+class Hopeless(Line):
+    """The loss is higher after every step, however short it is."""
+
+    looks = 0
+
+    def errors(self, weights: np.ndarray) -> np.ndarray:
+        self.looks += 1
+        return np.array([[[1.0 + 1e-3 * self.looks], [0.0]]])
+
+    prepare = validation_values = errors
+
+
+def test_training_ends_when_no_step_helps() -> None:
+    """With the most damping, all further steps would be the same."""
+    trainer = one_problem(Hopeless, seconds=60.0)
+    reason = trainer.run(lambda line: None, lambda state: None)
+    trainer.close()
+    assert reason == "no step lowered the loss any more"
+    history = trainer.state.history
+    assert not any(line["accepted"] for line in history)
+    assert [line["damping"] for line in history[-2:]] == [MOST_DAMPING] * 2
+    assert all(line["damping"] < MOST_DAMPING for line in history[:-2])
+    assert len(history) < SETTINGS.patience
+    assert float(trainer.state.weights[0]) == 1.0
+
+
+def test_what_other_code_has_measured_does_not_count() -> None:
+    """The code that saved the state had an error: it found small losses and stopped too early."""
+    line = {"after": 1e-9, "accepted": True, "damping": 1.0}
+    lines = [{"step": step, **line} for step in range(1, 9)]
+    weights = [torch.tensor([each], dtype=torch.float64) for each in (0.3, 0.5)]
+    state = State(weights[0], 1.0, 8, 7.0, 1e-12, 2, weights[1], lines, "with an error")
+
+    trainer = one_problem(Line, penalty=0.25, seconds=60.0, patience=3)
+    trainer.continue_from(replace(state, history=list(lines)), "with an error")
+    assert trainer.reason_to_stop() is not None  # what it would do without the correction
+    assert trainer.state.best_rmse == 1e-12
+
+    trainer.continue_from(replace(state, history=list(lines)), "corrected")
+    assert trainer.reason_to_stop() is None
+    # The error of the second weights is smaller, and more training makes it smaller still.
+    errors = [trainer.validate(each)[0] for each in weights]
+    assert trainer.state.best_rmse == errors[1] < errors[0]
+    assert (trainer.state.best_step, trainer.state.seconds) == (2, 7.0)
+    reason = trainer.run(lambda line: None, lambda state: None)
+    trainer.close()
+    assert reason != "the time was over"
+    # A comparison needs four losses of the corrected code.
+    assert trainer.state.step >= 8 + 4
+    assert trainer.state.best_rmse < errors[1]
+    assert trainer.state.best_step > 8
+    assert trainer.state.seconds > 7.0
+
+
 def test_the_time_of_all_parts_counts(examples: Examples, scales: Scales) -> None:
     trainer = new_trainer(examples, scales, 2, seconds=100.0)
     trainer.state.seconds = 100.5
-    trainer.run(lambda line: None, lambda state: None)
+    assert trainer.run(lambda line: None, lambda state: None) == "the time was over"
     assert trainer.state.step == 0
     trainer.state.seconds = 99.99
     trainer.run(lambda line: None, lambda state: None)

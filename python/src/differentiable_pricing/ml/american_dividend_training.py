@@ -206,7 +206,8 @@ class Share(ABC):
       weights. This never makes an error of a price smaller.
     - If the label exercises a put, only its price counts, and not its delta.
 
-    ``validation_values`` are those of the pricer, without any of this.
+    ``validation_values`` are those of the pricer, without any of this. So the errors on the
+    validation set, which every step reports, also show what these rules hide.
     """
 
     def __init__(
@@ -410,11 +411,13 @@ class State:
     best_rmse: float = math.inf  # of the price on the validation set
     best_step: int = 0
     best_weights: Tensor | None = None
-    history: list[dict[str, Any]] = field(default_factory=list)
+    history: list[dict[str, Any]] = field(default_factory=list)  # one line for each step
+    code: str = ""  # what identifies the code that measured the numbers above
+    since: int = 0  # the first line of the history that comes from this code
 
 
 class Trainer:
-    """Trains until the time is over or the loss hardly falls any more. ``run`` does everything."""
+    """Trains until there is a reason to stop. ``run`` does everything."""
 
     def __init__(
         self,
@@ -525,7 +528,8 @@ class Trainer:
             best += direction
         after, moved, bent = trials[best]
         state.damping = min(state.damping * settings.damping_factor**best, MOST_DAMPING)
-        if after <= before + rounding:
+        accepted = after <= before + rounding
+        if accepted:
             state.weights = moved
         else:
             after = before
@@ -533,6 +537,7 @@ class Trainer:
         return {
             "loss": before,
             "after": after,
+            "accepted": accepted,
             "damping": state.damping,
             "trials": len(trials),
             "bent": bent,
@@ -540,24 +545,57 @@ class Trainer:
             "delta_rmse": float(delta * self.goal.delta),
         }
 
-    def has_converged(self) -> bool:
-        """Whether the last steps together hardly lowered the loss."""
-        losses = [line["after"] for line in self.state.history[-1 - self.settings.patience :]]
-        enough = len(losses) > self.settings.patience
-        return enough and losses[-1] > (1.0 - self.settings.least_progress) * losses[0]
+    def continue_from(self, state: State, code: str) -> None:
+        """Goes on from a saved state.
 
-    def run(self, report: Callable[[dict[str, Any]], None], save: Callable[[State], None]) -> None:
-        """Trains until the end. Saves after every step, so a stopped run continues."""
+        If other code has saved it, its errors say nothing about this code. Then its weights are
+        measured again, and its progress so far does not count. The time that it used still does.
+        """
+        self.state = state
+        if state.code == code:
+            return
+        found = [(state.step, state.weights)]
+        if state.best_weights is not None:
+            found.append((state.best_step, state.best_weights))
+        state.best_rmse, state.best_step, state.best_weights = math.inf, 0, None
+        for step, weights in found:
+            self._keep_if_best(self.validate(weights)[0], step, weights)
+        state.code, state.since = code, len(state.history)
+
+    def _keep_if_best(self, price_rmse: float, step: int, weights: Tensor) -> None:
+        state = self.state
+        if price_rmse < state.best_rmse:
+            state.best_rmse, state.best_step = price_rmse, step
+            state.best_weights = weights.clone()
+
+    def reason_to_stop(self) -> str | None:
+        settings, lines = self.settings, self.state.history[self.state.since :]
+        if self.state.seconds >= settings.seconds:
+            return "the time was over"
+        # Without a change and with the most damping, every further step would be the same.
+        if len(lines) > 1 and not any(
+            line["accepted"] or line["damping"] < MOST_DAMPING for line in lines[-2:]
+        ):
+            return "no step lowered the loss any more"
+        losses = [line["after"] for line in lines[-1 - settings.patience :]]
+        if (
+            len(losses) > settings.patience
+            and losses[-1] > (1.0 - settings.least_progress) * losses[0]
+        ):
+            return f"{settings.patience} steps lowered the loss by less than the least progress"
+        return None
+
+    def run(self, report: Callable[[dict[str, Any]], None], save: Callable[[State], None]) -> str:
+        """Trains until the end, and says why it ended.
+
+        Saves after every step, so a stopped run continues.
+        """
         state = self.state
         before, start = state.seconds, time.monotonic()
-        while (
-            before + time.monotonic() - start < self.settings.seconds and not self.has_converged()
-        ):
+        while (reason := self.reason_to_stop()) is None:
             line = self.step()
             price, delta = self.validate(state.weights)
-            if price < state.best_rmse:
-                state.best_rmse, state.best_step = price, state.step
-                state.best_weights = state.weights.clone()
+            self._keep_if_best(price, state.step, state.weights)
             state.seconds = before + time.monotonic() - start
             line = {
                 "step": state.step,
@@ -569,3 +607,4 @@ class Trainer:
             state.history.append(line)
             report(line)
             save(state)
+        return reason
