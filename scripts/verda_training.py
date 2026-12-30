@@ -36,7 +36,7 @@ from verda_rental import Problem, page, say
 ROOT = Path(__file__).resolve().parents[1]
 FOLDER = ROOT / "artifacts/rented-training"
 # Why no machine may be rented for now. Empty if one may.
-PAUSED = "The pricer gets a second correction before the training. The chat says when it is ready."
+PAUSED = ""
 MLFLOW = f"""
 To watch the training curves, open a second window, and run these two lines there. The first one is
 only necessary once. Then open http://localhost:5000 in the browser.

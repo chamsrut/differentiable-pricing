@@ -242,7 +242,7 @@ settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result
 - **The solver for the training prices** of puts is done (`cpp/fast/src/dividend_put.cpp`), and gate
   1 passed: on 4,000 prices, the PDE differs from it by an RMSE of 6e-9 of spot. The limit is 1e-7.
 - **The pricer for a single put** is done, with all five Greeks (`cpp/fast/src/dividend_single.hpp`),
-  and gate 2 passed: with the exact boundary in place of a network, its RMSE is 2.9e-7 of spot. The
+  and gate 2 passed: with the exact boundary in place of a network, its RMSE is 2.7e-7 of spot. The
   limit is 1e-6. It still lacks a trained network.
 - **Calls, and the edges of the range,** are in the repository, too. Calls need no network: the
   pricer steps back from ex-date to ex-date (`cpp/fast/src/call_steps.cpp`). `dividend_option.cpp`
