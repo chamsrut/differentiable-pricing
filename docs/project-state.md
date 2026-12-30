@@ -242,7 +242,7 @@ settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result
 - **The solver for the training prices** of puts is done (`cpp/fast/src/dividend_put.cpp`), and gate
   1 passed: on 4,000 prices, the PDE differs from it by an RMSE of 6e-9 of spot. The limit is 1e-7.
 - **The pricer for a single put** is done, with all five Greeks (`cpp/fast/src/dividend_single.hpp`),
-  and gate 2 passed: with the exact boundary in place of a network, its RMSE is 3.3e-7 of spot. The
+  and gate 2 passed: with the exact boundary in place of a network, its RMSE is 2.9e-7 of spot. The
   limit is 1e-6. It still lacks a trained network, the calls, the check of the range, and the change
   to a classical method.
 - **The code for the training is done**: the generator of the dataset, two kinds of networks, their
@@ -255,8 +255,9 @@ settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result
 - **The pricer and its training were corrected** just before the first rental (DEC-072). Prices of
   puts for which it is best to wait for the next dividend fell while the volatility rose, on 3% of
   random lines. The pricer now stays close to a closed form there. The training had wrong reactions
-  next to the boundary, and its steps got worse near the end because of rounding errors. One new
-  setting of the training still needs the approval of the project owner.
+  next to the boundary, and its steps got worse near the end because of rounding errors. Two more
+  preliminary reviews looked at this, and their findings are fixed. One new setting of the training
+  still needs the approval of the project owner.
 - **The main risk is the largest error.** In tests with a twentieth of the data, the smallest
   network had a price RMSE of 2.9e-6 of spot on new problems, just below the limit of 3e-6. Its
   largest error was 1.9e-4, and the limit is 1e-4. The RMSE of delta was 1.3e-4, and that limit is
