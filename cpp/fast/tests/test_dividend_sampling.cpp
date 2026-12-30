@@ -1,5 +1,6 @@
 // The random options on stocks with cash dividends.
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -26,7 +27,8 @@ constexpr DividendRange promised{.volatility = {0.05, 1.0},
                                  .zero_spot = 3.0,
                                  .small = 0.7,
                                  .large = 1.0,
-                                 .spot = {0.5, 2.0}};
+                                 .spot = {0.5, 2.0},
+                                 .less_borrow_cost = false};
 const std::vector<double> intervals{1.0 / 12.0, 0.25, 0.5, 1.0};
 const std::vector<DividendStratum> strata = {
     {.weight = 0.7,
@@ -127,6 +129,41 @@ void corners_are_at_the_ends() {
     }
 }
 
+// The dividends of the dataset are small compared with what exercise earns, after the borrow cost.
+void the_borrow_cost_can_count() {
+    DividendRange net = promised;
+    net.less_borrow_cost = true;
+    // The largest dividend of a problem, except the first one, as a share of what exercise earns.
+    // And whether every dividend is worth more than the interest.
+    const auto largest = [](const DividendProblem& problem) {
+        double share = 0.0;
+        double before = 0.0;
+        bool large = !problem.dividends.empty();
+        for (const auto& [date, amount] : problem.dividends) {
+            const double interest = std::expm1(problem.rate * (date - before));
+            const double cost = std::expm1(problem.yield * (date - before));
+            share = before > 0.0 ? std::max(share, amount / (interest - cost)) : share;
+            large = large && amount > interest;
+            before = date;
+        }
+        return large ? 0.0 : share;
+    };
+    int more = 0;
+    double most = 0.0;
+    double corner = 0.0;
+    for (int row = 0; row < 5'000; ++row) {
+        const RowRandom random(1U, 5U, static_cast<std::uint64_t>(row));
+        more += largest(sample(strata, promised, 1U, random).problem) > 0.7 ? 1 : 0;
+        const DividendSample drawn = sample(strata, net, 1U, random);
+        expect_promised(drawn.problem, drawn.spots);
+        most = std::max(most, largest(drawn.problem));
+        corner = std::max(corner, largest(sample_corner(intervals, net, random).problem));
+    }
+    expect_true(more > 50, "otherwise, some dividends take more of it");
+    expect_true(most > 0.6 && most < 0.7 + 1e-9, "largest share of a dividend");
+    expect_near(corner, 0.7 * 0.999, 1e-9, "largest share at a corner");
+}
+
 // The stress set lies around the promised range.
 void problems_can_lie_outside_an_inner_range() {
     DividendRange wider = promised;
@@ -182,6 +219,7 @@ int main() {
     return run_tests(
         {{"every problem is promised", every_problem_is_promised},
          {"corners are at the ends", corners_are_at_the_ends},
+         {"the borrow cost can count", the_borrow_cost_can_count},
          {"problems can lie outside an inner range", problems_can_lie_outside_an_inner_range},
          {"same problems everywhere", same_problems_everywhere}});
 }

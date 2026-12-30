@@ -23,7 +23,7 @@ namespace {
 // For the reader only.
 constexpr std::array<std::string_view, 7> notes{"name",   "dataset", "attempt", "selected_step",
                                                 "source", "commit",  "limits"};
-constexpr std::size_t range_numbers = 18;
+constexpr std::size_t range_numbers = 19;
 
 [[nodiscard]] std::string read_file(const std::filesystem::path& path) {
     std::ifstream stream(path, std::ios::binary);
@@ -125,7 +125,8 @@ DividendModel read_dividend_model(const std::filesystem::path& folder) {
         }
         model.widths.push_back(static_cast<std::size_t>(width));
     }
-    manifest.require("activation", "x/sqrt(1+x^2)");
+    manifest.require("activation",
+                     model.form == "corrects_start_curve" ? "sqrt(1+x^2)" : "x/sqrt(1+x^2)");
     model.promised = numbers(manifest.next("promised"), ' ');
     model.trained = numbers(manifest.next("trained"), ' ');
     if (model.promised.size() != range_numbers || model.trained.size() != range_numbers) {

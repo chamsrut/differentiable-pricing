@@ -190,8 +190,10 @@ void places_on_the_curve_are_found() {
         if (log_zeta > static_cast<double>(dp::fast::shape::lowest_log)) {
             expect_near(dp::fast::shape::place_of(all<Wide>(log_zeta))[0], place, 2e-3, name);
         }
-        expect_near(dp::fast::shape::roughly_where(all<Wide>(curve_at(place)))[0], place, 0.3,
-                    name + ", roughly");
+        const Wide b = all<Wide>(curve_at(place));
+        expect_near(dp::fast::shape::roughly_where(b)[0], place, 0.3, name + ", roughly");
+        // Close to the top, the curve is flat. So this compares its values.
+        expect_near(curve_at(dp::fast::shape::where(b)[0]), curve_at(place), 0.01, name + ", b");
     }
 }
 
@@ -339,6 +341,7 @@ void the_points_integrate() {
         expect_near(integral(rules.eight, function), 2.0 * exact, 4e-7, "eight points");
         expect_near(integral(rules.sixteen, function), exact, 2e-7, "sixteen points");
         expect_near(integral(rules.thirty_two, function), exact, 2e-7, "thirty-two points");
+        expect_near(integral(rules.sixty_four, function), exact, 2e-7, "sixty-four points");
     }
     // These points are for functions that fall to zero before the end.
     const auto falling = [](const double x) { return std::exp(-18.0 * x * x); };

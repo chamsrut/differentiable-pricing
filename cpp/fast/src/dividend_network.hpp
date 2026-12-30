@@ -18,8 +18,8 @@
 // One half works on the time between the last ex-date and expiry. From four numbers it finds the
 // ten terms of one correction for that time. The other half works on each period before an ex-date
 // by itself. It sees the same four numbers, ten more of its own period, and some of the next two.
-// It finds the five terms of the period's correction. Both have one hidden layer. In the second
-// half, the numbers of the period also go to the output directly.
+// It finds the five terms of the period's correction. Both have one hidden layer, whose units are
+// sqrt(1 + x^2). In the second half, the numbers of the period also go to the output directly.
 namespace dp::fast {
 
 // --- What the network sees -----------------------------------------------------------------------
@@ -65,6 +65,20 @@ numbers_of_period(const Option<greeks>& option, const PeriodCurve<greeks>& perio
             Vector((option.borrow * reciprocal(option.rate)) * period.after),
             Vector(steep * reciprocal_root(Vector(steep * steep + 1.0F))),
             period.late_sums};
+}
+
+// How the numbers of the first period change per year from day to day. Only those change that
+// depend on its length.
+template <bool greeks>
+[[nodiscard]] inline std::array<float, NetworkInputs::own> first_numbers_by_date(
+    const SinglePut<greeks>& put) {
+    const LaterBeginning& later = put.later_beginning();
+    const float share = jet::value(put.curves().share)[0];
+    std::array<float, NetworkInputs::own> result{};
+    result[0] = -later.share[0] / (share * share);
+    result[6] = later.width[0];
+    result[9] = later.late_sums[0];
+    return result;
 }
 
 // --- The correction before expiry ----------------------------------------------------------------
@@ -247,15 +261,16 @@ template <std::size_t Inputs, std::size_t Split, std::size_t Rows, std::size_t V
     });
 }
 
-// The hidden units: x / sqrt(1 + x^2) of each sum. The rows behind the first one are derivatives.
+// The hidden units: sqrt(1 + x^2) of each sum. The rows behind the first one are derivatives.
 template <std::size_t Rows, std::size_t Vectors, std::size_t SumVectors>
 [[gnu::always_inline]] inline void activate(const Sums<Rows, SumVectors>& sums,
                                             Sums<Rows, Vectors>& units) {
     jet::each<static_cast<int>(Vectors)>([&](const auto v) {
         const Wide x = sums[0][v];
-        const Wide root = reciprocal_root(x * x + 1.0F);
-        units[0][v] = x * root;
-        const Wide steepness = root * root * root;
+        const Wide square = x * x + 1.0F;
+        const Wide per_root = reciprocal_root(square);
+        units[0][v] = square * per_root;
+        const Wide steepness = x * per_root;
         jet::each<static_cast<int>(Rows) - 1>(
             [&](const auto row) { units[row + 1U][v] = sums[row + 1U][v] * steepness; });
     });
@@ -273,6 +288,29 @@ template <std::size_t Row, class V>
     } else {
         return x.others[Row - 1U];
     }
+}
+
+// How the terms of the first period and their sum change per year, because its numbers do. `sums`
+// are those of its hidden layer.
+template <std::size_t Width>
+[[nodiscard, gnu::noinline]] Wide first_terms_by_date(
+    const DividendWeights<Width>& weights, const std::array<float, NetworkInputs::own>& numbers,
+    const std::array<Wide, Width / wide + 1U>& sums) {
+    constexpr std::size_t vectors = Width / wide;
+    std::array<Wide, vectors + 1U> moved{};
+    for (std::size_t input = 0; input < numbers.size(); ++input) {
+        for (std::size_t v = 0; v <= vectors; ++v) {
+            moved[v] += numbers[input] * load_vector<Wide>(&weights.hidden[input][v * wide]);
+        }
+    }
+    std::array<Wide, 8> products{};
+    for (std::size_t v = 0; v < vectors; ++v) {
+        const Wide unit = moved[v] * sums[v] * reciprocal_root(Wide(sums[v] * sums[v] + 1.0F));
+        for (std::size_t k = 0; k < DividendWeights<Width>::outputs; ++k) {
+            products[k] += unit * load_vector<Wide>(&weights.out[k][v * wide]);
+        }
+    }
+    return moved[vectors] + only(all_places < 8, sums_of_eight(products));
 }
 
 // The corrections for one option after its `start()`.
@@ -339,6 +377,21 @@ template <bool greeks, std::size_t Width>
                     change, weights.gaps_by_date,
                     [&](const std::size_t unit, std::size_t) { return units[0][unit]; });
                 result.gaps_by_date = put.start_gaps_by_date() + (1.0F / root) * change[0][0];
+                // From day to day, all numbers of the option fall like the root.
+                for (std::size_t v = 0; v < vectors; ++v) {
+                    const Wide x = sums[0][v];
+                    const Wide by_root =
+                        x - load_vector<Wide>(weights.late_hidden_start.data() + v * wide);
+                    store_vector<Wide>(&units[1][v * wide],
+                                       (by_root * x) * reciprocal_root(Wide(x * x + 1.0F)));
+                }
+                reload(units);
+                Sums<1, 1> moved{};
+                add_inputs<Width, 8>(moved, weights.gaps, [&](const std::size_t unit, std::size_t) {
+                    return units[1][unit];
+                });
+                result.moved_gaps =
+                    (-1.0F / root) * (0.5F * (moved[0][0] + out[0][0]) + change[0][0]);
             }
         }
     }
@@ -387,6 +440,12 @@ template <bool greeks, std::size_t Width>
             row_of<row>(result.terms[i]) =
                 sums[row][vectors] + only(all_places < 8, sums_of_eight(products));
         });
+        if constexpr (greeks) {
+            if (i == 0U) {
+                result.first_terms_by_date =
+                    first_terms_by_date(weights, first_numbers_by_date(put), sums[0]);
+            }
+        }
     }
     return result;
 }

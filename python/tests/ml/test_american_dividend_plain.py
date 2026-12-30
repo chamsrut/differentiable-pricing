@@ -158,7 +158,7 @@ def test_greeks_match_shifted_inputs() -> None:
 
 def share_of(price: np.ndarray, delta: np.ndarray, spots: np.ndarray) -> plain.PlainShare:
     examples = Examples(PROBLEMS, spots, price, delta)
-    settings = Settings(0.0, 0.01, 1e-3, 4.0, 8, 0.1, 1.5)
+    settings = Settings(0.0, 0.01, 1e-3, 4.0, 8, 0.1, 1.5, patience=40, least_progress=0.01)
     scales = plain.scales_of(plain.as_seen(GIVEN, torch.from_numpy(np.log(spots))))
     common = (Goal(3e-6, 1e-4, 10.0), settings, examples, examples)
     curvatures = shared_zeros(2, SIZE.weights, SIZE.weights)

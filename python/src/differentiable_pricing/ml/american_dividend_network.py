@@ -2,8 +2,8 @@
 
 ``cpp/fast/src/dividend_network.hpp`` describes the network and serves it. One half finds the ten
 terms for the time between the last ex-date and expiry. The other one finds the five terms of each
-period before an ex-date. Both have one hidden layer. In the second half, the numbers of a period
-also reach its terms directly.
+period before an ex-date. Both have one hidden layer, whose units are sqrt(1 + x^2). In the second
+half, the numbers of a period also reach its terms directly.
 
 The weights always come as one vector, layer by layer in the order of a model file. A layer has one
 row of weights for each output, and then one constant for each output.
@@ -24,6 +24,7 @@ from .american_dividend_pricer import (
     OPTION_INPUTS,
     PERIOD_INPUTS,
     PERIOD_TERMS,
+    ROWS,
     NetworkInputs,
     Pricer,
 )
@@ -51,7 +52,7 @@ class Seen:
 
 
 def as_seen(inputs: NetworkInputs) -> Seen:
-    """With slopes, the first axis is for the numbers and their two derivatives."""
+    """With slopes, the first axis is for the numbers and their three derivatives."""
     option, periods = (torch.from_numpy(each) for each in (inputs.option, inputs.periods))
     if option.ndim == 3:
         option, periods = option.transpose(0, 1), periods.transpose(0, 1)
@@ -97,11 +98,11 @@ def layers(weights: Tensor, width: int) -> Layers:
 
 
 def active(x: Tensor) -> Tensor:
-    return x / torch.sqrt(1.0 + x * x)
+    return torch.sqrt(1.0 + x * x)
 
 
 def steepness(x: Tensor) -> Tensor:
-    return (1.0 + x * x) ** -1.5
+    return x / torch.sqrt(1.0 + x * x)
 
 
 def network_terms(weights: Tensor, width: int, seen: Seen) -> tuple[Tensor, Tensor]:
@@ -151,7 +152,7 @@ def quotes(
 
     here = (seen.late[0], seen.periods[0])
     rows = [terms(*here)]
-    for slope in (1, 2):  # for the rate and for the volatility
+    for slope in range(1, ROWS):
         change = (seen.late[slope], seen.periods[slope])
         rows.append(torch.autograd.functional.jvp(terms, here, change)[1])
     return pricer.quotes(problems, spots, torch.stack(rows, 1).numpy())
@@ -245,3 +246,23 @@ def first_weights(width: int, generator: torch.Generator) -> Tensor:
     spread_weights(own.late_hidden, own.late_hidden_start, generator)
     spread_weights(own.hidden, own.hidden_start, generator)
     return weights
+
+
+def smoothness_penalty(width: int, strength: float) -> Tensor:
+    """What the square of each weight adds to the loss of the training.
+
+    Prices and deltas hardly change if the boundary has ripples, but gamma does. Ripples come from
+    terms of a high degree. So a weight that leads to a term of degree k costs strength^2 k^4.
+    """
+    penalty = torch.zeros(weight_count(width), dtype=torch.float64)
+    own = layers(penalty, width)
+    late, period = (
+        (strength * torch.arange(terms, dtype=torch.float64) ** 2) ** 2
+        for terms in (LATE_TERMS, PERIOD_TERMS)
+    )
+    own.late_out.copy_(late[:, None])
+    own.late_out_start.copy_(late)
+    own.direct.copy_(period[:, None])
+    own.direct_start.copy_(period)
+    own.out.copy_(period[:, None])
+    return penalty

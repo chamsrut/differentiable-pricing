@@ -31,14 +31,16 @@ template <std::size_t Width>
         }
     };
     const auto all_equal = [](const double x) { return [x](std::size_t) { return x; }; };
+    // A hidden unit is at least 1.
+    const double by_unit = 0.25 * size;
     layer(NetworkInputs::whole, Width, all_equal(0.5), true);
     // The curve before expiry is smooth, so its higher terms are small.
     layer(
         Width, late_correction_terms,
-        [&](const std::size_t term) { return size * std::pow(0.4, static_cast<double>(term)); },
+        [&](const std::size_t term) { return by_unit * std::pow(0.4, static_cast<double>(term)); },
         true);
     layer(NetworkInputs::whole + NetworkInputs::period, Width, all_equal(0.3), true);
     layer(NetworkInputs::period, correction_terms, all_equal(size), true);
-    layer(Width, correction_terms, all_equal(size), false);
+    layer(Width, correction_terms, all_equal(by_unit), false);
     return weights;
 }

@@ -23,6 +23,11 @@ FORMAT: Final = "american-dividend-network/1"
 # Settings that only people read.
 NOTES: Final = ("name", "dataset", "attempt", "selected_step", "source", "commit", "limits")
 FIRST_COLUMNS: Final = ("spot", "rate", "yield", "volatility", "maturity", *GREEKS)
+# The hidden units of each form.
+ACTIVATIONS: Final = {
+    "corrects_start_curve": "sqrt(1+x^2)",
+    "value_of_early_exercise": "x/sqrt(1+x^2)",
+}
 
 
 def as_stored(weights: Tensor) -> Tensor:
@@ -88,7 +93,7 @@ def write_model(
         *((name, notes[name]) for name in NOTES),
         ("form", form),
         ("widths", " ".join(map(str, widths))),
-        ("activation", "x/sqrt(1+x^2)"),
+        ("activation", ACTIVATIONS[form]),
         ("promised", _text(promised)),
         ("trained", _text(trained)),
         ("number_format", "float32"),

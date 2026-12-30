@@ -21,6 +21,8 @@
 //     corrects_start_curve      dividend_network.hpp, with the hidden units in each half
 //     value_of_early_exercise   dividend_plain_network.hpp, the control, with the numbers that it
 //                               remembers and the units in each of its two layers
+//
+// Each form has its own hidden units, and the manifest names them.
 namespace dp::fast {
 
 // A put with a strike of 1.

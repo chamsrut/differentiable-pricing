@@ -56,6 +56,15 @@ struct PeriodBoundary {
     Wide risen;
 };
 
+// How the numbers at the beginning of a period change per year if it begins later, as the first one
+// does from day to day. See PeriodCurve for their names. The start curve itself stays where it is.
+struct LaterBeginning {
+    Wide share;
+    Wide width;
+    Wide late_sums;
+    Wide rise;
+};
+
 // The same with everything that finding the boundary takes.
 template <bool greeks>
 struct PeriodCurve : PeriodBoundary<greeks> {
@@ -146,6 +155,32 @@ struct PeriodCurve : PeriodBoundary<greeks> {
         const Vector zeta_there = shorter * (1.0F - tilt * beginning.b) - 1.0F;
         rise = (deviation * beginning.b + unit * late_sums) +
                bounded_by_strike(deviation, tilt, beginning.b, zeta_there);
+    }
+
+    // `late_slope` is how fast the boundary without dividends changes at the beginning of the
+    // period, per year that is left until expiry.
+    [[nodiscard]] LaterBeginning later_beginning(const Wide late_slope) const {
+        using Dated = Jet<Wide, 0, 1>;
+        const Wide per_longer = reciprocal(jet::value(longer));
+        const Wide deviation_ = jet::value(deviation);
+        const Wide tilt_ = jet::value(tilt);
+        const Wide slope_ = jet::value(beginning.slope);
+        const Dated length{jet::value(share) * jet::value(wait) * per_longer, {}, {-per_longer}};
+        // The place at the beginning solves the equation of shape::reach.
+        const Wide above = 1.0F - tilt_ * jet::value(beginning.b);
+        const Wide per_place = 1.0F - shape::share_of_b * slope_;
+        const Wide change = jet::value(beginning.rise) * per_place + length.value * tilt_ * slope_;
+        const Wide place = -(per_longer * above) * reciprocal(maximum(change, all<Wide>(1e-12)));
+        const Dated b{jet::value(beginning.b), {}, {slope_ * place}};
+        LaterBeginning result;
+        result.share = -jet::value(per_root) * jet::value(per_root);
+        result.width = per_place * place;
+        result.late_sums = late_slope * jet::value(per_root);
+        const Dated zeta = length * (1.0F - tilt_ * b) - 1.0F;
+        const Dated bound = bounded_by_strike(Dated{deviation_}, Dated{tilt_}, b, zeta);
+        result.rise = (deviation_ * b.others[0] + jet::value(unit) * result.late_sums) +
+                      only(tilt_ > 0.0F, bound.others[0]);
+        return result;
     }
 
     // How fast the log of the start curve rises at the beginning of the period, per year.

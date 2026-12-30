@@ -59,7 +59,7 @@ class Layer {
 
 [[nodiscard]] Numbers active(Numbers x) {
     for (double& number : x) {
-        number /= std::sqrt(1.0 + number * number);
+        number = std::sqrt(1.0 + number * number);
     }
     return x;
 }
@@ -115,7 +115,7 @@ struct PlainNetwork {
 // Numbers that the pricer passes to its network, in one place of a vector, with their derivatives.
 struct Inputs {
     Numbers value;
-    std::array<Numbers, 2> by;  // the rate and the volatility
+    std::array<Numbers, 3> by;  // the rate, the volatility, and the date in years
 
     template <class Vectors>
     void add(const Vectors& vectors, const std::size_t count, const std::size_t place,
@@ -171,11 +171,14 @@ void compare(const DividendRequest& request, const std::uint64_t row) {
     const auto found = corrections(weights, put);
     const std::string name = "width " + std::to_string(Width) + ", row " + std::to_string(row);
 
-    // The time before expiry.
+    // The time before expiry. From day to day, it only changes without dividends.
     const double root = std::sqrt(static_cast<double>(put.dates().life));
     Inputs option;
     option.add(numbers_of_option(put.option(), static_cast<float>(root)), NetworkInputs::whole, 0U,
                false);
+    for (const double x : option.value) {
+        option.by[2].push_back(problem.dividends.empty() ? -0.5 * x / (root * root) : 0.0);
+    }
     const auto late = [&](const Numbers& x) { return plain.before_expiry(x); };
     const Numbers terms = late(option.value);
     for (std::size_t point = 0; point < wide; ++point) {
@@ -199,6 +202,13 @@ void compare(const DividendRequest& request, const std::uint64_t row) {
             const double expected = (later(step) - later(-step)) / (2.0 * step);
             expect_near(added(found.gaps_by_date, put.start_gaps_by_date()), expected,
                         2e-5 * (1.0 + std::abs(expected)), name + ", gap from day to day");
+            // That is so if the correction at a time before expiry stays the same. It does not,
+            // because the numbers of the option change, and because the correction belongs to the
+            // share of the time and not to the time.
+            const double all = gap(derivative(option, 2U, late), x, root) -
+                               0.5 * gap(terms, x, root) / (root * root);
+            expect_near(at(found.moved_gaps, point), all - expected,
+                        2e-5 * (1.0 + std::abs(all) + std::abs(expected)), name + ", moved gap");
         }
     }
 
@@ -233,6 +243,17 @@ void compare(const DividendRequest& request, const std::uint64_t row) {
             }
             check(found.terms[i].others[input], derivative(inputs, input, period), 5e-6 * size,
                   ", derivative of a term");
+        }
+        if (i == 0U) {
+            const auto by_date = first_numbers_by_date(put);
+            double size = 1.0;
+            inputs.by[2].assign(inputs.value.size(), 0.0);
+            for (std::size_t k = 0; k < by_date.size(); ++k) {
+                inputs.by[2][NetworkInputs::whole + k] = static_cast<double>(by_date[k]);
+                size = std::max(size, std::abs(static_cast<double>(by_date[k])));
+            }
+            check(found.first_terms_by_date, derivative(inputs, 2U, period), 5e-6 * size,
+                  ", term from day to day");
         }
     }
 }

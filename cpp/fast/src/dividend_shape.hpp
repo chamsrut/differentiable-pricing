@@ -146,13 +146,19 @@ alignas(64) inline constexpr std::array<std::array<float, 32>, 4> place_cubics{{
            (x * x) * (look_up(place_cubics[2], piece) + x * look_up(place_cubics[3], piece));
 }
 
-// Where b has this value, to within 0.3. That is enough to place points.
+// Where b has this value, to within 0.3.
 [[nodiscard]] inline Wide roughly_where(const Wide b) {
     constexpr float straight = 3.6F;  // below minus this, the curve is a line
     const Wide v = quick_logarithm(minimum(maximum(-b, all<Wide>(0.0107)), all<Wide>(straight)));
     const Wide square = v * v;
     return ((v * -2.89603F + 1.22959F) + square * ((v * 0.1128F - 0.10026F) + square * 0.02336F)) +
            share_of_b * minimum(b + straight, Wide{});
+}
+// The same after one step of Newton's method.
+[[nodiscard]] inline Wide where(const Wide b) {
+    const Wide p = roughly_where(b);
+    const Point there = at(p);
+    return p - (there.b - b) * reciprocal(there.slope);
 }
 
 // With a borrow cost, the place where the start curve has come down by `depth`, in units of the

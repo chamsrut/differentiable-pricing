@@ -18,26 +18,29 @@ struct FirstPeriodSums {
     Wide spot{};
     Wide rate{};
     Wide volatility{};
-    Wide date{};
+    Wide date{};   // for a boundary that stays where it is
+    Wide moved{};  // because the boundary moves from day to day
 
-    [[nodiscard]] SpotNumber<true, Wide> finished(const Option<true>& option) const {
+    [[nodiscard]] DatedSpotNumber<true, Wide> finished(const Option<true>& option) const {
         const Wide per = option.volatility.per;
-        SpotNumber<true, Wide> x;
+        DatedSpotNumber<true, Wide> x;
         x.value = value;
         x.spot[0] = spot;
         x.spot[1] =
             2.0F * per * per * (option.rate.value * value - option.growth.value * spot - date) +
             spot;
-        x.others = {rate, volatility};
+        x.others = {rate, volatility, moved};
         return x;
     }
 };
 
-// How the log of the boundary changes.
+// How the log of the boundary changes at a point. With the date, the point moves along a boundary
+// that stays where it is. `moved` is how the boundary itself moves, per year.
 struct BoundaryChanges {
     Wide rate;
     Wide volatility;
     Wide date;
+    Wide moved;
 };
 
 // Adds what exercise earns at the time u, times `weight`. With the rate and with the date, both
@@ -79,11 +82,19 @@ template <bool Cost>
     sums.volatility +=
         per_log * change.volatility + density * back * option.volatility.per + lost * root_of_u;
     sums.date += per_log * change.date + by_date * by_time;
+    sums.moved += per_log * change.moved;
 }
+
+// How the first period changes from day to day, per year: the terms of its correction, and its
+// width relative to itself.
+struct FirstPeriodChanges {
+    std::array<Wide, correction_terms> terms;
+    Wide width;
+};
 
 // The points move with the inputs, in proportion to the time from today to the last moment at which
 // exercise can pay. Otherwise the derivatives would depend on what happens right after today, which
-// these points do not see. From day to day, the boundary stays where it is.
+// these points do not see.
 template <bool Cost, class Time>
 class FirstPeriod {
    public:
@@ -91,17 +102,22 @@ class FirstPeriod {
 
     [[gnu::always_inline]] FirstPeriod(const Option<true>& option,
                                        const PeriodBoundary<true>& boundary,
+                                       const FirstPeriodChanges& changes,
                                        const LatePolynomial<Vector>& late,
                                        const PeriodTimes<Time>& times, const Placement& placement)
         : option_(option),
           boundary_(boundary),
+          changes_(changes),
           late_(late),
           times_(times),
           placement_(placement),
           per_length_(reciprocal(maximum(times.to - boundary.wait.value, all<Wide>(1e-9)))),
           length_by_rate_(-boundary.wait.others[0] * per_length_),
           per_width_(reciprocal(boundary.beginning.width.value)),
-          per_tilt_(Cost ? reciprocal(boundary.tilt.value + empty) : Wide{}) {
+          per_tilt_(Cost ? reciprocal(boundary.tilt.value + empty) : Wide{}),
+          per_one_today_(Cost ? reciprocal(1.0F - boundary.tilt.value * boundary.beginning.b.value)
+                              : Wide{}),
+          curvature_today_(shape::at(boundary.beginning.p.value).curvature) {
         const Wide per_longer = reciprocal(boundary.longer.value);
         const Wide per_deviation = reciprocal(boundary.deviation.value);
         for (std::size_t i = 0; i < 2U; ++i) {
@@ -138,7 +154,7 @@ class FirstPeriod {
             left *= per_one;
             speed = longer * per_one * (rise_by_place + whole * tilt * slope * per_one);
         }
-        const Wide u = maximum(times_.to - left, all<Wide>(1e-10));
+        const Wide u = time_at < Cost ? 1 : 0 > (node, b, slope, curvature, rise, whole * per_one);
 
         // How the time to the ex-date changes at this point, and how far the place moves for it.
         const Wide left_by_rate = -(u * length_by_rate_);
@@ -213,16 +229,41 @@ class FirstPeriod {
                         (by_width * width_by_[i] - volatility * late_by) +
                         (moves * by_place - by_time * left_by) + cost_by[i]);
         };
+        const Wide terms_moved = polynomial([&](const std::size_t k) { return changes_.terms[k]; });
         const BoundaryChanges change{change_with(0, moves_by_rate, left_by_rate),
                                      change_with(1, moves_by_volatility, Wide{}) - late,
-                                     moves_by_date * by_place - by_time * left_by_date};
+                                     moves_by_date * by_place - by_time * left_by_date,
+                                     unit * terms_moved + by_width * changes_.width};
         add_earned<Cost>(sums, option_, u, log_boundary, change, speed * density, length_by_rate_,
                          -per_length_);
     }
 
    private:
+    // The time from today to a point. Shortly after today it is the small difference of two times.
+    // Their rounding would disturb delta next to today's boundary, so this takes the differences
+    // from how far the point lies below the place that belongs to today.
+    template <int cost, class Node>
+    [[nodiscard, gnu::always_inline]] Wide time_at(const Node& node, const Wide b, const Wide slope,
+                                                   const Wide curvature, const Wide rise,
+                                                   const Wide stretched) const {
+        const auto& today = boundary_.beginning;
+        const Wide below =
+            below_top<(cost > 0)>(placement_, node) + (today.p.value - placement_.top);
+        // The curve is a polynomial of fourth order. For those, this difference is exact.
+        const Wide b_close = below * (0.5F * (today.slope.value + slope) -
+                                      (1.0F / 12.0F) * below * (curvature_today_ - curvature));
+        const Wide b_below = below < 0.03F ? b_close : today.b.value - b;
+        const Wide w_below = below - shape::share_of_b * b_below;
+        Wide fallen = w_below < 0.1F ? today.rise.value * decay(w_below) : today.rise.value - rise;
+        if constexpr (cost > 0) {
+            fallen = per_one_today_ * (fallen + stretched * boundary_.tilt.value * b_below);
+        }
+        return maximum(boundary_.longer.value * fallen, all<Wide>(1e-10));
+    }
+
     const Option<true>& option_;
     const PeriodBoundary<true>& boundary_;
+    const FirstPeriodChanges& changes_;
     const LatePolynomial<Vector>& late_;
     const PeriodTimes<Time>& times_;
     const Placement& placement_;
@@ -230,6 +271,8 @@ class FirstPeriod {
     Wide length_by_rate_;
     Wide per_width_;
     Wide per_tilt_;
+    Wide per_one_today_;
+    Wide curvature_today_;
     // Relative changes.
     std::array<Wide, 2> longer_by_;
     std::array<Wide, 2> width_by_;

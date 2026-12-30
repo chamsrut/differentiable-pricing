@@ -34,6 +34,9 @@ struct DividendRange {
     double small;
     double large;
     Range spot;
+    // Whether `small` compares with the interest less the borrow cost of a stock that is worth the
+    // strike. Early exercise earns no more than that.
+    bool less_borrow_cost;
 };
 
 // How problems of one kind are drawn. Those outside the range are drawn again.
@@ -56,6 +59,18 @@ struct DividendStratum {
 // ex-date, about this much is left when the market opens without the dividend.
 inline constexpr double closest_date = 0.25 / 365.0;
 
+// What the strike earns in some years, and what `small` compares a dividend with.
+[[nodiscard]] inline double interest_of(const dp::fast::DividendProblem& problem,
+                                        const double years) {
+    return dp::fast::exponential(problem.rate * years) - 1.0;
+}
+[[nodiscard]] inline double earned(const DividendRange& range,
+                                   const dp::fast::DividendProblem& problem, const double years) {
+    const double cost =
+        range.less_borrow_cost ? dp::fast::exponential(problem.yield * years) - 1.0 : 0.0;
+    return interest_of(problem, years) - cost;
+}
+
 // Whether every dividend is small enough, or every one is large. In between, exercise pays only for
 // a short time after some ex-dates.
 [[nodiscard]] inline bool allowed_dividends(const DividendRange& range,
@@ -68,9 +83,9 @@ inline constexpr double closest_date = 0.25 / 365.0;
         if (amount < range.dividend.low || amount > range.dividend.high) {
             return false;
         }
-        const double interest = dp::fast::exponential(problem.rate * (date - before)) - 1.0;
-        small = small && (index == 0U || amount <= range.small * interest);
-        large = large && amount > range.large * interest;
+        const double years = date - before;
+        small = small && (index == 0U || amount <= range.small * earned(range, problem, years));
+        large = large && amount > range.large * interest_of(problem, years);
         before = date;
     }
     return problem.dividends.size() <= range.dividends && (small || large);
@@ -202,11 +217,11 @@ template <class T>
     const std::size_t most =
         std::min(range.dividends, 1U + static_cast<std::size_t>(std::max(0.0, room + 1e-9)));
     const std::size_t count = random.between(0.0, 1.0) < 0.5 ? 1U : most;
-    const double interest = dp::fast::exponential(problem.rate * interval) - 1.0;
-    const double size = random.between(0.0, 1.0) < 0.25
-                            ? end(1.001 * interest, range.dividend.high)
-                            : std::clamp(end(range.dividend.low, 0.999 * range.small * interest),
-                                         range.dividend.low, range.dividend.high);
+    const double small = 0.999 * range.small * earned(range, problem, interval);
+    const double size =
+        random.between(0.0, 1.0) < 0.25
+            ? end(1.001 * interest_of(problem, interval), range.dividend.high)
+            : std::clamp(end(range.dividend.low, small), range.dividend.low, range.dividend.high);
     for (std::size_t index = 0; index < count; ++index) {
         problem.dividends.push_back({before_first + static_cast<double>(index) * interval, size});
     }
@@ -230,7 +245,7 @@ inline std::istream& operator>>(std::istream& stream, Range& range) {
 inline std::istream& operator>>(std::istream& stream, DividendRange& range) {
     return stream >> range.volatility >> range.maturity >> range.deviation >> range.rate >>
            range.borrow_cost >> range.dividends >> range.dividend >> range.all_dividends >>
-           range.zero_spot >> range.small >> range.large >> range.spot;
+           range.zero_spot >> range.small >> range.large >> range.spot >> range.less_borrow_cost;
 }
 inline std::istream& operator>>(std::istream& stream, DividendStratum& stratum) {
     std::size_t intervals = 0;

@@ -44,7 +44,8 @@ def test_the_request_of_the_real_configuration(config) -> None:
     seed, grids, limits, *strata = lines.decode().splitlines()
     assert (seed, grids) == ("seed 5", "grids 2 100 200")
     assert limits.startswith("range 0.05 1.0 0.0027397260273972603 3.0 1.0 0.005 0.08 0.0 0.5 12 ")
-    assert len(limits.split()) == 1 + 18
+    assert len(limits.split()) == 1 + 19
+    assert limits.endswith(" 0.5 2.0 0")  # gate 1 compares dividends with the whole interest
     assert len(strata) == 5
     weights = [float(line.split()[1]) for line in strata]
     assert sum(weights) == pytest.approx(1.0)

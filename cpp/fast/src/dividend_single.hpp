@@ -35,9 +35,12 @@ struct SingleCorrections {
     Vector gaps;
     // For each period, its terms in the first places, and then their sum.
     std::array<Vector, most_dividends> terms;
-    // How the gaps change from day to day, for gamma without dividends. The boundary stays where it
-    // is, but the points move.
+    // How these gaps change per year from day to day, without dividends. First, the points move
+    // along a boundary that stays where it is. Second, the boundary moves at each of these times.
     Wide gaps_by_date{};
+    Wide moved_gaps{};
+    // How the terms of the first period and their sum change per year, because it gets shorter.
+    Wide first_terms_by_date{};
 };
 
 // One put. It does not copy the dividends of `terms`, so they have to stay in memory.
@@ -49,6 +52,8 @@ class SinglePut {
     using Vector = Number<greeks, Wide>;
     using SpotScalar = SpotNumber<greeks, float>;
     using SpotVector = SpotNumber<greeks, Wide>;
+    using DatedScalar = DatedNumber<greeks, float>;
+    using DatedSpotScalar = DatedSpotNumber<greeks, float>;
 
     SinglePut(const ExpiryTerms& terms, const double spot, const double strike,
               const double volatility)
@@ -118,6 +123,12 @@ class SinglePut {
             }));
             curves_.add_borrow_cost(dates_, option_.volatility);
         }
+        if constexpr (greeks) {
+            if (first_ == 0U) {
+                later_beginning_ =
+                    curves_.later_beginning(jet::value(late_.slope_at_longest(dates_.maturity)));
+            }
+        }
     }
 
     // --- The boundary with all corrections ---
@@ -125,6 +136,8 @@ class SinglePut {
     void finish(const SingleCorrections<greeks>& found) {
         last_ = option_.log_strike - option_.volatility.times(found.gaps);
         gaps_by_date_ = found.gaps_by_date;
+        moved_gaps_ = found.moved_gaps;
+        first_terms_by_date_ = found.first_terms_by_date;
         if (first_ == dates_.count) {
             return;
         }
@@ -150,9 +163,18 @@ class SinglePut {
     // Whether anyone exercises right now, at some spot.
     [[nodiscard]] bool exercise_pays() const { return dates_.count == 0U || first_ == 0U; }
     // If so, the log of today's boundary in units of the spot.
-    [[nodiscard]] Scalar boundary_today() const {
-        return dates_.count == 0U ? at_place(last_, LastPoints::points)
-                                  : at_place(curves_.base, 0U) + rise_today_;
+    [[nodiscard]] DatedScalar boundary_today() const {
+        const bool alone = dates_.count == 0U;
+        auto today = as<DatedScalar>(alone ? at_place(last_, LastPoints::points)
+                                           : at_place(curves_.base, 0U) + rise_today_);
+        if constexpr (greeks) {
+            today.others[date_input] =
+                alone ? -option_.volatility.value[0] *
+                            (gaps_by_date_ + moved_gaps_)[LastPoints::points]
+                      : later_beginning_.rise[0] +
+                            curves_.unit.value[0] * first_terms_by_date_[correction_terms];
+        }
+        return today;
     }
     [[nodiscard]] bool exercised() const {
         return exercise_pays() && jet::value(boundary_today()) >= 0.0F;
@@ -161,34 +183,20 @@ class SinglePut {
     // --- The value ---
 
     // The price, or all Greeks, in the units of the spot and strike that the constructor got.
-    [[nodiscard]] Quote<greeks> quote() const {
-        const Quote<greeks> exercise = exercised_put<greeks>(spot_, strike_ * spot_);
-        KnownError<greeks> error{};
-        if (exercise_pays()) {
-            const Scalar boundary = boundary_today();
-            if (jet::value(boundary) >= 0.0F) {
-                return exercise;
-            }
-            const KnownErrorReach reach(option_.volatility.value[0], dates_.maturity);
-            if (jet::value(boundary) > -reach.width) {
-                error = reach.template fade<greeks>(boundary, error_at(boundary));
-            }
-        }
-        const OptionValue<greeks> waiting = held();
-        if (waiting.value - static_cast<double>(jet::value(error.value)) <= strike_ - 1.0) {
-            return exercise;
-        }
-        return quote_of(terms_, spot_, static_cast<double>(option_.volatility.value[0]), waiting,
-                        error);
-    }
+    [[nodiscard]] Quote<greeks> quote() const { return quote_if<true>(); }
+    // The same if nobody may exercise the put right now, even below today's boundary. Training
+    // needs it: near the boundary, the delta jumps when the boundary passes the spot, but not this
+    // one.
+    [[nodiscard]] Quote<greeks> quote_of_waiting() const { return quote_if<false>(); }
 
     // What the put is worth if nobody exercises it right now.
     [[nodiscard]] OptionValue<greeks> held() const {
         OptionValue<greeks> result = european();
-        const SpotScalar early = premium() + near_zero();
+        const DatedSpotScalar early = premium() + near_zero();
         result.value += static_cast<double>(jet::value(early));
         if constexpr (greeks) {
-            result.parts = result.parts + early;
+            result.parts = result.parts + undated(early);
+            result.by_date = early.others[date_input];
         }
         return result;
     }
@@ -200,7 +208,7 @@ class SinglePut {
 
     // What early exercise is worth.
     template <class Level = OwnBoundaries>
-    [[nodiscard]] SpotScalar premium(const Level& level = {}) const {
+    [[nodiscard]] DatedSpotScalar premium(const Level& level = {}) const {
         return dates_.borrow > 0.0F ? premium_with<true>(level) : premium_with<false>(level);
     }
 
@@ -221,18 +229,20 @@ class SinglePut {
         std::uint32_t used;       // periods with exercise at prices that matter
         std::uint32_t certain;    // those that begin with certain exercise
         std::uint32_t rich;       // those with twice as many points
+        std::size_t today;        // how many vectors the points of the first period fill
         std::uint32_t worthless;  // those that end with a dividend that may be all that is left
         [[nodiscard]] bool operator==(const Choices&) const = default;
     };
     [[nodiscard]] Choices choices() const {
-        Choices result{exercised(), 0U, 0U, 0U, may_lose_all()};
+        Choices result{exercised(), 0U, 0U, 0U, 0U, may_lose_all()};
         if (first_ < dates_.count) {
             const Placement placed = dates_.borrow > 0.0F
                                          ? placement<true>(option_, curves_, period_times())
                                          : placement<false>(option_, curves_, period_times());
             result.used = used(placed);
             result.certain = result.used & bits_of(placed.top < jet::value(curves_.beginning.p));
-            result.rich = result.used & rich_periods();
+            result.rich = result.used & rich_periods() & ~1U;
+            result.today = (result.used & 1U) != 0U ? first_points().vectors : 0U;
         }
         return result;
     }
@@ -245,6 +255,9 @@ class SinglePut {
     [[nodiscard]] const PeriodCurve<greeks>& curves() const { return curves_; }
     [[nodiscard]] const Vector& start_gaps() const { return start_gaps_; }
     [[nodiscard]] Wide start_gaps_by_date() const { return start_by_date_; }
+    // How the numbers at the beginning of the first period change from day to day, if exercise pays
+    // there.
+    [[nodiscard]] const LaterBeginning& later_beginning() const { return later_beginning_; }
     // How much higher the log of the start curve is for every year that is left, right after the
     // ex-date of each period.
     [[nodiscard]] Vector later_slopes() const {
@@ -256,22 +269,52 @@ class SinglePut {
     }
 
    private:
+    template <bool may_exercise>
+    [[nodiscard, gnu::always_inline]] Quote<greeks> quote_if() const {
+        const Quote<greeks> exercise = exercised_put<greeks>(spot_, strike_ * spot_);
+        DatedSpotScalar error{};
+        if (exercise_pays()) {
+            const DatedScalar boundary = boundary_today();
+            const bool below = jet::value(boundary) >= 0.0F;
+            if (may_exercise && below) {
+                return exercise;
+            }
+            const KnownErrorReach reach(option_.volatility.value[0], dates_.maturity);
+            if (jet::value(boundary) > -reach.width) {
+                const DatedScalar there = error_at(boundary);
+                error = below ? as<DatedSpotScalar>(there)
+                              : reach.template fade<greeks>(boundary, there);
+            }
+        }
+        const OptionValue<greeks> waiting = held();
+        if (may_exercise &&
+            waiting.value - static_cast<double>(jet::value(error)) <= strike_ - 1.0) {
+            return exercise;
+        }
+        return quote_of(terms_, spot_, static_cast<double>(option_.volatility.value[0]), waiting,
+                        error);
+    }
+
     // What `held` gets wrong at today's boundary, in units of the spot. There, it should be what
     // exercise pays.
-    [[nodiscard, gnu::noinline]] Scalar error_at(const Scalar& log_boundary) const {
+    [[nodiscard, gnu::noinline]] DatedScalar error_at(const DatedScalar& log_boundary) const {
         const double boundary = exponential(static_cast<double>(jet::value(log_boundary)));
         SinglePut there = *this;
         there.move_to(spot_ * boundary);
         const OptionValue<greeks> held_there = there.held();
-        Scalar error{};
+        DatedScalar error{};
         value_in(error) = static_cast<float>(boundary * (held_there.value - (there.strike_ - 1.0)));
         if constexpr (greeks) {
+            const auto& others = held_there.parts.others;
+            const auto volatility = static_cast<double>(option_.volatility.value[0]);
+            const std::array<float, greek_inputs + 1> by{
+                others[0], others[1], static_cast<float>(theta_of(terms_, volatility, held_there))};
             // The boundary moves with the inputs, too.
             const float slope = held_there.parts.spot[0] + 1.0F;
-            jet::each<greek_inputs>([&](const auto i) {
-                error.others[i] = static_cast<float>(boundary) *
-                                  (held_there.parts.others[i] + slope * log_boundary.others[i]);
-            });
+            for (std::size_t i = 0; i < by.size(); ++i) {
+                error.others[i] =
+                    static_cast<float>(boundary) * (by[i] + slope * log_boundary.others[i]);
+            }
         }
         return error;
     }
@@ -341,9 +384,21 @@ class SinglePut {
     [[nodiscard]] std::uint32_t used(const Placement& placed) const {
         return bits_of(placed.height > 0.0F) & ((1U << dates_.count) - 1U);
     }
-    // The periods in which the strike earns much interest.
+    // The periods that get twice as many points, because the strike earns much interest in them.
     [[nodiscard]] std::uint32_t rich_periods() const {
         return bits_of(jet::value(option_.rate) * (dates_.to - dates_.from) > much);
+    }
+    // The points of the first period. If the spot is close to today's boundary, the integrand is
+    // steep there.
+    [[nodiscard]] const PointRule& first_points() const {
+        const float distance =
+            (jet::value(curves_.base)[0] + curves_.risen[0]) * option_.volatility.per[0];
+        const float square = distance * distance;
+        if (square < closest * closest * dates_.to[0]) {
+            return rules.sixty_four;
+        }
+        const bool more = square < close * close * dates_.to[0] || (rich_periods() & 1U) != 0U;
+        return more ? rules.thirty_two : rules.sixteen;
     }
     // The dividends that may be worth more than a third of the stock when they are paid.
     [[nodiscard]] std::uint32_t may_lose_all() const {
@@ -445,14 +500,18 @@ class SinglePut {
         return {result, option_.volatility};
     }
     template <bool Cost, class Level>
-    [[nodiscard]] SpotScalar premium_with(const Level& level) const {
+    [[nodiscard]] DatedSpotScalar premium_with(const Level& level) const {
         const std::size_t count = dates_.count;
         if (count == 0U) {
-            return greeks ? alone<Cost>() : before_expiry<Cost, 0>(level);
+            if constexpr (greeks) {
+                return alone<Cost>();
+            } else {
+                return before_expiry<Cost, 0>(level);
+            }
         }
-        SpotScalar result = count == 1U   ? before_expiry<Cost, 1>(level)
-                            : count == 2U ? before_expiry<Cost, 2>(level)
-                                          : before_expiry<Cost, 3>(level);
+        auto result = as<DatedSpotScalar>(count == 1U   ? before_expiry<Cost, 1>(level)
+                                          : count == 2U ? before_expiry<Cost, 2>(level)
+                                                        : before_expiry<Cost, 3>(level));
         if (first_ == count) {
             return result;
         }
@@ -468,16 +527,15 @@ class SinglePut {
         }
         result = result + for_all_periods<Cost>(in, active);
 
-        const std::uint32_t rich = rich_periods();
-        const auto is_rich = [&](const std::size_t i) { return ((rich >> i) & 1U) != 0U; };
         if ((active & 1U) != 0U) {
-            const PointRule& rule = is_rich(0U) ? rules.thirty_two : rules.sixteen;
             if constexpr (greeks) {
-                result = result + first_period<Cost>(in, rule);
+                result = result + first_period<Cost>(in, first_points());
             } else {
-                result = result + periods<Cost, 0>(in, 0U, 0U, rule);
+                result = result + periods<Cost, 0>(in, 0U, 0U, first_points());
             }
         }
+        const std::uint32_t rich = rich_periods();
+        const auto is_rich = [&](const std::size_t i) { return ((rich >> i) & 1U) != 0U; };
         std::uint32_t left = active & ~1U;
         const auto next = [](std::uint32_t& some) {
             const auto i = static_cast<std::size_t>(std::countr_zero(some));
@@ -519,6 +577,12 @@ class SinglePut {
         return result;
     }
 
+    // Whether today's boundary is close, without dividends. See CloserPoints.
+    [[nodiscard]] bool needs_closer_points() const {
+        const float distance = jet::value(last_)[LastPoints::points] * option_.volatility.per[0];
+        return distance * distance < CloserPoints::reach * CloserPoints::reach * dates_.life;
+    }
+
     // Between the last ex-date and expiry.
     template <bool Cost, std::size_t Groups, class Level>
     [[nodiscard, gnu::noinline, gnu::flatten]] SpotScalar before_expiry(const Level& level) const {
@@ -533,28 +597,53 @@ class SinglePut {
             earlier.dates = as<Rated>(dates_.all_dates);
             earlier.pairs = as<Rated>(dates_.all_pairs);
         }
-        const Wide past = dates_.life * load_vector<Wide>(last_points.past.data());
-        const Wide u = maximum(dates_.last_ex_date + past, all<Wide>(1e-10));
-        const Wide weight = dates_.life * load_vector<Wide>(last_points.weight.data());
+        const EarlierByPlace<Groups> before(earlier, option_.volatility);
         const WideBits which = WideBits{} + static_cast<std::int32_t>(dates_.count);
-        return total(earned<Cost>(option_, EarlierByPlace<Groups>(earlier, option_.volatility), u,
-                                  level(which, Wide(dates_.maturity - u), last_), weight));
+        const auto at = [&](const float* const past, const float* const weight,
+                            const Vector& boundary) {
+            const Wide u = maximum(dates_.last_ex_date + dates_.life * load_vector<Wide>(past),
+                                   all<Wide>(1e-10));
+            return total(earned<Cost>(option_, before, u,
+                                      level(which, Wide(dates_.maturity - u), boundary),
+                                      Wide(dates_.life * load_vector<Wide>(weight))));
+        };
+        if constexpr (Groups == 0U) {
+            if (needs_closer_points()) {
+                const auto half = [&](const std::size_t start) {
+                    return at(&closer_points.past[start], &closer_points.weight[start],
+                              part_by_part(last_, [&](const Wide part) {
+                                  return closer_points.between(part, start);
+                              }));
+                };
+                return half(0U) + half(wide);
+            }
+        }
+        return at(last_points.past.data(), last_points.weight.data(), last_);
     }
     // The same without any dividends, with Greeks.
     template <bool Cost>
-    [[nodiscard, gnu::noinline, gnu::flatten]] SpotScalar alone() const {
-        if constexpr (greeks) {
-            FirstPeriodSums sums;
-            const Wide u = dates_.life * load_vector<Wide>(last_points.past.data());
-            const Wide weight = dates_.life * load_vector<Wide>(last_points.weight.data());
+    [[nodiscard, gnu::noinline, gnu::flatten]] DatedSpotScalar alone() const {
+        FirstPeriodSums sums;
+        const Wide volatility = option_.volatility.value;
+        const auto add = [&](const float* const past, const float* const weight,
+                             const auto& boundary) {
+            const Wide u = dates_.life * load_vector<Wide>(past);
             add_earned<Cost>(
-                sums, option_, maximum(u, all<Wide>(1e-10)), last_.value,
-                {last_.others[0], last_.others[1], -option_.volatility.value * gaps_by_date_},
-                weight, Wide{}, Wide{} - 1.0F / dates_.life);
-            return total(sums.finished(option_));
+                sums, option_, maximum(u, all<Wide>(1e-10)), boundary(last_.value),
+                {boundary(last_.others[0]), boundary(last_.others[1]),
+                 -volatility * boundary(gaps_by_date_), -volatility * boundary(moved_gaps_)},
+                dates_.life * load_vector<Wide>(weight), Wide{}, Wide{} - 1.0F / dates_.life);
+        };
+        if (needs_closer_points()) {
+            for (std::size_t start = 0; start < CloserPoints::points; start += wide) {
+                add(&closer_points.past[start], &closer_points.weight[start],
+                    [&](const Wide& x) { return closer_points.between(x, start); });
+            }
         } else {
-            return {};
+            add(last_points.past.data(), last_points.weight.data(),
+                [](const Wide& x) { return x; });
         }
+        return total(sums.finished(option_));
     }
 
     template <class Level>
@@ -626,13 +715,20 @@ class SinglePut {
     }
 
     template <bool Cost, class Level>
-    [[nodiscard, gnu::noinline, gnu::flatten]] SpotScalar first_period(
+    [[nodiscard, gnu::noinline, gnu::flatten]] DatedSpotScalar first_period(
         const Periods<Level>& in, const PointRule& rule) const {
         const WideBits which{};
         const PeriodBoundary<true> boundary = boundary_at(which, 0U, 0U);
         const PeriodTimes<Wide> times = times_at(in.times, which);
         const Placement placed = placement_at(in.placed, which);
-        const FirstPeriod<Cost, Wide> period(option_, boundary, late_, times, placed);
+        FirstPeriodChanges changes;
+        for (std::size_t k = 0; k < correction_terms; ++k) {
+            changes.terms[k] =
+                take(first_terms_by_date_, WideBits{} + static_cast<std::int32_t>(k));
+        }
+        changes.width =
+            take(later_beginning_.width, which) * reciprocal(boundary.beginning.width.value);
+        const FirstPeriod<Cost, Wide> period(option_, boundary, changes, late_, times, placed);
         FirstPeriodSums sums;
         for (std::size_t point = 0; point < rule.vectors * wide; point += wide) {
             period.add(sums, load_vector<Wide>(rule.node.data() + point),
@@ -652,11 +748,15 @@ class SinglePut {
     LatePolynomial<Vector> late_;
     Vector start_gaps_;
     Wide start_by_date_{};
+    LaterBeginning later_beginning_{};
     Vector last_;        // log of the boundary at `last_points`, in units of the spot
     std::size_t first_;  // see first()
     Scalar rise_today_;
-    std::array<Vector, most_dividends> terms_of_;  // see SingleCorrections
+    // See SingleCorrections.
+    std::array<Vector, most_dividends> terms_of_;
     Wide gaps_by_date_;
+    Wide moved_gaps_;
+    Wide first_terms_by_date_;
 };
 
 }  // namespace dp::fast

@@ -35,6 +35,12 @@ train = 400
 validation = 40
 stress = 20
 
+# With a borrow cost, early exercise earns only the interest less this cost. If a dividend takes most
+# of that, exercise pays just for moments, and a network learns it poorly. So both ranges compare
+# `small` with the interest less the borrow cost of a stock that is worth the strike (DEC-069).
+[range]
+less_borrow_cost = true
+
 # The training set has the same strata as the others. Only where a stratum ends together with the
 # promised range, it goes on to the end of the range that the network is trained on.
 

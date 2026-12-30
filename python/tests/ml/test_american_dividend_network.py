@@ -18,9 +18,11 @@ from differentiable_pricing.ml.american_dividend_network import (
     as_seen,
     derivatives,
     first_weights,
+    layers,
     network_terms,
     quotes,
     scales_of,
+    smoothness_penalty,
     weight_count,
 )
 from differentiable_pricing.ml.american_dividend_pricer import (
@@ -41,6 +43,20 @@ def terms_of(weights: Tensor, width: int) -> np.ndarray:
     """What the network of a model file finds for the problems."""
     late, periods = network_terms(weights, width, SEEN)
     return torch.cat((late, periods.flatten(1)), 1).numpy()
+
+
+def later(problems: np.ndarray, years: np.ndarray) -> np.ndarray:
+    """The same problems, if today is later by some years."""
+    moved = problems.copy()
+    moved[:, 3] -= years
+    dates = moved[:, 5 : 5 + PERIODS]
+    dates[...] = np.where(dates > 0.0, dates - years[:, None], 0.0)
+    return moved
+
+
+def first_date(problems: np.ndarray) -> np.ndarray:
+    """The time to the first ex-date, or to expiry."""
+    return np.where(problems[:, 4] > 0.0, problems[:, 5], problems[:, 3])
 
 
 # --- The network ----------------------------------------------------------------------------------
@@ -108,6 +124,21 @@ def test_the_first_weights_leave_the_start_curve_alone(width: int) -> None:
     assert not periods.any()
 
 
+@pytest.mark.parametrize("width", WIDTHS)
+def test_only_terms_that_make_ripples_cost_something(width: int) -> None:
+    penalty = layers(smoothness_penalty(width, 0.1), width)
+    for free in (penalty.late_hidden, penalty.late_hidden_start, penalty.hidden):
+        assert not free.any()
+    assert not penalty.hidden_start.any()
+    for matrix, constants in ((penalty.late_out, penalty.late_out_start), (penalty.out, None)):
+        for degree, row in enumerate(matrix):
+            np.testing.assert_allclose(row, 0.01 * degree**4)
+        if constants is not None:
+            np.testing.assert_array_equal(constants, matrix[:, 0])
+    np.testing.assert_array_equal(penalty.direct_start, penalty.out[:, 0])
+    np.testing.assert_array_equal(penalty.direct, penalty.out[:, :1].expand_as(penalty.direct))
+
+
 def test_a_selection_has_no_empty_periods() -> None:
     dividends = PROBLEMS[:, 4]
     few = SEEN[torch.from_numpy(np.flatnonzero(dividends <= 3))]
@@ -124,8 +155,8 @@ def test_a_selection_has_no_empty_periods() -> None:
 
 def test_what_the_network_sees() -> None:
     inputs = models.pricer().inputs(PROBLEMS, slopes=True)
-    assert inputs.option.shape == (90, 3, 4)
-    assert inputs.periods.shape == (90, 3, PERIODS, 18)
+    assert inputs.option.shape == (90, 4, 4)
+    assert inputs.periods.shape == (90, 4, PERIODS, 18)
     for used, periods, problem in zip(inputs.used, inputs.periods, PROBLEMS, strict=True):
         count = int(problem[4])
         assert not used[count:].any()
@@ -136,23 +167,27 @@ def test_what_the_network_sees() -> None:
             interest = problem[0] * np.diff(problem[5 : 5 + count], prepend=0.0)
             np.testing.assert_array_equal(used[:count], problem[5 + PERIODS :][:count] < interest)
 
-    # The slopes are derivatives of the numbers for the rate and the volatility. The numbers are in
-    # single precision, so a shift cannot be small.
-    for slope, column in ((1, 0), (2, 2)):
-        up, down = PROBLEMS.copy(), PROBLEMS.copy()
-        shift = 2e-3 * PROBLEMS[:, column]
-        up[:, column] += shift
-        down[:, column] -= shift
+    # The slopes are derivatives of the numbers for the rate, the volatility, and today's date. The
+    # numbers are in single precision, so a shift cannot be small.
+    for slope, column in ((1, 0), (2, 2), (3, None)):
+        size = first_date(PROBLEMS) if column is None else PROBLEMS[:, column]
+        shift = 2e-3 * size
+        if column is None:
+            up, down = later(PROBLEMS, shift), later(PROBLEMS, -shift)
+        else:
+            up, down = PROBLEMS.copy(), PROBLEMS.copy()
+            up[:, column] += shift
+            down[:, column] -= shift
         ends = [models.pricer().inputs(each) for each in (up, down)]
         same = np.all([each.used == inputs.used for each in ends], axis=(0, 2))
         assert same.sum() > 80
         by_shift = (ends[0].option - ends[1].option) / (2.0 * shift[:, None])
-        size = 1.0 / PROBLEMS[same, column][:, None]
+        size = size[same, None]
         np.testing.assert_allclose(
-            inputs.option[same, slope] / size, by_shift[same] / size, atol=5e-3
+            inputs.option[same, slope] * size, by_shift[same] * size, atol=5e-3
         )
         by_shift = (ends[0].periods - ends[1].periods) / (2.0 * shift[:, None, None])
-        differences = np.abs(inputs.periods[same, slope] - by_shift[same]) / size[..., None]
+        differences = np.abs(inputs.periods[same, slope] - by_shift[same]) * size[..., None]
         assert np.quantile(differences, 0.99) < 0.02
 
 
@@ -179,6 +214,50 @@ def test_reactions_match_prices_after_a_change() -> None:
     assert (np.quantile(differences, 0.98, axis=0) < 0.02 * moved).all()
 
 
+def test_training_can_wait_where_the_network_exercises() -> None:
+    pricer = models.pricer()
+    terms = terms_of(models.random_weights(48, seed=4), 48)
+
+    def value(spots: np.ndarray, waits: bool) -> np.ndarray:
+        waiting = np.full((90, 1), waits)
+        return pricer.prices(PROBLEMS, spots[:, None], terms, waiting)[..., 0]
+
+    def exercised(spots: np.ndarray) -> np.ndarray:
+        return np.abs(value(spots, False)[:, 0] - (1.0 - spots)) < 1e-12
+
+    # Today's boundary, where exercise pays today at all.
+    low, high = np.full(90, 0.45), np.full(90, 1.1)
+    pays = exercised(low)
+    assert 30 < pays.sum() < 90
+    for _ in range(40):
+        middle = 0.5 * (low + high)
+        lower = exercised(middle)
+        low, high = np.where(lower, middle, low), np.where(lower, high, middle)
+    below, above = low * (1.0 - 2e-6), high * (1.0 + 2e-6)
+
+    # There, the delta jumps, but not if the put waits. The price never jumps.
+    jump, waited = (value(above, each) - value(below, each) for each in (False, True))
+    assert np.median(np.abs(jump[pays, 1])) > 1e-3
+    assert np.quantile(np.abs(waited[pays, 1]), 0.9) < 1e-3
+    for each in (jump, waited):
+        assert np.quantile(np.abs(each[pays, 0]), 0.9) < 1e-5
+
+    # A little further away, rounding errors no longer decide who exercises.
+    below, above = low * (1.0 - 1e-4), high * (1.0 + 1e-4)
+    assert exercised(below)[pays].all()
+    held = ~exercised(above)
+    assert held.sum() > 80
+    np.testing.assert_array_equal(value(above, True)[held], value(above, False)[held])
+
+    # The price of a put that waits still depends on the terms.
+    waiting = np.stack((np.zeros(90, bool), np.ones(90, bool)), 1)
+    spots = np.repeat(below[:, None], 2, axis=1)
+    values, reactions = pricer.reactions(PROBLEMS, spots, terms, 0.01, waiting)
+    np.testing.assert_array_equal(values, pricer.prices(PROBLEMS, spots, terms, waiting))
+    assert not reactions[pays, :, 0].any()
+    assert reactions[pays, 0, 1].any(1).all()
+
+
 def test_quotes_and_prices_agree() -> None:
     pricer = models.pricer()
     weights = as_stored(models.random_weights(32, seed=6))
@@ -187,21 +266,28 @@ def test_quotes_and_prices_agree() -> None:
     prices = pricer.prices(PROBLEMS, SPOTS[:, None], terms_of(weights, 32))
     np.testing.assert_allclose(found[:, :2], prices[..., 0], atol=2e-7)
 
-    # Vega and rho, against shifted inputs: the network is evaluated again for each.
+    # Vega, rho, and theta against shifted inputs: the network is evaluated again for each.
     def price(problems: np.ndarray) -> np.ndarray:
         late, periods = network_terms(weights, 32, as_seen(pricer.inputs(problems)))
         terms = torch.cat((late, periods.flatten(1)), 1).numpy()
         return pricer.prices(problems, SPOTS[:, None], terms)[:, 0, 0]
+
+    def agree(
+        greek: str, up: np.ndarray, down: np.ndarray, shift: np.ndarray, limit: float
+    ) -> None:
+        by_shift = (price(up) - price(down)) / (2.0 * shift)
+        differences = np.abs(found[:, GREEKS.index(greek)] - by_shift)
+        assert np.median(differences) < limit
+        assert np.quantile(differences, 0.9) < 10.0 * limit
 
     for column, greek, limit in ((2, "vega", 2e-4), (0, "rho", 1e-3)):
         shift = 0.01 * PROBLEMS[:, column]
         up, down = PROBLEMS.copy(), PROBLEMS.copy()
         up[:, column] += shift
         down[:, column] -= shift
-        by_shift = (price(up) - price(down)) / (2.0 * shift)
-        differences = np.abs(found[:, GREEKS.index(greek)] - by_shift)
-        assert np.median(differences) < limit
-        assert np.quantile(differences, 0.9) < 10.0 * limit
+        agree(greek, up, down, shift, limit)
+    shift = 0.01 * first_date(PROBLEMS)
+    agree("theta", later(PROBLEMS, shift), later(PROBLEMS, -shift), shift, 2e-5)
 
 
 def test_wrong_requests_are_refused() -> None:
@@ -275,7 +361,7 @@ def test_a_model_needs_all_notes_and_a_result_for_each_put(tmp_path: Path) -> No
 
     def write(notes: dict[str, str], puts: int = 2) -> None:
         put = {"problems": PROBLEMS[:2], "spots": SPOTS[:2], "results": np.zeros((puts, 6))}
-        limits = {"promised": [1.0] * 18, "trained": [1.0] * 18}
+        limits = {"promised": [1.0] * 19, "trained": [1.0] * 19}
         design = {"form": FORM, "widths": (32,), "weights": weights}
         write_model(tmp_path, notes=notes, **design, **put, **limits)
 

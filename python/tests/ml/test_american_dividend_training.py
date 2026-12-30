@@ -18,9 +18,11 @@ from differentiable_pricing.ml.american_dividend_network import (
     Scales,
     as_seen,
     first_weights,
+    layers,
     scales_of,
 )
 from differentiable_pricing.ml.american_dividend_training import (
+    ROUNDING,
     CorrectionShare,
     Examples,
     Goal,
@@ -41,6 +43,8 @@ SETTINGS = Settings(
     most_damping_trials=8,
     bend_step=0.1,
     most_bend=1.5,
+    patience=1000,
+    least_progress=0.01,
 )
 WIDTH = 32
 
@@ -106,18 +110,57 @@ def test_large_errors_count_less() -> None:
 # --- One share ------------------------------------------------------------------------------------
 
 
+def test_puts_next_to_the_boundary(examples: Examples, scales: Scales) -> None:
+    """A boundary that is far too high still teaches the network something."""
+    share = make_share(scales)(GOAL, SETTINGS, examples, examples[:20], shared_zeros(2, 1, 1), 0)
+    weights = some_weights(5)
+    layers(weights, WIDTH).direct_start[0] = 1.0
+    share.prepare(weights.numpy())
+    priced = share.pricer.prices(
+        share.examples.problems, share.examples.spots, share._terms(weights.numpy())
+    )
+    reactions = np.abs(share._reactions).max(3)
+    early = share.examples.held & (priced[:, 1] == -1.0)
+    assert early.sum() > 30
+    assert (reactions.max(1)[early] > 0.0).mean() > 0.9
+    # The model that a file holds may exercise them.
+    values = share.validation_values(weights.numpy())
+    assert ((values[:, 1] == -1.0) & share.validation.held).any()
+
+
+def share_with(
+    kind: str, examples: Examples, scales: Scales
+) -> tuple[Share, Callable[[int], torch.Tensor]]:
+    """The share of a worker with all problems, and random weights for a seed."""
+    weights = some_weights if kind == "corrections" else some_plain_weights
+    count = len(weights(1))
+    common = (GOAL, SETTINGS, examples, examples[:20], shared_zeros(2, count, count), 0)
+    if kind == "corrections":
+        return make_share(scales)(*common), weights
+    return plain.PlainShare(models.pricer(), PLAIN, plain_scales(examples), *common), weights
+
+
+@pytest.mark.parametrize("kind", ["corrections", "plain"])
+def test_only_the_price_counts_if_the_label_exercises(
+    kind: str, examples: Examples, scales: Scales
+) -> None:
+    spots = examples.spots
+    exercised = Examples(examples.problems, spots, 1.0 - spots, np.full(spots.shape, -1.0))
+    share, weights_of = share_with(kind, exercised, scales)
+    errors = share.prepare(weights_of(5).numpy())
+    assert not errors[:, 1].any()
+    price, delta = np.split(share.derivatives(np.arange(len(errors))), 2, axis=1)
+    held = errors[:, 0] > 0.0
+    assert price.any(2)[held].mean() > 0.9
+    assert not price.any(2)[~held].any()
+    assert not delta.any()
+
+
 @pytest.fixture(scope="module", params=["corrections", "plain"])
 def kind(
     request: pytest.FixtureRequest, examples: Examples, scales: Scales
 ) -> tuple[Share, Callable[[int], torch.Tensor]]:
-    """The share of a worker with all problems, and random weights for a seed."""
-    corrects = request.param == "corrections"
-    weights = some_weights if corrects else some_plain_weights
-    count = len(weights(1))
-    common = (GOAL, SETTINGS, examples, examples[:20], shared_zeros(2, count, count), 0)
-    if corrects:
-        return make_share(scales)(*common), weights
-    return plain.PlainShare(models.pricer(), PLAIN, plain_scales(examples), *common), weights
+    return share_with(request.param, examples, scales)
 
 
 @pytest.fixture
@@ -277,7 +320,7 @@ def test_training_copies_a_network(examples: Examples, scales: Scales) -> None:
     history = saved[-1].history
     assert [line["step"] for line in history] == list(range(1, 7))
     for line, following in itertools.pairwise(history):
-        assert line["after"] <= line["loss"]
+        assert line["after"] <= line["loss"] * (1.0 + ROUNDING)
         assert following["loss"] == pytest.approx(line["after"], rel=1e-9)
         assert following["seconds"] >= line["seconds"]
     errors = [line["validation_price_rmse"] for line in history]
@@ -294,6 +337,112 @@ def test_training_copies_a_network(examples: Examples, scales: Scales) -> None:
     for line, expected in zip(saved[-1].history, history, strict=True):
         assert line["loss"] == pytest.approx(expected["loss"], rel=1e-6)
     assert again.state.seconds >= saved[3].seconds
+
+
+def one_problem(share: type[Share], penalty: float = 0.0, **settings: Any) -> Trainer:
+    one = Examples(*(np.ones((1, 1)) for _ in range(4)))
+    first = torch.ones(1, dtype=torch.float64)
+    return Trainer(
+        *(first, share, GOAL, replace(SETTINGS, **settings), one, one),
+        cores=1,
+        penalty=torch.full((1,), penalty, dtype=torch.float64),
+    )
+
+
+class Wall(Share):
+    """One error that falls with the only weight, but jumps if a step is too long."""
+
+    def errors(self, weights: np.ndarray) -> np.ndarray:
+        error = weights[0] if weights[0] > 0.9 else 2.0 + weights[0]
+        return np.array([[[error], [0.0]]])
+
+    prepare = validation_values = errors
+
+    def derivatives(self, rows: np.ndarray) -> np.ndarray:
+        return np.array([[[1.0], [0.0]]])
+
+    def pull(self, numbers: np.ndarray) -> np.ndarray:
+        return numbers[0, 0]
+
+
+def test_a_step_that_is_too_long_becomes_shorter() -> None:
+    """Behind the jump, less damping gives a smaller loss, too, but never one that helps."""
+    trainer = one_problem(Wall, first_damping=0.01)
+    weights = [1.0]
+    for _ in range(5):
+        line = trainer.step()
+        assert line["after"] < line["loss"]
+        weights.append(float(trainer.state.weights[0]))
+    trainer.close()
+    assert all(0.9 < new < old for old, new in itertools.pairwise(weights))
+
+
+class Rough(Share):
+    """The weight hardly matters for the loss, which seems to rise a little with every look."""
+
+    looks = 0
+
+    def errors(self, weights: np.ndarray) -> np.ndarray:
+        self.looks += 1
+        return np.array([[[1.0 + 1e-7 * self.looks], [1e-4 * weights[0]]]])
+
+    prepare = validation_values = errors
+
+    def derivatives(self, rows: np.ndarray) -> np.ndarray:
+        return np.array([[[0.0], [1e-4]]])
+
+    def pull(self, numbers: np.ndarray) -> np.ndarray:
+        return 1e-4 * numbers[0, 1]
+
+
+def test_rounding_does_not_stop_the_training() -> None:
+    trainer = one_problem(Rough)
+    for _ in range(3):
+        line = trainer.step()
+        assert line["loss"] < line["after"] < line["loss"] * (1.0 + ROUNDING)
+    trainer.close()
+    assert abs(float(trainer.state.weights[0])) < 1e-3
+    assert trainer.state.damping < SETTINGS.first_damping
+
+
+class Line(Share):
+    """One error that is a straight line in the only weight. It would like the weight to be 1.1."""
+
+    def errors(self, weights: np.ndarray) -> np.ndarray:
+        return np.array([[[weights[0] - 1.1], [0.0]]])
+
+    prepare = validation_values = errors
+
+    def derivatives(self, rows: np.ndarray) -> np.ndarray:
+        return np.array([[[1.0], [0.0]]])
+
+    def pull(self, numbers: np.ndarray) -> np.ndarray:
+        return numbers[0, 0]
+
+
+def test_the_penalty_counts_in_every_part_of_a_step() -> None:
+    trainer = one_problem(Line, penalty=0.25, first_damping=1e-9)
+    before = trainer.loss(trainer.state.weights)
+    assert before == pytest.approx(0.1**2 / 2.0 + 0.25, rel=1e-4)
+    line = trainer.step()
+    trainer.close()
+    # (w - 1.1)^2 / 2 + w^2 / 4 is smallest at two thirds of 1.1. One step is enough.
+    assert float(trainer.state.weights[0]) == pytest.approx(2.2 / 3.0, rel=1e-3)
+    assert line["loss"] == before
+    assert line["after"] == pytest.approx(1.1**2 / 6.0, rel=1e-3)
+
+
+def test_training_ends_when_the_loss_hardly_falls_any_more() -> None:
+    trainer = one_problem(Line, penalty=0.25, seconds=60.0, patience=3)
+    trainer.run(lambda line: None, lambda state: None)
+    losses = [line["after"] for line in trainer.state.history]
+    assert 3 < len(losses) < 10
+    assert losses[-1] > 0.99 * losses[-4]
+    assert all(after < 0.99 * before for before, after in zip(losses, losses[3:-1], strict=False))
+    # It does not go on after a restart.
+    trainer.run(lambda line: None, lambda state: None)
+    assert trainer.state.step == len(losses)
+    trainer.close()
 
 
 def test_the_time_of_all_parts_counts(examples: Examples, scales: Scales) -> None:

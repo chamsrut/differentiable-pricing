@@ -11,8 +11,12 @@ namespace dp::fast {
 
 // Without Greeks, a number is a plain one. With them, it carries its derivatives in the rate and
 // the volatility, in this order, and in ln(spot) if it depends on the spot. Many numbers depend on
-// the rate alone. Theta follows from the other Greeks.
+// the rate alone.
+//
+// Most of theta follows from the other Greeks. The rest comes from how the boundary changes from
+// day to day. Only the first period has such changes. A dated number has them, too, per year.
 inline constexpr int greek_inputs = 2;
+inline constexpr std::size_t date_input = 2;
 
 template <bool greeks, class V>
 using RateNumber = std::conditional_t<greeks, Jet<V, 0, 1>, V>;
@@ -20,6 +24,16 @@ template <bool greeks, class V>
 using Number = std::conditional_t<greeks, Jet<V, 0, greek_inputs>, V>;
 template <bool greeks, class V>
 using SpotNumber = std::conditional_t<greeks, Jet<V, 2, greek_inputs>, V>;
+template <bool greeks, class V>
+using DatedNumber = std::conditional_t<greeks, Jet<V, 0, greek_inputs + 1>, V>;
+template <bool greeks, class V>
+using DatedSpotNumber = std::conditional_t<greeks, Jet<V, 2, greek_inputs + 1>, V>;
+
+// A dated number without its change from day to day.
+[[nodiscard]] inline float undated(const float x) { return x; }
+[[nodiscard]] inline SpotNumber<true, float> undated(const DatedSpotNumber<true, float>& x) {
+    return {x.value, x.spot, {x.others[0], x.others[1]}};
+}
 
 // A number without its derivative in the volatility, which has to be zero.
 [[nodiscard]] inline Wide of_rate(const Wide x) { return x; }

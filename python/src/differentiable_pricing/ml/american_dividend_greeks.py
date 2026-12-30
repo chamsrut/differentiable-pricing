@@ -1,15 +1,20 @@
 """Greeks from shifted inputs, as a check of the exact ones for cash dividends (task 10C).
 
-A slope comes from 32 prices in a window around the put, through which a polynomial of fifth degree
+A slope comes from 33 prices in a window around the put, through which a polynomial of sixth degree
 is fitted. That averages out rounding errors, which matter because the prices are rounded to seven
 or eight digits. What the fit leaves over tells how sure the slope is. A kink nearby spoils the fit
 in a wide window, so there are three windows, and the one with the surest slope counts.
+
+Next to today's boundary and to other switches of the pricer, no window may give a sure slope. There
+is a second check for these puts: what a price gains over a window has to be the integral of the
+exact Greek. That also holds across a kink.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Final
+from dataclasses import dataclass
+from typing import Any, Final
 
 import numpy as np
 
@@ -17,10 +22,14 @@ from .american_dividend_pricer import PERIODS
 
 GREEKS: Final = ("delta", "gamma", "vega", "theta", "rho")
 WINDOWS: Final = 0.25 ** np.arange(3)
-STEPS: Final = np.arange(1, 17) / 16.0
-# The even powers cancel in the difference between a step up and a step down.
-POWERS: Final = STEPS[:, None] ** (1, 3, 5)
+STEPS: Final = np.arange(17) / 16.0  # through a window. The first one is the put itself.
+SIDES: Final = np.array([-1.0, 1.0])
+THROUGH: Final = np.concatenate((-STEPS[:0:-1], STEPS))  # both sides of the put
+POWERS: Final = THROUGH[:, None] ** np.arange(7)
 FIT: Final = np.linalg.pinv(POWERS)
+# A straight line through every second step.
+LINE: Final = STEPS[::2, None] ** (0, 1)
+LINE_FIT: Final = np.linalg.pinv(LINE)
 
 # Puts and one spot for each of them, to the price and the five Greeks, per unit and per year.
 Quotes = Callable[[np.ndarray, np.ndarray], np.ndarray]
@@ -33,34 +42,71 @@ def as_judged(quotes: np.ndarray, spots: np.ndarray) -> np.ndarray:
     return quotes * np.stack(units, 1)
 
 
-def slopes(values: np.ndarray, widths: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """The slope of a function for each put, and its standard error.
+def is_held(prices: np.ndarray, spots: np.ndarray) -> np.ndarray:
+    """Whether puts with a strike of one are worth more than exercising them."""
+    return prices > 1.0 - spots + 1e-12
 
-    ``values`` has the shape (puts, 2, windows, steps): below and above, for every window and step.
-    ``widths`` says how far the largest window reaches.
-    """
-    changes = 0.5 * (values[:, 1] - values[:, 0])
+
+# Both functions take numbers with the shape (puts, 2, windows, steps): below and above each put,
+# for every window and step. ``widths`` says how far the largest window of each put reaches.
+
+
+def slopes(values: np.ndarray, widths: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The slope of a function for each put, and its standard error."""
+    through = np.concatenate((values[:, 0, :, :0:-1], values[:, 1]), -1)
+    changes = through - values[:, 1, :, :1]
     terms = changes @ FIT.T
     left_over = changes - terms @ POWERS.T
-    noise = np.sqrt(np.sum(left_over**2, -1) / (len(STEPS) - len(FIT)))
+    noise = np.sqrt(np.sum(left_over**2, -1) / (len(THROUGH) - len(FIT)))
     reach = np.outer(widths, WINDOWS)
-    errors = noise * np.linalg.norm(FIT[0]) / reach
+    errors = noise * np.linalg.norm(FIT[1]) / reach
     puts, best = np.arange(len(values)), errors.argmin(1)
-    return (terms[..., 0] / reach)[puts, best], errors[puts, best]
+    return (terms[..., 1] / reach)[puts, best], errors[puts, best]
 
 
-def from_shifts(
-    quotes: Quotes, problems: np.ndarray, spots: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """The five Greeks of each put, as they are judged, and their standard errors."""
+def mismatches(
+    values: np.ndarray, greek: np.ndarray, held: np.ndarray, widths: np.ndarray
+) -> np.ndarray:
+    """How far a Greek is from the slope of its function, on average over a window.
+
+    If the Greek is right, the function less the integral of the Greek is the same everywhere. The
+    result is the slope of that difference in the window where it is surest, without its sign, and
+    on average over both sides. A side where the put is not ``held`` everywhere does not count,
+    because an exercised put tells nothing about the Greeks of the others.
+    """
+    ends = greek[..., ::2]
+    simpson = (ends[..., :-1] + 4.0 * greek[..., 1::2] + ends[..., 1:]) * STEPS[1] / 3.0
+    integral = np.concatenate((np.zeros_like(ends[..., :1]), np.cumsum(simpson, -1)), -1)
+    reach = widths[:, None, None] * SIDES[:, None] * WINDOWS
+    rest = (values[..., ::2] - values[..., :1]) / reach[..., None] - integral
+    terms = rest @ LINE_FIT.T
+    doubts = np.linalg.norm(rest - terms @ LINE.T, axis=-1)
+    doubts[~held.all(-1)] = np.inf
+    best = doubts.argmin(-1)[..., None]
+    apart = np.abs(np.take_along_axis(terms[..., 1], best, -1)[..., 0])
+    counts = np.isfinite(doubts).any(-1)
+    with np.errstate(invalid="ignore"):
+        return np.where(counts, apart, 0.0).sum(1) / counts.sum(1)
+
+
+@dataclass(frozen=True)
+class Shifted:
+    """What shifted inputs say about the five Greeks of some puts, as these are judged."""
+
+    slopes: np.ndarray  # (puts, 5)
+    errors: np.ndarray  # the standard errors of the slopes
+    mismatches: np.ndarray  # of the exact Greeks
+
+
+def from_shifts(quotes: Quotes, problems: np.ndarray, spots: np.ndarray) -> Shifted:
     rate, _, volatility, maturity, dividends = problems[:, :5].T
     first_date = np.where(dividends > 0, problems[:, 5], maturity)
-    shifts = np.array([-1.0, 1.0])[:, None, None] * np.outer(WINDOWS, STEPS)
+    shifts = SIDES[:, None, None] * np.outer(WINDOWS, STEPS)
     many = np.repeat(problems, shifts.size, axis=0)
     has_dividend = np.arange(PERIODS) < many[:, 4:5]
 
-    def moved(name: str, widths: np.ndarray) -> np.ndarray:
-        """Prices, in units of the spot, and deltas, with one input lower or higher."""
+    def moved(name: str, widths: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The spots, price and Greeks, and who holds the put, with one input lower or higher."""
         by = np.outer(widths, shifts).ravel()
         changed, at = many.copy(), np.repeat(spots, shifts.size)
         if name == "spot":
@@ -70,18 +116,28 @@ def from_shifts(
             changed[:, 5 : 5 + PERIODS] -= by[:, None] * has_dividend
         else:
             changed[:, {"rate": 0, "volatility": 2}[name]] += by
-        price, delta = quotes(changed, at)[:, :2].T.reshape(2, len(spots), *shifts.shape)
-        return np.stack((price / spots[:, None, None, None], delta))
+        shape = (-1, len(spots), *shifts.shape)
+        results = quotes(changed, at).T.reshape(shape)
+        at = at.reshape(shape[1:])
+        return at, results, is_held(results[0], at)
 
+    found = []
+
+    def compare(function: np.ndarray, greek: np.ndarray, held: np.ndarray, widths: Any) -> None:
+        found.append((*slopes(function, widths), mismatches(function, greek, held, widths)))
+
+    here = spots[:, None, None, None]
     width = np.minimum(0.04, 0.2 * volatility * np.sqrt(maturity))
-    by_spot = moved("spot", width)
+    at, (price, delta, gamma, *_), held = moved("spot", width)
+    compare(price / here, at * delta / here, held, width)
     # Gamma comes from the change of delta, because the prices are rounded.
-    found = [slopes(by_spot[0], width), slopes(0.01 * by_spot[1], width)]
-    for name, widths, per in (
-        ("volatility", 0.08 * volatility, 1.0),
-        ("date", 0.2 * first_date, 1.0 / 365.0),
-        ("rate", 0.08 * rate, 0.01),
+    compare(0.01 * delta, 0.01 * at * gamma, held, width)
+    for name, widths, greek, unit in (
+        ("volatility", 0.08 * volatility, 3, 1.0),
+        ("date", 0.2 * first_date, 4, 1.0 / 365.0),
+        ("rate", 0.08 * rate, 5, 0.01),
     ):
-        found.append(slopes(moved(name, widths)[0] * per, widths))
-    values, errors = zip(*found, strict=True)
-    return np.stack(values, 1), np.stack(errors, 1)
+        _, results, held = moved(name, widths)
+        judged = results * unit / here
+        compare(judged[0], judged[greek], held, widths)
+    return Shifted(*(np.stack(each, 1) for each in zip(*found, strict=True)))

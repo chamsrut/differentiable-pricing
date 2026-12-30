@@ -12,8 +12,10 @@ NETWORKS = ROOT / "configs/american_dividend_network_v1.toml"
 # In the order of the C++ structs in cpp/fast/apps/dividend_sampling.hpp.
 RANGE = (
     *("volatility", "maturity", "deviation", "rate", "borrow_cost", "dividends", "dividend"),
-    *("all_dividends", "zero_spot", "small", "large", "spot"),
+    *("all_dividends", "zero_spot", "small", "large", "spot", "less_borrow_cost"),
 )
+# Gates 1 and 2 passed before this setting existed.
+DEFAULTS = {"less_borrow_cost": False}
 STRATUM = (
     *("weight", "rate", "no_borrow_cost", "borrow_cost", "volatility", "maturity", "paid"),
     *("dates_vary", "amounts_vary", "size", "dividend", "intervals"),
@@ -25,6 +27,11 @@ def load(path: Path = CONFIG) -> dict:
     return tomllib.loads(path.read_text(encoding="utf-8"))
 
 
+def ranges(problems: dict, dataset: dict) -> dict:
+    """The promised and the trained range, with what the dataset changes in both."""
+    return {name: {**limits, **dataset["range"]} for name, limits in problems["range"].items()}
+
+
 def load_networks(path: Path = NETWORKS) -> dict:
     """The settings for the networks, with their digest, and with those of their dataset."""
     config = load(path)
@@ -32,6 +39,7 @@ def load_networks(path: Path = NETWORKS) -> dict:
     for name in ("problems", "dataset_config"):
         config[f"{name}_settings"] = load(ROOT / config[name])
         config[f"{name}_sha256"] = digest((ROOT / config[name]).read_bytes())
+    config["ranges"] = ranges(config["problems_settings"], config["dataset_config_settings"])
     return config
 
 
@@ -40,6 +48,8 @@ def values(name: str, value: object) -> list[object]:
         return [SIZES[str(value)]]
     if name == "intervals":
         return [len(value), *value]  # type: ignore[arg-type, misc]
+    if isinstance(value, bool):
+        return [int(value)]
     return list(value) if isinstance(value, list) else [value]
 
 
@@ -47,7 +57,8 @@ def flat(table: dict, names: tuple[str, ...]) -> list[object]:
     """The numbers of a table, in the order that C++ expects."""
     if unknown := set(table) - {*names, "name"}:
         raise ValueError(f"unknown settings: {', '.join(sorted(unknown))}")
-    return [number for name in names for number in values(name, table[name])]
+    settings = {**DEFAULTS, **table}
+    return [number for name in names for number in values(name, settings[name])]
 
 
 def request(limits: dict, strata: list[dict], settings: Iterable[tuple[object, ...]]) -> bytes:

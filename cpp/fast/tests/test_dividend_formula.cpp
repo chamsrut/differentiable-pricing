@@ -491,7 +491,7 @@ void prices_do_not_jump_where_the_pricer_switches() {
     }
     expect_true(jumps.count() > 9000U, "enough switches");
     expect_near(jumps.rmse(), 0.0, 2e-8, "jumps, RMSE");
-    expect_near(jumps.largest(), 0.0, 5e-7, "largest jump");
+    expect_near(jumps.largest(), 0.0, 1e-6, "largest jump");  // what gate 6 allows
 }
 
 // At today's boundary, a put is worth what exercise pays, whatever the weights are. From some
@@ -548,6 +548,13 @@ template <class Function>
     });
 }
 
+void move_date(DividendProblem& problem, const double years) {
+    problem.maturity -= years;
+    for (CashDividend& dividend : problem.dividends) {
+        dividend.ex_time -= years;
+    }
+}
+
 // How the Greeks are judged: in units of the spot, gamma for a change of 1%, theta for a day, and
 // rho for a percentage point.
 constexpr std::array<const char*, 5> greek_names{"delta", "gamma", "vega", "theta", "rho"};
@@ -556,14 +563,12 @@ constexpr std::array<const char*, 5> greek_names{"delta", "gamma", "vega", "thet
             0.01 * all.rho / spot};
 }
 
-// The Greeks away from today's boundary. Near it, a shift may cross it, and theta leaves a small
-// part out.
+// The Greeks away from today's boundary. Near it, a shift may cross it.
 void greeks_match_shifted_inputs() {
     const DividendRequest request = random_problems(1'000'000);  // no corners
     const Weights weights(random_weights<32>(0.02, 1));
-    // About a tenth of what the pricer itself may be off. Theta assumes that the boundary stays
-    // where it is from one day to the next. Made-up weights move it, so theta may be off by more.
-    constexpr std::array<double, 5> allowed{1e-5, 3e-5, 2e-5, 1e-6, 1e-6};
+    // About a tenth of what the pricer itself may be off.
+    constexpr std::array<double, 5> allowed{1e-5, 3e-5, 2e-5, 1e-7, 1e-6};
     int puts = 0;
     std::array<Errors, 5> errors;
     for (std::uint64_t row = 1; row <= 3000; ++row) {
@@ -577,15 +582,21 @@ void greeks_match_shifted_inputs() {
              static_cast<double>(put.boundary_today().value) > -(0.25 * deviation + 2.2 * move))) {
             continue;
         }
+        const AllGreeks all = put.quote();
+        if (all.gamma == 0.0) {
+            continue;  // Exercise pays more than what the formula finds for waiting.
+        }
         ++puts;
-        const auto by_spot = [&](const double h) {
-            return price(weights, problem, spot * std::exp(h)) / spot;
+        // Without the choice to exercise today, because made-up weights can make it pay anywhere.
+        const auto value = [&](const DividendProblem& p, const double at) {
+            return priced<false>(weights, p, at).held().value * at / spot;
         };
+        const auto by_spot = [&](const double h) { return value(problem, spot * std::exp(h)); };
         const auto by = [&](const double shift, const auto& change) {
             return slope(shift, [&](const double h) {
                 DividendProblem shifted = problem;
                 change(shifted, h);
-                return price(weights, shifted, spot) / spot;
+                return value(shifted, spot);
             });
         };
         const Estimate delta = slope(move, by_spot);
@@ -597,15 +608,9 @@ void greeks_match_shifted_inputs() {
             delta, gamma,
             by(0.04 * problem.volatility,
                [](DividendProblem& p, const double h) { p.volatility += h; }),
-            by(0.1 * first_date(problem),
-               [](DividendProblem& p, const double h) {
-                   p.maturity -= h;
-                   for (CashDividend& dividend : p.dividends) {
-                       dividend.ex_time -= h;
-                   }
-               }),
+            by(0.1 * first_date(problem), move_date),
             by(0.04 * problem.rate, [](DividendProblem& p, const double h) { p.rate += h; })};
-        const std::array<double, 5> exact = in_units(put.quote(), spot);
+        const std::array<double, 5> exact = in_units(all, spot);
         constexpr std::array<double, 5> units{1.0, 0.01, 1.0, 1.0 / 365.0, 0.01};
         for (std::size_t k = 0; k < units.size(); ++k) {
             if (units[k] * shifted[k].doubt < allowed[k]) {
@@ -625,6 +630,90 @@ void greeks_match_shifted_inputs() {
     }
 }
 
+// Close to today's boundary, the integrals are hard, because their functions are steep there. If
+// the points were too few, delta would have ripples, and gamma would not be its slope any more.
+void gamma_is_the_slope_of_delta_up_to_the_boundary() {
+    const DividendRequest request = random_problems(1'000'000);  // no corners
+    const Weights weights(random_weights<32>(0.02, 3));
+    for (const bool with_dividends : {true, false}) {
+        Errors errors;
+        for (std::uint64_t row = 0; row < 1500; ++row) {
+            auto [problem, spots, stratum] = sample_row(request, row);
+            if (!with_dividends) {
+                problem.dividends.clear();
+            }
+            const SinglePut<false> somewhere = priced<false>(weights, problem, spots[0]);
+            if (!somewhere.exercise_pays()) {
+                continue;
+            }
+            const double boundary =
+                spots[0] * std::exp(static_cast<double>(somewhere.boundary_today()));
+            const double deviation = problem.volatility * std::sqrt(first_date(problem));
+            for (const double distance : {0.02, 0.04, 0.1}) {
+                const double step = 0.1 * distance;
+                std::array<AllGreeks, 5> around{};
+                bool held = true;
+                for (std::size_t k = 0; k < around.size(); ++k) {
+                    const double place = distance + step * (static_cast<double>(k) - 2.0);
+                    const double spot = boundary * std::exp(place * deviation);
+                    around[k] = priced<true>(weights, problem, spot).quote();
+                    held = held && around[k].gamma != 0.0;
+                }
+                if (!held) {
+                    continue;  // Exercise pays more than what the formula finds for waiting.
+                }
+                const double expected = (8.0 * (around[3].delta - around[1].delta) -
+                                         (around[4].delta - around[0].delta)) /
+                                        (12.0 * step * deviation);
+                const double spot = boundary * std::exp(distance * deviation);
+                errors.add(0.01 * (spot * around[2].gamma - expected));
+            }
+        }
+        const std::string name = with_dividends ? "gamma" : "gamma without dividends";
+        expect_true(errors.count() > 1200U, name + ": enough puts");
+        expect_near(errors.most_of(0.9), 0.0, 1.5e-4, name);
+        expect_near(errors.most_of(0.99), 0.0, 1e-3, name + ", nearly all puts");
+    }
+}
+
+// Training moves the boundary past some spots. A price and delta that jump there would mislead it.
+void a_waiting_put_does_not_notice_the_boundary() {
+    const DividendRequest request = random_problems(4);
+    const Weights weights(random_weights<32>(0.02, 3));
+    int tested = 0;
+    for (std::uint64_t row = 0; row < 1500; ++row) {
+        const auto [problem, spots, stratum] = sample_row(request, row);
+        const SinglePut<false> somewhere = priced<false>(weights, problem, spots[0]);
+        if (!somewhere.exercise_pays()) {
+            continue;
+        }
+        const double boundary =
+            spots[0] * std::exp(static_cast<double>(somewhere.boundary_today()));
+        if (boundary < 0.3) {
+            continue;  // No spot is that low, and rounding errors are large there.
+        }
+        ++tested;
+        const std::string name = "row " + std::to_string(row);
+        const double low = boundary * (1.0 - 1e-5);
+        const double high = boundary * (1.0 + 1e-5);
+        const SinglePut<true> below = priced<true>(weights, problem, low);
+        const SinglePut<true> above = priced<true>(weights, problem, high);
+        expect_true(below.exercised() && !above.exercised(), name);
+        expect_near(below.quote().price, 1.0 - low, 1e-14, name + ": it pays to exercise");
+        const AllGreeks first = below.quote_of_waiting();
+        const AllGreeks second = above.quote_of_waiting();
+        // At the boundary, a put is worth what exercise pays.
+        const double there = first.price + first.delta * (boundary - low);
+        expect_near(there / boundary, (1.0 - boundary) / boundary, 1e-6,
+                    name + ", at the boundary");
+        expect_near((first.price + first.delta * (high - low)) / high, second.price / high, 5e-7,
+                    name + ", price");
+        const double gamma = std::max(std::abs(first.gamma), std::abs(second.gamma));
+        expect_near(first.delta, second.delta, 1e-4 + gamma * (high - low), name + ", delta");
+    }
+    expect_true(tested > 500, "enough puts that may be exercised");
+}
+
 // Near today's boundary, a price is what `held` returns, less a share of what `held` gets wrong at
 // the boundary. This is the same in double precision, for a put that is worth holding.
 struct PlainPrice {
@@ -634,26 +723,21 @@ struct PlainPrice {
         // A little above the boundary, because the put is exercised below it.
         const double boundary = spot * std::exp(1e-7 - distance);
         const double held_there = priced<false>(weights, problem, boundary).held().value;
-        error = (boundary * held_there - (1.0 - boundary)) / spot;
-        value = put.held().value - correction(problem.maturity);
-    }
-    // With the error and the boundary as they are.
-    [[nodiscard]] double correction(const double maturity) const {
-        const double h = distance / (0.25 * problem.volatility * std::sqrt(maturity));
-        return error * std::pow(1.0 - h, 3) * (1.0 + 3.0 * h + 6.0 * h * h);
+        const double error = (boundary * held_there - (1.0 - boundary)) / spot;
+        const double h = distance / (0.25 * problem.volatility * std::sqrt(problem.maturity));
+        value = put.held().value - error * std::pow(1.0 - h, 3) * (1.0 + 3.0 * h + 6.0 * h * h);
     }
 
     DividendProblem problem;
     SinglePut<false> put;
     double distance;  // from the boundary, in ln(spot)
-    double error;     // there, in units of the spot
     double value;     // in units of the spot
 };
 
 void greeks_match_where_the_known_error_fades() {
     const DividendRequest request = random_problems(1'000'000);  // no corners
     // Rounding errors of the prices matter more here, because the shifts are smaller.
-    constexpr std::array<double, 5> allowed{1e-4, 4e-4, 4e-4, 1e-9, 2e-5};
+    constexpr std::array<double, 5> allowed{1e-4, 4e-4, 4e-4, 5e-7, 2e-5};
     for (const double size : {0.0, 0.02}) {
         const Weights weights(random_weights<32>(size, 3));
         std::array<Errors, 5> errors;
@@ -692,18 +776,13 @@ void greeks_match_where_the_known_error_fades() {
             });
             const Estimate vega = by(0.01 * problem.volatility,
                                      [](DividendProblem& p, const double h) { p.volatility += h; });
+            const Estimate theta = by(0.01 * first_date(problem), move_date);
             const Estimate rho =
                 by(0.01 * problem.rate, [](DividendProblem& p, const double h) { p.rate += h; });
             const std::array<double, 5> uncorrected = in_units(
                 quote_of<true>(terms_of(problem), spot, problem.volatility, put.held()), spot);
-            const double day = 1.0 / 365.0;
-            const double later = 1e-4 * problem.maturity;
-            const double theta = uncorrected[3] - day *
-                                                      (plain.correction(problem.maturity - later) -
-                                                       plain.correction(problem.maturity + later)) /
-                                                      (2.0 * later);
-            const std::array<double, 5> expected{delta.value, 0.01 * gamma.value, vega.value, theta,
-                                                 0.01 * rho.value};
+            const std::array<double, 5> expected{delta.value, 0.01 * gamma.value, vega.value,
+                                                 theta.value / 365.0, 0.01 * rho.value};
             const std::array<double, 5> exact = in_units(all, spot);
             for (std::size_t k = 0; k < exact.size(); ++k) {
                 errors[k].add(exact[k] - expected[k]);
@@ -737,6 +816,9 @@ int main() {
          prices_do_not_jump_where_the_pricer_switches},
         {"the_known_error_fades", the_known_error_fades},
         {"greeks_match_shifted_inputs", greeks_match_shifted_inputs},
+        {"gamma_is_the_slope_of_delta_up_to_the_boundary",
+         gamma_is_the_slope_of_delta_up_to_the_boundary},
+        {"a_waiting_put_does_not_notice_the_boundary", a_waiting_put_does_not_notice_the_boundary},
         {"greeks_match_where_the_known_error_fades", greeks_match_where_the_known_error_fades},
     });
 }

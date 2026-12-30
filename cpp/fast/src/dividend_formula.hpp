@@ -239,16 +239,22 @@ template <bool Cost, bool greeks, class Amount, std::size_t Groups, class Time, 
     }
 }
 
+// 1 - exp(-x) for a small x.
+template <class T>
+[[nodiscard]] inline T decay(const T& x) {
+    return x * (1.0F - x * (0.5F - x * (0.16666667F - x * (0.041666667F - x * 0.0083333333F))));
+}
+
 // --- Where the points of a period lie ------------------------------------------------------------
 
 // Points between 0, which is the beginning of a period, and 1. Thirty-two of them fill two vectors.
 // Eight fill a vector twice, for two periods.
 struct PointRule {
     std::size_t vectors;
-    alignas(64) std::array<float, 2U * wide> node{};
-    alignas(64) std::array<float, 2U * wide> weight{};
+    alignas(64) std::array<float, 4U * wide> node{};
+    alignas(64) std::array<float, 4U * wide> weight{};
 
-    explicit PointRule(const std::size_t points) : vectors(points > wide ? 2U : 1U) {}
+    explicit PointRule(const std::size_t points) : vectors(points > wide ? points / wide : 1U) {}
     void set(const std::size_t point, const double at, const double with_weight) {
         node[point] = static_cast<float>(at);
         weight[point] = static_cast<float>(with_weight);
@@ -285,10 +291,17 @@ struct PointRule {
 // depends neither on the spot nor on the volatility, so prices do not jump along a line in one of
 // them.
 inline constexpr float much = 0.02F;
+// So does the first period, if the spot is fewer standard deviations than this away from today's
+// boundary. They are those of the stock until the first ex-date. Along a line in the spot or in the
+// volatility, the price jumps by up to about 1e-7 of the spot there.
+inline constexpr float close = 1.5F;
+// Even closer than this, it gets four times as many.
+inline constexpr float closest = 0.06F;
 struct PointRules {
     PointRule eight = gauss_points(8);
     PointRule sixteen = gauss_points(16);
     PointRule thirty_two = gauss_points(32);
+    PointRule sixty_four = gauss_points(64);
     // With a borrow cost, for later periods.
     PointRule even_sixteen = even_points(16);
     PointRule even_thirty_two = even_points(32);
@@ -361,7 +374,7 @@ template <bool Cost, bool greeks, class Time>
     const Wide moved = growth * latest;
     // The place at which the boundary is this far from ln(after + dividend).
     const auto place_of = [&](const Wide log_level) {
-        return shape::roughly_where(minimum(log_level * per_deviation, all<Wide>(-0.0107)));
+        return shape::where(minimum(log_level * per_deviation, all<Wide>(-0.0107)));
     };
     Placement at;
     at.top = end;
@@ -382,10 +395,12 @@ template <bool Cost, bool greeks, class Time>
         // If the stock is surely below the boundary when the period begins, the points only cover
         // the time from when that ends. See `surely_earned` for the time before. The end is where
         // the boundary meets the highest stock price of the whole period, which is a little early.
+        // That cannot happen in the first period, because the put would be exercised today.
         const auto surely_below = [&](const Wide u) {
             return times.net_stock + growth * u + (reach_up * volatility) * square_root(u) - base;
         };
-        const WideBits certain = period.active & (surely_below(Wide{} + times.from) < period.risen);
+        const WideBits certain = period.active & (Wide{} + times.from > 0.0F) &
+                                 (surely_below(Wide{} + times.from) < period.risen);
         if (bits_of(certain) != 0U) {
             const Wide highest = minimum(surely_below(latest), Wide{});
             at.top = certain ? minimum(place_of(safe_exponential(highest) - 1.0F), end) : end;
@@ -454,6 +469,21 @@ template <bool Cost, class Node>
                 density * (0.5F * (more - less * place * per_root))};
     } else {
         return {place, density};
+    }
+}
+
+// How far the point lies below `top`. This is more accurate than the difference of the two places.
+template <bool Cost, class Node>
+[[nodiscard, gnu::always_inline]] inline Wide below_top(const Placement& at, const Node& node) {
+    const Wide step = at.height * node * (at.bend + (1.0F - at.bend) * node);
+    if constexpr (Cost) {
+        const Wide high = at.low + at.height;
+        const Wide low = high - step;
+        const Wide turn = (high + low) * reciprocal(square_root(high * high + 1.0F) +
+                                                    square_root(low * low + 1.0F));
+        return 0.5F * step * ((1.0F + turn) + at.steep * (1.0F - turn));
+    } else {
+        return step;
     }
 }
 
@@ -561,12 +591,6 @@ class Period {
 };
 
 // --- Where exercise is certain -------------------------------------------------------------------
-
-// 1 - exp(-x) for a small x.
-template <class T>
-[[nodiscard]] inline T decay(const T& x) {
-    return x * (1.0F - x * (0.5F - x * (0.16666667F - x * (0.041666667F - x * 0.0083333333F))));
-}
 
 // With a borrow cost, the stock can be surely below the boundary when a period begins. Until the
 // boundary comes down to the first point, exercise earns the interest on the strike, less the cost

@@ -3,9 +3,9 @@
 It shows whether the formula of the pricer is necessary. The network has about as many weights as
 the largest one that corrects the start curve, and it is trained on the same data in the same way.
 Its first part reads the dividends one by one, from the last one back to the first, and keeps some
-numbers in memory. Two more layers see this memory, the option, and the spot. Their result, times
-the interest on the strike until expiry, is what early exercise adds to the European price. It
-cannot be worth more than that interest.
+numbers in memory. Two more layers see this memory, the option, and the spot. The units of all
+three are x / sqrt(1 + x^2). Their result, times the interest on the strike until expiry, is what
+early exercise adds to the European price. It cannot be worth more than that interest.
 
 The weights come as one vector, layer by layer in the order of a model file: the memory, the two
 layers, and the result. A layer has one row of weights for each output, and then one constant for
@@ -24,7 +24,7 @@ import torch
 from torch import Tensor
 
 from .american_dividend_file import as_stored
-from .american_dividend_network import active, spread_weights, steepness
+from .american_dividend_network import spread_weights
 from .american_dividend_pricer import GREEKS, PERIODS, Pricer
 from .american_dividend_training import BATCH, Share
 
@@ -122,6 +122,14 @@ class Size:
         """Views of the vector of weights, as matrices and constants in turn."""
         parts = torch.split(weights, [math.prod(shape) for shape in self.shapes])
         return (part.view(shape) for part, shape in zip(parts, self.shapes, strict=True))
+
+
+def active(x: Tensor) -> Tensor:
+    return x / torch.sqrt(1.0 + x * x)
+
+
+def steepness(x: Tensor) -> Tensor:
+    return (1.0 + x * x) ** -1.5
 
 
 def network(weights: Tensor, size: Size, seen: Seen) -> Tensor:
@@ -243,12 +251,7 @@ def quotes(
 
 
 class PlainShare(Share):
-    """For the plain network.
-
-    A put that the network exercises too early would teach it nothing, because its price does not
-    depend on the weights. So in training the network never exercises a put whose label is that of a
-    held one. That cannot make an error smaller. ``validation_values`` are real prices.
-    """
+    """For the plain network."""
 
     def __init__(self, pricer: Pricer, size: Size, scales: Scales, *common: Any) -> None:
         super().__init__(*common)
@@ -266,9 +269,9 @@ class PlainShare(Share):
         examples = self.examples
         values = self._own.held(torch.from_numpy(weights), self.size)
         exercise = 1.0 - examples.spots
-        held = (examples.delta > -1.0) | (values[:, 0] > exercise)
+        held = examples.held | (values[:, 0] > exercise)
         price, delta = np.where(held, values[:, 0], exercise), np.where(held, values[:, 1], -1.0)
-        return self.goal.errors(np.stack((price, delta), 1), examples), held
+        return self.errors_of(np.stack((price, delta), 1)), held
 
     def errors(self, weights: np.ndarray) -> np.ndarray:
         return self._errors_and_held(weights)[0]
@@ -276,10 +279,9 @@ class PlainShare(Share):
     def prepare(self, weights: np.ndarray) -> np.ndarray:
         self._weights = torch.from_numpy(weights)
         errors, held = self._errors_and_held(weights)
-        price = 1.0 / (self.goal.price * self.examples.spots)
-        self._matters = held[:, None] * np.stack(
-            (price * self._own.per_result, self._own.per_slope / self.goal.delta), 1
-        )
+        price = self._own.per_result / (self.goal.price * self.examples.spots)
+        delta = self._own.per_slope / self.goal.delta
+        self._matters = np.stack((held * price, self.examples.held * delta), 1)
         return errors
 
     def derivatives(self, rows: np.ndarray) -> np.ndarray:

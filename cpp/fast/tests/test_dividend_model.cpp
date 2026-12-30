@@ -5,10 +5,12 @@
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "../apps/problem_rows.hpp"
 #include "../src/dividend_model.hpp"
 #include "../src/dividend_plain_network.hpp"
 #include "../src/dividend_pricer.hpp"
@@ -130,7 +132,7 @@ void changed_files_are_refused() {
 
 // The digests are right here, but the model is not one that this program can use.
 void other_models_are_refused() {
-    const std::string range = "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17";
+    const std::string range = "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18";
     for (const auto& [name, value] :
          std::vector<std::pair<std::string, std::string>>{{"format", "american-dividend-network/2"},
                                                           {"form", "premium"},
@@ -144,10 +146,11 @@ void other_models_are_refused() {
                                                           {"widths", "1e30"},
                                                           {"widths", "many"},
                                                           {"activation", "tanh"},
+                                                          {"activation", "x/sqrt(1+x^2)"},
                                                           {"promised", range},
-                                                          {"trained", range + " 18 19"},
+                                                          {"trained", range + " 19 20"},
                                                           {"trained", range + " nan"},
-                                                          {"trained", range + " 18x"},
+                                                          {"trained", range + " 19x"},
                                                           {"number_format", "float64"},
                                                           {"colour", "blue"}}) {
         const ModelCopy copy(model("dividends_32"));
@@ -173,7 +176,8 @@ void other_plain_networks_are_refused() {
                                                           {"widths", "6 9"},
                                                           {"widths", "6 8 1"},
                                                           {"widths", "0 8"},
-                                                          {"activation", "tanh"}}) {
+                                                          {"activation", "tanh"},
+                                                          {"activation", "sqrt(1+x^2)"}}) {
         const ModelCopy copy(model(plain));
         copy.set(name, value);
         expect_refused(plain, copy, name + " " + value);
@@ -229,6 +233,23 @@ void other_test_vectors_are_refused() {
     load(names[0], copy.folder());
 }
 
+// Programs get problems as rows of numbers.
+void impossible_rows_are_refused() {
+    std::vector<double> row(problem_numbers, 0.01);
+    for (const double count : {0.0, 3.0, static_cast<double>(dp::fast::most_dividends)}) {
+        row[4] = count;
+        const auto size = static_cast<double>(problem_of(row).dividends.size());
+        expect_true(size == count, "a good row has another number of dividends");
+    }
+    const double infinite = std::numeric_limits<double>::infinity();
+    for (const double count : {-1.0, 1.5, dp::fast::most_dividends + 1.0, 1e300, infinite,
+                               -infinite, std::numeric_limits<double>::quiet_NaN()}) {
+        row[4] = count;
+        expect_throws<std::runtime_error>([&] { static_cast<void>(problem_of(row)); },
+                                          "an impossible number of dividends");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -241,5 +262,6 @@ int main() {
         {"other_plain_networks_are_refused", other_plain_networks_are_refused},
         {"other_weights_are_refused", other_weights_are_refused},
         {"other_test_vectors_are_refused", other_test_vectors_are_refused},
+        {"impossible_rows_are_refused", impossible_rows_are_refused},
     });
 }

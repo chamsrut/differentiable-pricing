@@ -43,6 +43,50 @@ struct LastPoints {
 };
 inline const LastPoints last_points;
 
+// The same integral with more points, most of them close to its beginning. If no dividend is left
+// and the spot is close to today's boundary, the integrand is steep there. The boundary at these
+// points follows from the one at `last_points`, by a polynomial in the angle whose sine and cosine
+// they use.
+struct CloserPoints {
+    static constexpr std::size_t points = 2U * wide;
+    static constexpr float reach = 0.5F;  // in standard deviations; further away, 15 are enough
+    alignas(64) std::array<float, points> past{};
+    alignas(64) std::array<float, points> weight{};
+    alignas(64) std::array<std::array<float, points>, wide> from{};  // [place][point]
+    CloserPoints() {
+        std::array<double, wide> angle{};  // of `last_points`. The last one, today, is zero.
+        const GaussLegendre few = gauss_legendre(static_cast<int>(LastPoints::points));
+        for (std::size_t j = 0; j < LastPoints::points; ++j) {
+            angle[j] = std::numbers::pi / 4.0 * (1.0 + few.nodes[j]);
+        }
+        const GaussLegendre rule = gauss_legendre(static_cast<int>(points));
+        for (std::size_t q = 0; q < points; ++q) {
+            const double y = 0.5 * (1.0 + rule.nodes[q]);
+            const double own = std::numbers::pi / 2.0 * y * y;
+            const double s = sine(own);
+            past[q] = static_cast<float>(s * s);
+            weight[q] =
+                static_cast<float>(rule.weights[q] * std::numbers::pi * y * s * cosine(own));
+            for (std::size_t j = 0; j < wide; ++j) {
+                double share = 1.0;
+                for (std::size_t m = 0; m < wide; ++m) {
+                    share *= m == j ? 1.0 : (own - angle[m]) / (angle[j] - angle[m]);
+                }
+                from[j][q] = static_cast<float>(share);
+            }
+        }
+    }
+    // At sixteen of the points, the first of which is `start`.
+    [[nodiscard]] Wide between(const Wide& at_last_points, const std::size_t start) const {
+        Wide sum_{};
+        for (std::size_t j = 0; j < wide; ++j) {
+            sum_ += at_last_points[j] * load_vector<Wide>(&from[j][start]);
+        }
+        return sum_;
+    }
+};
+inline const CloserPoints closer_points;
+
 // --- The curve -----------------------------------------------------------------------------------
 
 // The curve of shared_curve.hpp, which explains it, for any number type. The rate has to be above
@@ -224,9 +268,14 @@ struct LatePolynomial {
         return per_time *
                ((term[1] - 2.0F * term[2]) + ((3.0F * term[3] - 4.0F * term[4]) + 5.0F * term[5]));
     }
-    // At the longest time.
+    // At the longest time, and how fast it changes with the time there.
     [[nodiscard]] V at_longest() const {
         return (term[0] + term[1]) + ((term[2] + term[3]) + (term[4] + term[5]));
+    }
+    [[nodiscard]] V slope_at_longest(const float longest) const {
+        const float per_time = 0.25F * per_length * std::sqrt(std::sqrt(longest)) / longest;
+        return per_time *
+               ((term[1] + 2.0F * term[2]) + ((3.0F * term[3] + 4.0F * term[4]) + 5.0F * term[5]));
     }
 };
 

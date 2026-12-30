@@ -66,17 +66,20 @@ def test_the_attempts_are_those_of_the_specification() -> None:
     assert [attempt["number"] for attempt in CONFIG["attempts"]] == [1, 2, 3, 4]
     for planned in CONFIG["attempts"]:
         attempt = training.find_attempt(CONFIG, options(planned["number"]))
-        design = training.design_of(attempt, models.pricer(), models.labelled(40, seed=3))
+        design = training.design_of(attempt, models.pricer(), models.labelled(40, seed=3), 0.1)
         assert re.search(rf"^\| {attempt.number} \| .* \| {design.weights:,} \|", text, re.M)
         weights = design.first_weights(torch.Generator().manual_seed(1))
         assert weights.shape == design.to_file(weights).shape == (design.weights,)
+        # Only a network with a boundary can have a boundary that ripples.
+        assert design.penalty.shape == weights.shape
+        assert bool(design.penalty.any()) == (attempt.form == correction.FORM)
 
 
 def test_the_training_settings_are_complete() -> None:
     goal, found = training.goal_and_settings(CONFIG)
     assert (goal.price, goal.delta) == (3e-6, 1e-4)
     assert found.seconds < 2 * 3600
-    names = {field.name for field in fields(Settings)} | {"seed", "hours", "outlier"}
+    names = {field.name for field in fields(Settings)} | {"seed", "hours", "outlier", "smoothness"}
     assert set(CONFIG["training"]) == names - {"seconds"}
 
 
@@ -157,27 +160,30 @@ def test_one_accurate_attempt_is_enough_to_go_on(tmp_path: Path) -> None:
     training.check_order(record, fifth, CONFIG)
 
 
+FACTS = {
+    "attempt": 1,
+    "form": correction.FORM,
+    "widths": [32],
+    "seed": 5,
+    "config_sha256": "abc",
+    "code_sha256": "def",
+    "dataset_sha256": "ghi",
+    "training_rows": 10,
+}
+
+
 def test_an_attempt_can_continue_but_not_change_or_start_twice(tmp_path: Path) -> None:
-    record = tmp_path / "record.jsonl"
+    record, facts = tmp_path / "record.jsonl", FACTS
     attempt = training.Attempt(1, correction.FORM, (32,), "a test")
-    facts = {
-        "attempt": 1,
-        "form": correction.FORM,
-        "widths": [32],
-        "seed": 5,
-        "config_sha256": "abc",
-        "code_sha256": "def",
-        "dataset_sha256": "ghi",
-        "training_rows": 10,
-    }
     with pytest.raises(ValueError, match="no start"):
         training.start_or_continue(record, attempt, facts, has_state=True)
     training.start_or_continue(record, attempt, facts, has_state=False)
     training.start_or_continue(record, attempt, facts, has_state=True)
     training.start_or_continue(record, attempt, facts, has_state=False)
-    for name in ("seed", "code_sha256", "training_rows"):
+    for name in ("seed", "config_sha256", "training_rows"):
+        changed = {**facts, name: "new"}
         with pytest.raises(ValueError, match=f"another {name}"):
-            training.start_or_continue(record, attempt, {**facts, name: "new"}, has_state=True)
+            training.start_or_continue(record, attempt, changed, has_state=True, corrected="this")
     # All attempts have the same dataset.
     second = training.Attempt(2, correction.FORM, (48,), "a test")
     other = {**facts, "attempt": 2, "dataset_sha256": "new"}
@@ -188,6 +194,31 @@ def test_an_attempt_can_continue_but_not_change_or_start_twice(tmp_path: Path) -
         training.start_or_continue(record, attempt, facts, has_state=True)
     events = [entry["event"] for entry in read_record(record)]
     assert events == ["attempt_started", *["attempt_continued"] * 2, "attempt_finished"]
+
+
+def test_the_record_shows_what_was_corrected_in_the_code_of_an_attempt(tmp_path: Path) -> None:
+    record = tmp_path / "record.jsonl"
+    attempt = training.Attempt(1, correction.FORM, (32,), "a test")
+
+    def go_on(code: str, corrected: str | None, *, has_state: bool = True) -> None:
+        facts = {**FACTS, "code_sha256": code}
+        training.start_or_continue(record, attempt, facts, has_state=has_state, corrected=corrected)
+
+    go_on("first", None, has_state=False)
+    with pytest.raises(ValueError, match="attempt 1 had other code"):
+        go_on("second", None)
+    go_on("second", "it divided by zero", has_state=False)
+    go_on("second", "it divided by zero")  # another machine goes on with the same version
+    with pytest.raises(ValueError, match="attempt 1 had other code"):
+        go_on("first", None)  # an older version
+    go_on("third", "it needed too much memory")
+    found = [(each.get("how"), each.get("corrected")) for each in read_record(record)]
+    assert found == [
+        (None, None),
+        ("from the beginning, because there was no saved state", "it divided by zero"),
+        ("from its saved state", None),
+        ("from its saved state", "it needed too much memory"),
+    ]
 
 
 def test_the_dataset_must_come_from_the_committed_configurations(
@@ -297,8 +328,9 @@ def test_a_run_leaves_a_model_and_an_entry(
     assert entry["validation_price_rmse"] == history[0]["validation_price_rmse"] < 1e-2
     lines = dict(line.split(" ", 1) for line in manifest.decode().splitlines())
     assert (lines["form"], lines["widths"]) == (form, " ".join(map(str, widths)))
-    limits = CONFIG["problems_settings"]["range"]["promised"]
+    limits = CONFIG["ranges"]["promised"]
     assert lines["promised"].startswith("{} {} ".format(*limits["volatility"]))
+    assert lines["promised"].endswith("{} {} 1.0".format(*limits["spot"]))
     assert len((folder / "model/weights.bin").read_bytes()) == 4 * entry["weights"]
     vectors = (folder / "model/test_vectors.csv").read_text().splitlines()
     assert len(vectors) == 1 + len(examples)

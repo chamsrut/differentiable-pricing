@@ -128,19 +128,22 @@ class Design:
 
     weights: int
     first_weights: Callable[[torch.Generator], Tensor]
+    # What the square of each weight adds to the loss.
+    penalty: Tensor
     make_share: Callable[..., Share]
     # From the weights in training to those of the model file, and what Python gets with these.
     to_file: Callable[[Tensor], Tensor]
     quotes: Callable[[Tensor, np.ndarray, np.ndarray], np.ndarray]
 
 
-def design_of(attempt: Attempt, pricer: Pricer, examples: Examples) -> Design:
+def design_of(attempt: Attempt, pricer: Pricer, examples: Examples, smoothness: float) -> Design:
     if attempt.form == correction.FORM:
         (width,) = attempt.widths
         scales = correction.scales_of(correction.as_seen(pricer.inputs(examples.problems)))
         return Design(
             correction.weight_count(width),
             partial(correction.first_weights, width),
+            correction.smoothness_penalty(width, smoothness),
             partial(CorrectionShare, pricer, width, scales),
             partial(scales.to_file, width=width),
             partial(correction.quotes, pricer, width),
@@ -151,6 +154,7 @@ def design_of(attempt: Attempt, pricer: Pricer, examples: Examples) -> Design:
     return Design(
         size.weights,
         partial(plain.first_weights, size),
+        torch.zeros(size.weights, dtype=torch.float64),  # it has no boundary
         partial(plain.PlainShare, pricer, size, plain_scales),
         partial(plain_scales.to_file, size=size),
         partial(plain.quotes, pricer, size),
@@ -213,9 +217,17 @@ def check_order(record: Path, attempt: Attempt, config: Mapping[str, Any]) -> No
 
 
 def start_or_continue(
-    record: Path, attempt: Attempt, facts: Mapping[str, Any], *, has_state: bool
+    record: Path,
+    attempt: Attempt,
+    facts: Mapping[str, Any],
+    *,
+    has_state: bool,
+    corrected: str | None = None,
 ) -> None:
-    """Records the start. A second start must be the same attempt with the same code."""
+    """Records the start. After a stop or a failure, the same attempt goes on.
+
+    Then only its code may have changed, and only if `corrected` says what was wrong with it.
+    """
     if find_entries(record, "attempt_finished", attempt=attempt.number):
         raise ValueError(f"attempt {attempt.number} is already finished")
     for other in find_entries(record, "attempt_started"):
@@ -227,15 +239,24 @@ def start_or_continue(
             raise ValueError("a saved state exists, but the record has no start of this attempt")
         add_entry(record, "attempt_started", facts)
         return
-    for name in ("form", "widths", "seed", "config_sha256", "code_sha256", "training_rows"):
+    for name in ("form", "widths", "seed", "config_sha256", "training_rows"):
         if starts[0][name] != facts[name]:
             raise ValueError(f"attempt {attempt.number} started with another {name}")
-    how = "from its saved state" if has_state else "from the beginning, because its state was lost"
-    add_entry(record, "attempt_continued", {**facts, "how": how})
+    more = {"how": "from its saved state"}
+    if not has_state:
+        more["how"] = "from the beginning, because there was no saved state"
+    last = [*starts, *find_entries(record, "attempt_continued", attempt=attempt.number)][-1]
+    if last["code_sha256"] != facts["code_sha256"]:
+        if not corrected:
+            raise ValueError(
+                f"attempt {attempt.number} had other code. --corrected must say what was wrong"
+            )
+        more["corrected"] = corrected
+    add_entry(record, "attempt_continued", {**facts, **more})
 
 
 def begin(
-    attempt: Attempt, config: Mapping[str, Any], folder: Path
+    attempt: Attempt, config: Mapping[str, Any], folder: Path, corrected: str | None = None
 ) -> tuple[Examples, Examples, str]:
     """Checks that the attempt may run, reads the data, and records the start.
 
@@ -268,7 +289,8 @@ def begin(
         "torch": torch.__version__,
         "numpy": np.__version__,
     }
-    start_or_continue(record, attempt, facts, has_state=(folder / "state.pt").exists())
+    has_state = (folder / "state.pt").exists()
+    start_or_continue(record, attempt, facts, has_state=has_state, corrected=corrected)
     return examples, validation, commit
 
 
@@ -291,13 +313,14 @@ def train(
     validation: Examples,
     folder: Path,
 ) -> State:
-    """Trains until the time is over. The state it returns has the best weights."""
+    """The state it returns has the best weights."""
     trainer = Trainer(
         design.first_weights(torch.Generator().manual_seed(seed)),
         design.make_share,
         *goal_and_settings(config),
         examples,
         validation,
+        penalty=design.penalty,
     )
     path = folder / "state.pt"
     if path.exists():
@@ -335,7 +358,7 @@ def run(
     """Trains, writes the model file, and records the end."""
     start = time.monotonic()
     library, library_sha256 = own_copy(build(LIBRARY), folder / "programs")
-    design = design_of(attempt, Pricer(library), examples)
+    design = design_of(attempt, Pricer(library), examples, config["training"]["smoothness"])
     ready = time.monotonic() - start
     print(f"{len(examples)} problems are ready after {ready:.0f} s", flush=True)
     seed = config["training"]["seed"] + attempt.number
@@ -346,7 +369,7 @@ def run(
     problems = examples.problems[:TEST_VECTORS]
     chosen = np.arange(len(problems))
     spots = examples.spots[chosen, chosen % examples.spots.shape[1]]
-    limits = config["problems_settings"]["range"]
+    limits = config["ranges"]
     write_model(
         folder / "model",
         form=attempt.form,
@@ -388,6 +411,7 @@ def main(arguments: list[str] | None = None) -> None:
     parser.add_argument("--form", choices=(correction.FORM, plain.FORM))
     parser.add_argument("--widths", type=int, nargs="+")
     parser.add_argument("--reason")
+    parser.add_argument("--corrected", help="what was wrong with the code of this attempt so far")
     options = parser.parse_args(arguments)
 
     config = load_networks()
@@ -403,7 +427,7 @@ def main(arguments: list[str] | None = None) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     with locked(folder, wait=False):
         try:
-            data = begin(attempt, config, folder)
+            data = begin(attempt, config, folder, options.corrected)
         except ValueError as error:
             sys.exit(str(error))
         run(attempt, config, folder, *data)

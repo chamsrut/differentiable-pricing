@@ -41,6 +41,8 @@ rows_per_part = 4
 [small.rows]
 train = 5
 validation = 1
+[range]
+less_borrow_cost = true
 """
 
 # Every value in a row is 100 * partition + row. Each request is logged. While a file named "fail"
@@ -136,25 +138,27 @@ def test_every_partition_asks_for_its_own_problems(driver, run, tmp_path) -> Non
         for number, partition in ((0, "train"), (1, "validation"), (4, "final"), (5, "stress"))
     }
 
-    def ranges(partition: str, name: str) -> list[list[float]]:
+    def numbers_of(partition: str, name: str) -> list[list[float]]:
         """The numbers in every line of a request that starts with `name`."""
         lines = [line.split() for line in asked[partition] if line.startswith(f"{name} ")]
         return [[float(number) for number in line[1:]] for line in lines]
 
-    promised, trained = (problems["range"][name] for name in ("promised", "trained"))
+    promised, trained = (
+        {**problems["range"][name], "less_borrow_cost": True} for name in ("promised", "trained")
+    )
     limits = {"train": trained, "stress": config["stress_range"]}
     strata = {"train": config["train_strata"], "stress": config["stress_strata"]}
     for partition in asked:
         expected = driver.flat(limits.get(partition, promised), driver.RANGE)
-        assert ranges(partition, "range") == [[float(number) for number in expected]]
+        assert numbers_of(partition, "range") == [[float(number) for number in expected]]
         of_partition = strata.get(partition, problems["strata"])
-        assert [line[0] for line in ranges(partition, "stratum")] == [
+        assert [line[0] for line in numbers_of(partition, "stratum")] == [
             stratum["weight"] for stratum in of_partition
         ]
-        assert ranges(partition, "everything") == [[float(partition != "train")]]
-        assert ranges(partition, "corners") == [[0.0]]
-        assert bool(ranges(partition, "outside")) == (partition == "stress")
-    assert ranges("stress", "outside") == ranges("validation", "range")
+        assert numbers_of(partition, "everything") == [[float(partition != "train")]]
+        assert numbers_of(partition, "corners") == [[0.0]]
+        assert bool(numbers_of(partition, "outside")) == (partition == "stress")
+    assert numbers_of("stress", "outside") == numbers_of("validation", "range")
     # Two partitions of the promised range differ in the partition only.
     differ = [
         pair for pair in zip(asked["validation"], asked["final"], strict=True) if len({*pair}) > 1
@@ -338,6 +342,8 @@ def test_the_committed_configuration(driver) -> None:
     assert config["full"]["seed"] != config["small"]["seed"]
     # Gate 1 compares this grid with a finer one.
     assert config["call_grid"] == driver.load(PROBLEMS)["label_check"]["call_grids"][0]
+    # The one change in the ranges (DEC-069).
+    assert config["range"] == {"less_borrow_cost": True}
 
 
 def test_the_training_strata_are_the_others_with_their_ends_moved(driver) -> None:

@@ -27,7 +27,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from american_dividend_config import RANGE, flat, load, request
+from american_dividend_config import RANGE, flat, load, ranges, request
 from generate_american_dataset import (
     PARTITIONS,
     ROOT,
@@ -86,7 +86,7 @@ def numpy_file(table: list[Column], rows: int, data: bytes) -> bytes:
 
 def part_request(config: dict, problems: dict, seed: int, part: Part) -> bytes:
     """The settings that the C++ program reads from its standard input."""
-    promised = problems["range"]["promised"]
+    promised, trained = (ranges(problems, config)[name] for name in ("promised", "trained"))
     settings: list[tuple[object, ...]] = [
         ("seed", seed),
         ("partition", PARTITIONS.index(part.partition)),
@@ -98,7 +98,7 @@ def part_request(config: dict, problems: dict, seed: int, part: Part) -> bytes:
         ("call_grid", config["call_grid"]),
     ]
     if part.partition == "train":
-        return request(problems["range"]["trained"], config["train_strata"], settings)
+        return request(trained, config["train_strata"], settings)
     if part.partition == "stress":
         settings.append(("outside", *flat(promised, RANGE)))
         return request(config["stress_range"], config["stress_strata"], settings)

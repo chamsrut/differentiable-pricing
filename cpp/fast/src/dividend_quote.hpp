@@ -19,6 +19,9 @@ template <bool greeks>
 struct OptionValue {
     double value;
     SpotNumber<greeks, float> parts;  // with all derivatives, if there are Greeks
+    // How the value changes per year because the boundary does. The rest of theta follows from the
+    // other Greeks.
+    float by_date{};
 };
 
 template <bool greeks>
@@ -47,12 +50,6 @@ template <bool greeks>
 
 inline constexpr float dividend_error_reach = 0.25F;
 
-template <bool greeks>
-struct KnownError {
-    SpotNumber<greeks, float> value{};  // in units of the spot
-    float by_date{};  // how it changes per year, if the error and the boundary stay the same
-};
-
 struct KnownErrorReach {
     KnownErrorReach(const float volatility_, const float maturity_)
         : volatility(volatility_),
@@ -61,21 +58,20 @@ struct KnownErrorReach {
 
     // What to subtract. `log_boundary` is in units of the spot, and so is the error there.
     template <bool greeks>
-    [[nodiscard]] KnownError<greeks> fade(const Number<greeks, float>& log_boundary,
-                                          const Number<greeks, float>& error) const {
-        SpotNumber<greeks, float> distance = as<SpotNumber<greeks, float>>(-1.0F * log_boundary);
-        Number<greeks, float> per_width{};
+    [[nodiscard]] DatedSpotNumber<greeks, float> fade(
+        const DatedNumber<greeks, float>& log_boundary,
+        const DatedNumber<greeks, float>& error) const {
+        auto distance = as<DatedSpotNumber<greeks, float>>(-1.0F * log_boundary);
+        DatedNumber<greeks, float> per_width{};
         value_in(per_width) = 1.0F / width;
         if constexpr (greeks) {
             distance.spot[0] = 1.0F;
             per_width.others[1] = -per_width.value / volatility;
+            per_width.others[date_input] = 0.5F * per_width.value / maturity;
         }
         const auto h = distance * per_width;
         const auto left = 1.0F - h;
-        const float at = jet::value(h);
-        const float slope = -30.0F * at * at * jet::value(left) * jet::value(left);
-        return {error * ((left * left) * (left * (1.0F + h * (3.0F + 6.0F * h)))),
-                jet::value(error) * slope * at * 0.5F / maturity};
+        return error * ((left * left) * (left * (1.0F + h * (3.0F + 6.0F * h))));
     }
 
     float volatility;
@@ -85,27 +81,34 @@ struct KnownErrorReach {
 
 // --- A price and all Greeks ----------------------------------------------------------------------
 
-// In the units of `spot`. The Black-Scholes equation gives theta.
+// Theta of a held put, in units of the spot. The Black-Scholes equation gives it for a boundary
+// that stays the same from day to day.
+[[nodiscard]] inline double theta_of(const ExpiryTerms& terms, const double volatility,
+                                     const OptionValue<true>& held) {
+    const double delta = held.parts.spot[0];
+    const double gamma = held.parts.spot[1] - held.parts.spot[0];  // times the spot
+    return terms.rate * held.value - (terms.rate - terms.borrow) * delta -
+           0.5 * volatility * volatility * gamma + held.by_date;
+}
+
+// In the units of `spot`. `known` is what to subtract, see KnownErrorReach.
 template <bool greeks>
 [[nodiscard]] inline Quote<greeks> quote_of(const ExpiryTerms& terms, const double spot,
                                             const double volatility,
                                             const OptionValue<greeks>& held,
-                                            const KnownError<greeks>& error = {}) {
+                                            const DatedSpotNumber<greeks, float>& known = {}) {
     if constexpr (greeks) {
         const auto& [value, slopes, others] = held.parts;
         const double delta = slopes[0];
         const double gamma = slopes[1] - slopes[0];  // times the spot
-        const double theta = terms.rate * held.value - (terms.rate - terms.borrow) * delta -
-                             0.5 * volatility * volatility * gamma;
-        const auto& known = error.value;
         return {spot * (held.value - known.value),
                 delta - known.spot[0],
                 (gamma - (known.spot[1] - known.spot[0])) / spot,
                 spot * (others[1] - known.others[1]),
-                spot * (theta - error.by_date),
+                spot * (theta_of(terms, volatility, held) - known.others[date_input]),
                 spot * (others[0] - known.others[0])};
     } else {
-        return spot * (held.value - static_cast<double>(error.value));
+        return spot * (held.value - static_cast<double>(known));
     }
 }
 

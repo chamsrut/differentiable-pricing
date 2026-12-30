@@ -72,14 +72,16 @@ def random_weights(width: int, seed: int) -> Tensor:
     own = layers(weights, width)
     # The curve before expiry is smooth, so its higher terms are small.
     falling = 0.02 * 0.4 ** torch.arange(len(own.late_out), dtype=torch.float64)
+    by_unit = 0.25  # because a hidden unit is at least 1
     own.late_hidden.mul_(0.5)
     own.late_hidden_start.mul_(0.5)
-    own.late_out.mul_(falling[:, None])
+    own.late_out.mul_(by_unit * falling[:, None])
     own.late_out_start.mul_(falling)
     own.hidden.mul_(0.3)
     own.hidden_start.mul_(0.3)
-    for part in (own.direct, own.direct_start, own.out):
-        part.mul_(0.02)
+    own.direct.mul_(0.02)
+    own.direct_start.mul_(0.02)
+    own.out.mul_(0.02 * by_unit)
     return weights
 
 
@@ -107,7 +109,7 @@ def random_plain_weights(size: plain.Size, seed: int) -> Tensor:
 
 def write_test_model(folder: Path, form: str, widths: tuple[int, ...], count: int = 60) -> None:
     problems, spots = random_problems(count, seed=2)
-    limits = american_dividend_config.load()["range"]
+    limits = american_dividend_config.load_networks()["ranges"]
     ranges = {
         name: [
             float(number)

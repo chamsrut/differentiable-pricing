@@ -36,9 +36,12 @@ using dp::fast::wide;
 
 constexpr std::size_t inputs = NetworkInputs::whole + most_dividends * NetworkInputs::period;
 constexpr std::size_t terms = late_correction_terms + most_dividends * correction_terms;
-// A number and its derivatives for the rate and the volatility.
+// A number and its derivatives for the rate and the volatility. The last row of the network's
+// numbers says how they change per year from day to day.
 template <bool greeks>
 constexpr std::size_t parts = greeks ? 1U + dp::fast::greek_inputs : 1U;
+template <bool greeks>
+constexpr std::size_t rows_of = greeks ? parts<greeks> + 1U : 1U;
 
 [[nodiscard]] dp::fast::ExpiryTerms terms_of(const DividendProblem& problem) {
     return {problem.rate, problem.yield, problem.maturity, problem.dividends};
@@ -71,7 +74,7 @@ void find_inputs(const DividendProblem& problem, double* const result, std::int3
     const auto& dates = put.dates();
     used[0] = static_cast<std::int32_t>(put.first());
     used[1] = static_cast<std::int32_t>(dates.count);
-    std::fill_n(result, parts<greeks> * inputs, 0.0);
+    std::fill_n(result, rows_of<greeks> * inputs, 0.0);
     const auto of_option = numbers_of_option(put.option(), std::sqrt(dates.life));
     const auto of_periods = numbers_of_period(put.option(), put.curves(),
                                               Wide(dates.maturity - dates.to), put.later_slopes());
@@ -94,12 +97,24 @@ void find_inputs(const DividendProblem& problem, double* const result, std::int3
             add(NetworkInputs::after_next, period + 2U);
         }
     });
+    if constexpr (greeks) {
+        double* const by_date = result + parts<greeks> * inputs;
+        if (dates.count == 0U) {
+            // All numbers of the option are multiples of the root of the time to expiry.
+            for (std::size_t k = 0; k < NetworkInputs::whole; ++k) {
+                by_date[k] = -0.5 * result[k] / static_cast<double>(dates.life);
+            }
+        } else if (put.first() == 0U) {
+            std::ranges::copy(first_numbers_by_date(put), by_date + NetworkInputs::whole);
+        }
+    }
 }
 
 // --- Prices from the terms -----------------------------------------------------------------------
 
 // The terms of one problem in the form that the pricer takes. With Greeks, `found` also has their
-// derivatives for the rate and then for the volatility, unless `constant` says that they are zero.
+// derivatives for the rate and then for the volatility, and how they change per year from day to
+// day, unless `constant` says that all of that is zero.
 template <bool greeks>
 [[nodiscard]] SingleCorrections<greeks> corrections_from(const double* const found,
                                                          const SinglePut<greeks>& put,
@@ -137,9 +152,24 @@ template <bool greeks>
             numbers[correction_terms] = sum;
         }
     });
-    if (dates.count == 0U) {
-        result.gaps_by_date =
-            put.start_gaps_by_date() + (1.0F / root) * sum_at(late.by_date, found);
+    if constexpr (greeks) {
+        const double* const by_date = constant ? nullptr : found + parts<greeks> * terms;
+        if (dates.count == 0U) {
+            const Wide along = sum_at(late.by_date, found);
+            result.gaps_by_date = put.start_gaps_by_date() + (1.0F / root) * along;
+            result.moved_gaps = (-1.0F / root) * (0.5F * sum_at(late.gaps, found) + along);
+            if (by_date != nullptr) {
+                result.moved_gaps += root * sum_at(late.gaps, by_date);
+            }
+        } else if (by_date != nullptr) {
+            float sum = 0.0F;
+            for (std::size_t k = 0; k < correction_terms; ++k) {
+                result.first_terms_by_date[k] =
+                    static_cast<float>(by_date[late_correction_terms + k]);
+                sum += result.first_terms_by_date[k];
+            }
+            result.first_terms_by_date[correction_terms] = sum;
+        }
     }
     return result;
 }
@@ -157,9 +187,11 @@ class Trial {
         : put_(terms_of(problem), spot, 1.0, problem.volatility) {
         put_.start();
     }
-    [[nodiscard]] PriceAndDelta operator()(const std::array<double, terms>& found) {
+    // If the put `waits`, nobody may exercise it right now.
+    [[nodiscard]] PriceAndDelta operator()(const std::array<double, terms>& found,
+                                           const bool waits) {
         put_.finish(corrections_from<true>(found.data(), put_, true));
-        const dp::fast::AllGreeks all = put_.quote();
+        const dp::fast::AllGreeks all = waits ? put_.quote_of_waiting() : put_.quote();
         return {all.price, all.delta};
     }
     // Calls `action` for the place of each term that this problem uses.
@@ -189,26 +221,27 @@ void write_all(const dp::fast::AllGreeks& quote, double* const results, const st
 extern "C" {
 
 // What the network sees of each problem: 4 numbers of the option, and then 18 for each of its 14
-// periods, or zeros. With `slopes`, there follow their derivatives for the rate, and then for the
-// volatility. `used` gets two numbers for each problem: the first period with terms, and the number
-// of dividends.
+// periods, or zeros. With `slopes`, there follow their derivatives for the rate, then those for the
+// volatility, and then how they change per year from day to day. `used` gets two numbers for each
+// problem: the first period with terms, and the number of dividends.
 const char* dp_dividend_inputs(const std::size_t rows, const double* const problems,
                                const std::int32_t slopes, double* const result,
                                std::int32_t* const used) {
     return for_each_problem(rows, problems, [&](const std::size_t row, const auto& problem) {
         slopes != 0
-            ? find_inputs<true>(problem, result + row * parts<true> * inputs, used + 2U * row)
+            ? find_inputs<true>(problem, result + row * rows_of<true> * inputs, used + 2U * row)
             : find_inputs<false>(problem, result + row * inputs, used + 2U * row);
     });
 }
 
 // Prices and deltas: for each problem first the prices at all its spots, and then the deltas. If
+// `waiting` is not null, it says for each of them whether nobody may exercise the put right now. If
 // `step` is positive, `reactions` gets how each of these numbers changes with each term: its change
 // when the term rises by `step`, per unit. All reactions of a put that is exercised are zero.
 const char* dp_dividend_prices(const std::size_t rows, const std::size_t spots,
                                const double* const problems, const double* const spot,
-                               const double* const found, const double step, double* const results,
-                               float* const reactions) {
+                               const std::uint8_t* const waiting, const double* const found,
+                               const double step, double* const results, float* const reactions) {
     return for_each_problem(rows, problems, [&](const std::size_t row, const auto& problem) {
         std::array<double, terms> moved;
         std::copy_n(found + row * terms, terms, moved.begin());
@@ -219,10 +252,11 @@ const char* dp_dividend_prices(const std::size_t rows, const std::size_t spots,
         }
         for (std::size_t place = 0; place < spots; ++place) {
             Trial trial(problem, spot[row * spots + place]);
-            const PriceAndDelta here = trial(moved);
+            const bool waits = waiting != nullptr && waiting[row * spots + place] != 0;
+            const PriceAndDelta here = trial(moved, waits);
             prices[place] = here.price;
             prices[spots + place] = here.delta;
-            if (by_price == nullptr || here.exercised()) {
+            if (by_price == nullptr || (!waits && here.exercised())) {
                 continue;
             }
             trial.each_term([&](const std::size_t term) {
@@ -230,8 +264,8 @@ const char* dp_dividend_prices(const std::size_t rows, const std::size_t spots,
                 // If the put is exercised after the move, the move was too large.
                 for (double move = step; move > 0.05 * step; move *= 0.4) {
                     moved[term] = own + move;
-                    const PriceAndDelta there = trial(moved);
-                    if (!there.exercised()) {
+                    const PriceAndDelta there = trial(moved, waits);
+                    if (waits || !there.exercised()) {
                         by_price[place * terms + term] =
                             static_cast<float>((there.price - here.price) / move);
                         by_price[(spots + place) * terms + term] =
@@ -257,14 +291,15 @@ const char* dp_dividend_europeans(const std::size_t rows, const double* const pr
 }
 
 // The same for American puts, with the terms of a network. Here the terms come with their
-// derivatives: 80 terms, 80 derivatives for the rate, and 80 for the volatility.
+// derivatives: 80 terms, 80 derivatives for the rate, 80 for the volatility, and how the 80 terms
+// change per year from day to day.
 const char* dp_dividend_quotes(const std::size_t rows, const double* const problems,
                                const double* const spot, const double* const found,
                                double* const results) {
     return for_each_problem(rows, problems, [&](const std::size_t row, const auto& problem) {
         SinglePut<true> put(terms_of(problem), spot[row], 1.0, problem.volatility);
         put.start();
-        put.finish(corrections_from<true>(found + row * parts<true> * terms, put, false));
+        put.finish(corrections_from<true>(found + row * rows_of<true> * terms, put, false));
         write_all(put.quote(), results, row);
     });
 }

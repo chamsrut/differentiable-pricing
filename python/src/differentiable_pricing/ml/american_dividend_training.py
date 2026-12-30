@@ -48,6 +48,10 @@ BATCH: Final = 64  # problems whose derivatives are in memory at the same time
 # The errors of one problem mostly change together. Directions that add less than this to its
 # curvature, relative to the largest one, are left out. About a third of them are left.
 SMALLEST_DIRECTION: Final = 1e-7
+MOST_DAMPING: Final = 1e3  # with more, a step changes nothing
+# Prices are in single precision. With 10,000 problems, their rounding changes the loss by a few
+# times this part of it. With 200,000, it is less than this.
+ROUNDING: Final = 1e-5
 DIRECTIONS: Final = 4096  # so many are added to a curvature at once, because that is faster
 
 
@@ -62,6 +66,11 @@ class Examples:
     spots: np.ndarray
     price: np.ndarray
     delta: np.ndarray
+
+    @property
+    def held(self) -> np.ndarray:
+        """Which puts are worth more than what they pay if someone exercises them right now."""
+        return self.delta > -1.0
 
     def __len__(self) -> int:
         return len(self.problems)
@@ -119,6 +128,9 @@ class Settings:
     # more than the second number times its size, it is not used.
     bend_step: float
     most_bend: float
+    # The training ends early if this many steps lowered the loss by less than this part of it.
+    patience: int
+    least_progress: float
 
 
 # --- Processes ------------------------------------------------------------------------------------
@@ -184,6 +196,17 @@ class Share(ABC):
 
     There is a class for each kind of network, which says how the errors depend on the weights. All
     sums are over the problems of this worker.
+
+    Delta jumps where a put changes from being held to being exercised right now, even if its price
+    is almost right. A jump can keep every step of the training from being worth it. So training
+    looks at puts close to today's boundary in its own way:
+
+    - If the label holds a put, the network holds it as well, even if its boundary is too high.
+      Otherwise the put would also teach it nothing, because its price would not depend on the
+      weights. This never makes an error of a price smaller.
+    - If the label exercises a put, only its price counts, and not its delta.
+
+    ``validation_values`` are those of the pricer, without any of this.
     """
 
     def __init__(
@@ -209,6 +232,12 @@ class Share(ABC):
         # At the weights of the last call of `begin`: the errors, and how much each one counts.
         self._errors = np.empty(0)
         self._factors = np.empty(0)
+
+    def errors_of(self, values: np.ndarray) -> np.ndarray:
+        """The errors that count, from prices and deltas as (problems, 2, spots)."""
+        errors = self.goal.errors(values, self.examples)
+        errors[:, 1] *= self.examples.held
+        return errors
 
     @abstractmethod
     def errors(self, weights: np.ndarray) -> np.ndarray:
@@ -313,18 +342,22 @@ class CorrectionShare(Share):
 
     def errors(self, weights: np.ndarray) -> np.ndarray:
         examples = self.examples
-        values = self.pricer.prices(examples.problems, examples.spots, self._terms(weights))
-        return self.goal.errors(values, examples)
+        return self.errors_of(
+            self.pricer.prices(
+                examples.problems, examples.spots, self._terms(weights), examples.held
+            )
+        )
 
     def prepare(self, weights: np.ndarray) -> np.ndarray:
         examples = self.examples
         self._weights = torch.from_numpy(weights)
         values, self._reactions = self.pricer.reactions(
-            examples.problems, examples.spots, self._terms(weights), self.settings.reaction_step
+            *(examples.problems, examples.spots, self._terms(weights)),
+            *(self.settings.reaction_step, examples.held),
         )
         self._reactions[:, 0] /= (self.goal.price * examples.spots[..., None]).astype(np.float32)
-        self._reactions[:, 1] /= np.float32(self.goal.delta)
-        return self.goal.errors(values, examples)
+        self._reactions[:, 1] *= (examples.held[..., None] / self.goal.delta).astype(np.float32)
+        return self.errors_of(values)
 
     def _from_reactions(self, rows: np.ndarray, reactions: np.ndarray) -> Tensor:
         """The derivatives of some numbers for the weights, from those for the terms."""
@@ -381,7 +414,7 @@ class State:
 
 
 class Trainer:
-    """Trains until the time is over. ``run`` does everything."""
+    """Trains until the time is over or the loss hardly falls any more. ``run`` does everything."""
 
     def __init__(
         self,
@@ -392,8 +425,12 @@ class Trainer:
         examples: Examples,
         validation: Examples,
         cores: int | None = None,
+        penalty: Tensor | None = None,
     ) -> None:
-        """``make_share`` gets the arguments of ``Share`` and runs in the worker processes."""
+        """``make_share`` gets the arguments of ``Share`` and runs in the worker processes.
+
+        ``penalty`` says what the square of each weight adds to the loss.
+        """
         self.goal = goal
         self.settings = settings
         self.state = State(first_weights, settings.first_damping)
@@ -401,6 +438,7 @@ class Trainer:
         self._counts = np.array([examples.price.size, validation.price.size])
         self._problems = len(examples)
         self._weights = len(first_weights)
+        self._penalty = torch.zeros_like(first_weights) if penalty is None else penalty
         self._curvatures = shared_zeros(self.cores + 1, self._weights, self._weights)
 
         def make(index: int) -> Share:
@@ -414,8 +452,12 @@ class Trainer:
     def close(self) -> None:
         self._workers.close()
 
+    def _loss(self, of_errors: float, weights: Tensor) -> float:
+        """The loss, from what the errors of all problems add up to."""
+        return of_errors / self._problems + float((self._penalty * weights * weights).sum())
+
     def loss(self, weights: Tensor) -> float:
-        return sum(self._workers.run("loss", weights.numpy())) / self._problems
+        return self._loss(sum(self._workers.run("loss", weights.numpy())), weights)
 
     def validate(self, weights: Tensor) -> tuple[float, float]:
         """The RMSE of price and delta on the validation set, for the weights of a model file."""
@@ -428,12 +470,14 @@ class Trainer:
         settings, state = self.settings, self.state
         here = state.weights
         found = self._workers.run("begin", here.numpy())
-        before = sum(each[0] for each in found) / self._problems
+        before = self._loss(sum(each[0] for each in found), here)
         price, delta = np.sqrt(sum(each[1] for each in found) / self._counts[0])
         gradient = torch.from_numpy(sum(each[2] for each in found) / self._problems)
+        gradient += self._penalty * here
         self._workers.run("curvature")
         self._workers.run("add_curvatures")
         curvature = torch.from_numpy(self._curvatures[-1]) / self._problems
+        curvature.diagonal().add_(self._penalty)
         # Damping keeps a step small in directions that the errors hardly depend on. The mean of the
         # diagonal protects weights that seem to have no effect at all.
         diagonal = curvature.diagonal().clone()
@@ -466,23 +510,29 @@ class Trainer:
                 trials[power] = try_damping(power)
             return trials[power][0]
 
-        # Walk towards less damping while that helps, otherwise towards more.
+        # Walk towards less damping while the loss does not rise, otherwise towards more. If it is
+        # higher than before, only more damping surely helps: it makes the step shorter and turns it
+        # downhill. Two losses are the same if only rounding tells them apart.
+        rounding = ROUNDING * before
         best = 0
-        direction = -1 if loss_with(-1) < loss_with(0) else 1
+        direction = -1 if loss_with(-1) <= min(loss_with(0), before) + rounding else 1
         while len(trials) < settings.most_damping_trials and (
-            loss_with(best + direction) < loss_with(best)
+            loss_with(best - 1) <= min(loss_with(best), before) + rounding
+            if direction < 0
+            else loss_with(best + 1) < loss_with(best) - rounding
+            or loss_with(best) > before + rounding
         ):
             best += direction
         after, moved, bent = trials[best]
-        state.damping *= settings.damping_factor**best
-        if after < before:
+        state.damping = min(state.damping * settings.damping_factor**best, MOST_DAMPING)
+        if after <= before + rounding:
             state.weights = moved
         else:
-            state.damping *= settings.damping_factor**2
+            after = before
         state.step += 1
         return {
             "loss": before,
-            "after": min(after, before),
+            "after": after,
             "damping": state.damping,
             "trials": len(trials),
             "bent": bent,
@@ -490,11 +540,19 @@ class Trainer:
             "delta_rmse": float(delta * self.goal.delta),
         }
 
+    def has_converged(self) -> bool:
+        """Whether the last steps together hardly lowered the loss."""
+        losses = [line["after"] for line in self.state.history[-1 - self.settings.patience :]]
+        enough = len(losses) > self.settings.patience
+        return enough and losses[-1] > (1.0 - self.settings.least_progress) * losses[0]
+
     def run(self, report: Callable[[dict[str, Any]], None], save: Callable[[State], None]) -> None:
-        """Trains until the time is over. Saves after every step, so a stopped run continues."""
+        """Trains until the end. Saves after every step, so a stopped run continues."""
         state = self.state
         before, start = state.seconds, time.monotonic()
-        while before + time.monotonic() - start < self.settings.seconds:
+        while (
+            before + time.monotonic() - start < self.settings.seconds and not self.has_converged()
+        ):
             line = self.step()
             price, delta = self.validate(state.weights)
             if price < state.best_rmse:

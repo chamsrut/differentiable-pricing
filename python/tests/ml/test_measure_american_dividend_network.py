@@ -21,55 +21,83 @@ CONFIG = settings.load_networks()
 # --- Greeks from shifted inputs -------------------------------------------------------------------
 
 
-def values_of(function: Any, widths: np.ndarray) -> np.ndarray:
-    """A function of the shift, at all places that `slopes` needs."""
-    shifts = np.array([-1.0, 1.0])[:, None, None] * np.outer(greeks.WINDOWS, greeks.STEPS)
-    return function(widths[:, None, None, None] * shifts)
+def places(widths: np.ndarray) -> np.ndarray:
+    """All shifts that `slopes` and `mismatches` need."""
+    shifts = greeks.SIDES[:, None, None] * np.outer(greeks.WINDOWS, greeks.STEPS)
+    return widths[:, None, None, None] * shifts
 
 
 def test_the_slope_of_a_smooth_function() -> None:
     widths = np.array([0.02, 0.2])
-    found, errors = greeks.slopes(values_of(lambda x: np.exp(2.0 * x), widths), widths)
+    found, errors = greeks.slopes(np.exp(2.0 * places(widths)), widths)
     np.testing.assert_allclose(found, 2.0, atol=1e-6)
     assert (errors < 1e-6).all()
 
 
 def test_the_standard_error_covers_rounding() -> None:
-    source = np.random.default_rng(5)
     widths = np.full(2000, 0.1)
-
-    def rounded(x: np.ndarray) -> np.ndarray:
-        return np.sin(x) + 1e-6 * source.normal(size=x.shape)
-
-    found, errors = greeks.slopes(values_of(rounded, widths), widths)
+    shifts = places(widths)
+    noise = 1e-6 * np.random.default_rng(5).normal(size=shifts.shape)
+    found, errors = greeks.slopes(np.sin(shifts) + noise, widths)
     scores = (found - 1.0) / errors
     assert np.sqrt(np.mean(scores**2)) == pytest.approx(1.0, abs=0.2)
     # Two prices at the same distance would have an error of 1.4e-6 / 0.2.
     assert np.sqrt(np.mean((found - 1.0) ** 2)) < 2e-5
 
 
+def with_a_kink(at: list[float]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Functions with a slope of 1 below a kink and 4 above it, with their slopes and widths."""
+    widths = np.ones(len(at))
+    shifts, kinks = places(widths), np.array(at)[:, None, None, None]
+    return shifts + 3.0 * np.maximum(0.0, shifts - kinks), 1.0 + 3.0 * (shifts > kinks), widths
+
+
 def test_a_kink_only_spoils_the_wide_windows() -> None:
-    widths = np.array([1.0, 1.0])
-    kinks = np.array([0.1, 0.01])[:, None, None, None]
-    found, errors = greeks.slopes(
-        values_of(lambda x: x + 3.0 * np.maximum(0.0, x - kinks), widths), widths
-    )
+    values, _, widths = with_a_kink([0.1, 0.01, 0.0])
+    found, errors = greeks.slopes(values, widths)
     assert found[0] == pytest.approx(1.0, abs=1e-9)
     assert errors[0] < 1e-9
-    assert errors[1] > 1e-3  # no window is narrow enough
+    # No window is narrow enough for the second one. The third one has its kink at the put itself.
+    assert (errors[1:] > 1e-3).all()
+
+
+def test_the_average_over_a_window_is_right_across_a_kink() -> None:
+    values, slopes, widths = with_a_kink([0.1, 0.01, -0.01])
+    held = np.ones(values.shape, dtype=bool)
+    assert (greeks.mismatches(values, slopes, held, widths) < 0.15).all()
+    wrong = greeks.mismatches(values, slopes + 0.5, held, widths)
+    np.testing.assert_allclose(wrong, 0.5, atol=0.15)
+    np.testing.assert_allclose(
+        greeks.mismatches(np.sin(values), np.cos(values), held, widths)[0], 0.0, atol=1e-6
+    )
+
+
+def test_an_exercised_put_says_nothing_about_the_greeks_of_others() -> None:
+    values, slopes, widths = with_a_kink([5.0])
+    held = np.ones(values.shape, dtype=bool)
+    held[:, 0, :, -1] = False  # the lowest place in each window
+    values[~held] = 7.0
+    found = greeks.mismatches(values, slopes + 0.5, held, widths)
+    np.testing.assert_allclose(found, 0.5, atol=1e-9)
+    held[:, 1, :, -1] = False
+    assert np.isnan(greeks.mismatches(values, slopes, held, widths)).all()
 
 
 def test_shifts_give_the_greeks_of_european_puts() -> None:
     problems, spots = models.random_problems(300, seed=41)
     exact = greeks.as_judged(models.pricer().europeans(problems, spots), spots)[:, 1:]
-    found, errors = greeks.from_shifts(models.pricer().europeans, problems, spots)
+    shifted = greeks.from_shifts(models.pricer().europeans, problems, spots)
     limits = CONFIG["limits"]["all"]
     for index, name in enumerate(greeks.GREEKS):
         tenth = 0.1 * limits[f"{name}_rmse"]
-        clear = errors[:, index] < 0.3 * tenth
+        clear = shifted.errors[:, index] < 0.3 * tenth
         assert clear.mean() > 0.98
-        difference = (exact - found)[clear, index]
+        difference = (exact - shifted.slopes)[clear, index]
         assert np.sqrt(np.mean(difference**2)) < 0.3 * tenth, name
+        # A European put may be worth less than exercise, and then this check leaves it out.
+        found = shifted.mismatches[np.isfinite(shifted.mismatches[:, index]), index]
+        assert len(found) > 200
+        assert np.sqrt(np.mean(found**2)) < tenth, name
         assert np.abs(exact[:, index]).max() > 30.0 * tenth  # there is something to compare
 
 
@@ -81,7 +109,7 @@ def programs(tmp_path_factory: pytest.TempPathFactory) -> measure.Programs:
     return measure.Programs(tmp_path_factory.mktemp("programs"))
 
 
-SMALL = {**CONFIG, "greeks": {**CONFIG["greeks"], "seed": 6, "puts": 120, "most_left_out": 0.05}}
+SMALL = {**CONFIG, "greeks": {**CONFIG["greeks"], "seed": 6, "puts": 120, "most_by_average": 0.05}}
 
 
 def test_a_model_file_passes(programs: measure.Programs) -> None:
@@ -92,10 +120,12 @@ def test_a_model_file_passes(programs: measure.Programs) -> None:
     )
     checks = report["checks"]
     assert set(checks["test_vectors"]) == {"price", *greeks.GREEKS}
-    assert set(checks["greeks"]) == set(greeks.GREEKS)
+    assert set(checks["greeks"]) == set(checks["by_average"]) == set(greeks.GREEKS)
     assert report["greeks"]["all"]["puts"] == 120
     assert report["greeks"]["own_error_corrected"]["puts"] == 0  # only the other design does that
-    assert report["greeks"]["all"]["theta"]["compared"] > 114
+    listed = [each["greek"] for each in report["puts_by_average"]]
+    for name, check in checks["by_average"].items():
+        assert 120 * check["value"] == pytest.approx(listed.count(name))
 
 
 def test_puts_near_the_boundary_are_counted_on_their_own(programs: measure.Programs) -> None:
@@ -120,10 +150,26 @@ def test_a_wrong_greek_or_a_wrong_result_fails(
     differences = measure.largest_differences(programs, model)
     assert differences["vega"] == pytest.approx(3e-5, rel=0.02)
     assert differences["rho"] < 1e-7
-    monkeypatch.setattr(measure, "price", lambda *arguments: np.nan * real(*arguments))
-    found = measure.compare_greeks(SMALL, programs, model)
-    for checks in (found["rmse"], found["left_out"]):
-        assert not any(check["passed"] for check in checks.values())
+
+
+@pytest.mark.parametrize("first", [0, 1])
+def test_a_result_without_a_number_fails(
+    first: int, programs: measure.Programs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, model = measure.price, models.FOLDER / "dividends_plain"
+
+    def missing(*arguments: Any) -> np.ndarray:
+        results = real(*arguments).copy()
+        results[:, first:] = np.nan
+        return results
+
+    monkeypatch.setattr(measure, "price", missing)
+    if first == 0:
+        with pytest.raises(RuntimeError, match="have no price"):
+            measure.compare_greeks(SMALL, programs, model)
+    else:
+        found = measure.compare_greeks(SMALL, programs, model)
+        assert not any(check["passed"] for check in found["rmse"].values())
 
 
 def test_the_reader_gives_back_the_test_vectors(tmp_path: Path) -> None:

@@ -14,7 +14,6 @@ All prices come from the C++ program, so the errors include its rounding.
 from __future__ import annotations
 
 import argparse
-import math
 import os
 import shutil
 import subprocess
@@ -105,13 +104,14 @@ def refused_files(programs: Programs, model: Path) -> dict[str, bool]:
     return refused
 
 
-def random_puts(config: Mapping[str, Any], programs: Programs) -> tuple[np.ndarray, np.ndarray]:
-    """Puts of the promised range that nobody should exercise today, and one spot for each."""
+def random_puts(
+    config: Mapping[str, Any], programs: Programs, model: Path
+) -> tuple[np.ndarray, np.ndarray]:
+    """Puts of the promised range that the network does not exercise today, one spot for each."""
     count, drawn = config["greeks"]["puts"], 2 * config["greeks"]["puts"]
-    problems = config["problems_settings"]
     asked = request(
-        problems["range"]["promised"],
-        problems["strata"],
+        config["ranges"]["promised"],
+        config["problems_settings"]["strata"],
         [
             *(("seed", config["greeks"]["seed"]), ("partition", 0), ("first_row", 0)),
             *(("rows", drawn), ("corners", 0), ("spots", 1), ("everything", 0)),
@@ -121,41 +121,67 @@ def random_puts(config: Mapping[str, Any], programs: Programs) -> tuple[np.ndarr
     command = [str(programs.path("dp_generate_dividends"))]
     output = subprocess.run(command, input=asked, stdout=subprocess.PIPE, check=True).stdout
     rows = np.frombuffer(output, fields(columns("train", spots=1)))
-    rows = rows[rows["price"] > 1.0 - rows["spot"] + 1e-12][:count]
-    if len(rows) != count:
-        raise RuntimeError("too many of the random puts are exercised today")
-    return problems_of(rows), rows["spot"]
+    problems, spots = problems_of(rows), rows["spot"]
+    held = greeks.is_held(price(programs, model, problems, spots)[:, 0], spots)
+    chosen = np.flatnonzero(held)[:count]
+    if len(chosen) != count:
+        raise RuntimeError("too many of the random puts are exercised today or have no price")
+    return problems[chosen], spots[chosen]
 
 
 def compare_greeks(config: Mapping[str, Any], programs: Programs, model: Path) -> dict[str, Any]:
-    """The exact Greeks against shifted inputs."""
+    """The exact Greeks against shifted inputs.
+
+    If the slope at a put is not sure enough, what counts is the average over a window. There is a
+    list of all these puts, because they lie next to the switches of the pricer.
+    """
     settings = config["greeks"]
-    problems, spots = random_puts(config, programs)
+    problems, spots = random_puts(config, programs, model)
     quotes = partial(price, programs, model)
     here = quotes(problems, spots)
     exact = greeks.as_judged(here[:, : len(GREEKS)], spots)[:, 1:]
-    shifted, doubts = greeks.from_shifts(quotes, problems, spots)
+    shifted = greeks.from_shifts(quotes, problems, spots)
+    differences = exact - shifted.slopes
+    allowed = {
+        name: settings["share_of_limit"] * config["limits"]["all"][f"{name}_rmse"]
+        for name in greeks.GREEKS
+    }
+    sure = shifted.errors <= settings["most_doubt"] * np.array(list(allowed.values()))
+    errors = np.where(sure, differences, shifted.mismatches)
 
-    deviation = problems[:, 2] * np.sqrt(problems[:, 3])
-    corrected = np.log(spots) - here[:, -1] < ERROR_REACH * deviation
+    # Infinite if nobody would exercise the put today at any spot.
+    boundary = np.nan_to_num(here[:, -1], nan=-np.inf)
+    above = (np.log(spots) - boundary) / (problems[:, 2] * np.sqrt(problems[:, 3]))
     groups = {
         "all": np.ones(len(spots), dtype=bool),
-        "own_error_corrected": corrected,
-        "others": ~corrected,
+        "own_error_corrected": above < ERROR_REACH,
+        "others": above >= ERROR_REACH,
     }
     result: dict[str, Any] = {name: {"puts": int(group.sum())} for name, group in groups.items()}
-    allowed, left_out = {}, {}
-    for index, name in enumerate(greeks.GREEKS):
-        allowed[name] = settings["share_of_limit"] * config["limits"]["all"][f"{name}_rmse"]
-        clear = doubts[:, index] <= settings["most_doubt"] * allowed[name]
-        left_out[name] = 1.0 - float(clear.mean())
-        for title, group in groups.items():
-            if (group & clear).any():
-                errors = (exact - shifted)[group & clear, index]
-                result[title][name] = {"compared": len(errors), **describe(errors)}
-    found = {name: result["all"].get(name, {"rmse": math.nan})["rmse"] for name in allowed}
-    most = dict.fromkeys(allowed, settings["most_left_out"])
-    return {"rmse": compare(found, allowed), "left_out": compare(left_out, most), "groups": result}
+    for title, group in groups.items():
+        if group.any():
+            for index, name in enumerate(greeks.GREEKS):
+                result[title][name] = describe(errors[group, index])
+    by_average = [
+        {
+            "greek": greeks.GREEKS[index],
+            "put": int(put),
+            "deviations_above_boundary": float(above[put]),
+            "difference_from_slope": float(differences[put, index]),
+            "standard_error_of_slope": float(shifted.errors[put, index]),
+            "difference_from_average": float(shifted.mismatches[put, index]),
+        }
+        for index, put in np.argwhere(~sure.T)
+    ]
+    rmse = {name: result["all"][name]["rmse"] for name in allowed}
+    shares = dict(zip(allowed, (1.0 - sure.mean(0)).tolist(), strict=True))
+    most = dict.fromkeys(allowed, settings["most_by_average"])
+    return {
+        "rmse": compare(rmse, allowed),
+        "by_average": compare(shares, most),
+        "groups": result,
+        "puts_by_average": by_average,
+    }
 
 
 def measure_model_file(
@@ -167,7 +193,7 @@ def measure_model_file(
     checks = {
         "test_vectors": vectors,  # C++ against Python
         "greeks": shifted["rmse"],  # against shifted inputs
-        "left_out": shifted["left_out"],  # of the comparison with shifted inputs
+        "by_average": shifted["by_average"],  # share of the puts whose slope is not sure enough
     }
     passed = [report_checks(title, each) for title, each in checks.items()]
     return {
@@ -175,6 +201,7 @@ def measure_model_file(
         "checks": checks,
         "changed_files_refused": refused,
         "greeks": shifted["groups"],
+        "puts_by_average": shifted["puts_by_average"],
     }
 
 
