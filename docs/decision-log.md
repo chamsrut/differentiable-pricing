@@ -2105,3 +2105,61 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md), DEC-063,
   DEC-067, DEC-068, DEC-069, DEC-070
+
+### DEC-072 — Before the first rental of task 10C, the pricer and its training are corrected
+
+- **Status:** Active, except for the last change to the training. That one is proposed, and no
+  attempt starts before the project owner has approved it
+- **Context:** The first rental was approved (DEC-071) but had not started when a test of gate 6
+  showed a flaw. With a small test network, prices of puts fell while the volatility rose. That
+  happened on 483 of 16,000 random lines, by up to 7e-4 of spot, and the limit is 1e-6. In 481 of
+  these cases, the best plan at the beginning of the fall is to wait for the next dividend and to
+  exercise right after it. This plan has a price in closed form without the volatility, and the put
+  is worth only a tiny bit more. The pricer still took the price from the formula with the network,
+  whose small errors depend on the volatility. Training makes them smaller, but not small enough on
+  every line. So the rental was paused. Tests of the training with the corrected pricer then showed
+  two more defects, in the code for the training.
+- **Decision:**
+  - **The pricer knows what waiting is worth.** The tiny extra value has a closed form, too. It
+    follows from the Black–Scholes equation next to the boundary right after the ex-date. The
+    smaller this extra value is, the closer the pricer has to stay to it. A small difference hardly
+    changes, a large one nearly vanishes, and at the limit between them it is halved. For a tiny
+    extra value, that limit is 20% of it, or more where the closed form is less accurate. The limit
+    grows faster than the extra value: at 1e-4 of the strike, which is the largest error that the
+    task allows, both are about the same. The correction ends where the pricer finds an extra value
+    of 4e-3 of the strike.
+  - **How accurate the closed form is.** On random puts from the promised range with extra values
+    from 1e-5 to 4e-3 of the strike, it was within 10% for nine of ten, and within 30% for more than
+    99 of 100. It is too low if the next dividend soon ends the time in which exercise pays. Outside
+    the promised range, where that dividend is worth 70% to 100% of the interest until then, it can
+    be several times too low.
+  - **The training leaves this correction out**, so it keeps the goal that was approved. Where the
+    closed form counts, a price hardly reacts to the network, or it even moves the wrong way. The
+    errors on `validation` are those of the finished pricer, with the correction.
+  - **Reactions next to today's boundary were wrong.** The training raises each number of the
+    network a little to see what changes. If that moved the boundary past the spot, the reaction of
+    delta was wrong, often even its sign. One such put stopped a test. Now the number falls instead.
+  - **Proposed: better steps.** A step also follows the bend of the errors (DEC-068). The bend is a
+    second difference. Late in a training, its rounding errors are as large as the step, and then it
+    makes most steps worse. So a step uses the bend only where that lowers the goal. After that, the
+    step is corrected up to five times for the errors that are really found at its end. This uses the
+    same derivatives, which take most of the time. `most_corrections = 5` is the only new setting. If
+    a step brings nothing that rounding errors cannot explain, the search for the damping also
+    starts anew once. These choices rest on tests of the code, too.
+- **Consequences:** No limit, no budget, no range, and no network changes. A price takes about 3%
+  longer.
+  - **The falls.** With the same test network, 4 of the 16,000 lines still fall by more than 1e-6.
+    On the three that matter, by up to 4.5e-5, the test network itself is wrong by about 1e-4. Gate
+    6 will judge a trained network.
+  - **The correction can also make a price worse.** This shows with the exact boundary in place of a
+    network. On 4.8 million puts from the promised range, a quarter of them at its corners, the RMSE
+    fell from 5.4e-7 to 4.8e-7 of spot, but some errors grew, by up to 6.3e-6. Outside the promised
+    range, in the gap that DEC-069 leaves out, one grew by 1.4e-4. The pricer must not use the
+    network there.
+  - **The training.** From the same start, the goal of a test training fell by 16% in seven steps,
+    and before by 4%. After 50 steps from the beginning, the price RMSE on other problems was 2.9e-6
+    of spot instead of 3.4e-6. The largest error, 1.9e-4 after 60 steps, and the RMSE of delta,
+    1.3e-4, still miss their limits of 1e-4 in this test, which has a twentieth of the data.
+- **Authoritative links:**
+  [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#exact-form),
+  DEC-062, DEC-068, DEC-069, DEC-071

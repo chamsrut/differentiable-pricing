@@ -117,3 +117,6 @@ most_damping_trials = 8
 # step by more than the second number times its size.
 bend_step = 0.1
 most_bend = 1.5
+# Then a step is corrected for the errors at its end, with the same derivatives, up to this many
+# times.
+most_corrections = 5

@@ -12,7 +12,8 @@ the fastest classical method, and the limit is 80%. No network has been trained,
 and no machine has been rented for this task. Some parts of the plan changed before that: [the
 networks](#attempts), [their training](#dataset-and-training), [one edge of the
 range](#open-values), and [which puts count for gamma](#errors). The project owner approved these
-changes, and the first rental (DEC-071).
+changes, and the first rental (DEC-071). Before it started, a test found a flaw in the pricer and
+two in the code for the training. They are corrected (DEC-072).
 
 This is step 3 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -106,7 +107,7 @@ crosses it.
 
 All amounts are in units of the strike. Dividend $D_i$ falls on the ex-date $t_i$. The code is
 `cpp/fast/src/dividend_*.hpp`. This table describes the pricer that passed gate 2. It differs from
-the first draft in several places, which DEC-067, DEC-069, and DEC-070 list.
+the first draft in several places, which DEC-067, DEC-069, DEC-070, and DEC-072 list.
 
 | Part | Form |
 |---|---|
@@ -119,6 +120,7 @@ the first draft in several places, which DEC-067, DEC-069, and DEC-070 list.
 | The stock after dividends | $S_u=Se^{\mu u+\sigma W_u}-\sum_jD_je^{\mu(u-t_j)+\sigma(W_u-W_{t_j})}$ with $\mu=r-q-\sigma^2/2$. Let $\ell=W_u+\sum_jb_jW_{t_j}$, where $b_j$ is dividend $j$ relative to the boundary. As $\ell$ rises, the mean of $S_u$ for that $\ell$ passes every positive level exactly once. So the chance of $S_u<B$ is one normal probability. The dividends are gathered in at most three groups for this. The European price also gets a term for the variance that is left |
 | A spot of zero | In the project's dividend model, the spot stops at zero. So the formula subtracts a put with the last dividend as its strike. It also adds the exercise of a stock that is worth less than about one dividend. Both only matter for a large dividend, and otherwise they are skipped |
 | Known error | At today's boundary, a put that is held is worth what exercise pays. The pricer measures its error there and subtracts it. The share that it subtracts falls to zero over the next $0.25\,\sigma\sqrt T$ in $\ln S$ |
+| Waiting for the first ex-date | If it is best to wait for the first ex-date and to exercise right after it, a put is worth $(K+D_1)e^{-rt_1}-Se^{-qt_1}$ and a small extra value. Let $B$ be the boundary right after the ex-date, $Y=B+D_1$, and $z=\ln(y/Y)$ for the stock $y$ just before it. The extra value is $V=e^{-rt_1}\,\mathbb{E}[h(y)]$ with $h=\frac{rK-qB}{\sigma^2}\big(\frac YB\big)^2z^2e^{cz}$ above $Y$ and $h=0$ below. Here $c=1+\frac23\frac YB\Big[\frac{b'-r+q}{\sigma^2}-1-\frac{qB}{2(rK-qB)}\Big]$, where $b'$ is how fast the start curve of $\ln B$ rises per year. If the integrals give $V+\Delta$ instead, the pricer uses $V+\Delta/(1+(\Delta/L)^2)$ with $L=V\,\big(0.2/(1-m^2)^2+V/(10^{-4}K)\big)$. Here $m$ is about the mean of $cz$, and $h$ is less accurate if it is large. So this correction fades between $m^2=0.3$ and $0.9$. It also fades where the integrals give more than $5\cdot10^{-4}K$, and ends at $4\cdot10^{-3}K$ |
 | Inputs of the network | 4 numbers of the option: $r\sqrt t/\sigma$, $q\sqrt t/\sigma$, $\sigma\sqrt t$, and $\sqrt t$, where $t$ is the time from the last ex-date to expiry. For each period, 10 numbers built from $r$, $q$, $\sigma$, the dividend, the length of the period, the time to expiry, and the start curve. A period also sees 5 numbers of the next one and 3 of the one after that. One hidden layer with units $\sqrt{1+x^2}$ turns them into the terms $c_k$. For a period, the inputs also count directly |
 
 **How exact the Greeks are.** They are exact derivatives of the price, with two exceptions:
@@ -508,17 +510,21 @@ An attempt is one training run, or one weight edit together with its comparison.
 - **Method.** Adam first, then second-order steps, in double precision. The step with the lowest
   price RMSE on `validation` is kept.
 
-**Changed before any training (DEC-068 to DEC-071).** The training works like this:
+**Changed before any training (DEC-068 to DEC-072).** The training works like this:
 
 - **Every error is measured after the whole C++ pricer,** with its rounding, its points, and its
   correction at the boundary. The pricer also says how each price and delta reacts to every number
-  that the network returns. So the training needs no labels of the boundary.
+  that the network returns. So the training needs no labels of the boundary. Only the closed form
+  for puts that wait for the first ex-date is left out, because such puts would hardly react to the
+  network. The errors on `validation` include it.
 - **Second-order steps from the beginning, without Adam.** Each step uses all 200,000 problems. It
   finds the change of all weights that makes the squared errors smallest, if the errors were linear
   in the weights. A damping term keeps it close enough for that, and gets smaller or larger as
-  needed. A second term follows how the errors bend along the step (Transtrum and Sethna, 2012). A
-  step may raise the goal by no more than rounding errors do. The network starts with corrections of
-  zero, so its first prices are those of the start curve.
+  needed. A second term follows how the errors bend along the step (Transtrum and Sethna, 2012), if
+  that lowers the goal. Then the step is corrected up to five times for the errors at its end. That
+  uses the same derivatives, which take most of the time. A step may raise the goal by no more than
+  rounding errors do. The network starts with corrections of zero, so its first prices are those of
+  the start curve.
 - **Outliers count less.** The root of a problem's mean squared error, in units of the limits, is
   its size. Far below 10, a problem counts as in the goal above. Above it, its weight falls. A few
   problems at the edge of the trained range would otherwise steer the whole network.
@@ -539,7 +545,8 @@ An attempt is one training run, or one weight edit together with its comparison.
 
 These settings, the units of the network, and the edge of the range come from tests of the code,
 although no choice may rest on such tests. The project owner knew that and approved the exception
-(DEC-071). They are the same for every attempt, and no choice between networks rests on them.
+(DEC-071). The better steps of DEC-072 came later and need their own approval. All settings are the
+same for every attempt, and no choice between networks rests on these tests.
 
 The tests trained the smallest network on 10,000 random problems, a twentieth of the real dataset,
 for 40 to 100 steps. This table shows its errors on 10,000 other problems from the promised range.
@@ -552,13 +559,14 @@ Prices are in millionths of the spot. Neither set belongs to a partition.
 | Units $\sqrt{1+x^2}$ instead of $x/\sqrt{1+x^2}$ | 4.1 | 16 | 190 | 1.3e-4 |
 | Rounding errors and the two rules for puts next to the boundary | 3.6 | 13 | 193 | 1.1e-4 |
 | The penalty for ripples | 3.5 | 13 | 200 | 1.4e-4 |
+| The corrections of DEC-072 | 2.9 | 11 | 188 | 1.3e-4 |
 
 - **The largest error is the main risk.** Its limit is 100 millionths, and the last network reached
-  200. On the problems of its own training that lie in the promised range, the RMSE was 2.1 and the
-  largest error 86. With 20 times as much data, the errors on new problems should come closer to
+  188. On the problems of its own training that lie in the promised range, the RMSE was 1.5 and the
+  largest error 60. With 20 times as much data, the errors on new problems should come closer to
   these, but those on the training problems may rise. The large errors that are left mostly have two
   or three years to expiry and many dividends, or yearly ones.
-- **Delta is above its limit, too.** The last network had 1.4e-4 on new problems, and the limit is
+- **Delta is above its limit, too.** The last network had 1.3e-4 on new problems, and the limit is
   1e-4.
 - **The penalty is for gamma.** Where the labels and the network agree on exercise, its RMSE fell
   from 6.6e-4 to 2.0e-4. The limit is 3e-4.
@@ -750,5 +758,6 @@ session, as described in [../../agent-system.md](../../agent-system.md).
 
 ## Next step
 
-The project owner starts the first rental, which is approved (DEC-071). Meanwhile, the pricers for a
-whole stock, the calls, and the check of the range move into the repository.
+The project owner starts the first rental, which is approved (DEC-071), if they agree with the
+better steps of the training (DEC-072). Meanwhile, the pricers for a whole stock, the calls, and the
+check of the range move into the repository.

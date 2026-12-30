@@ -252,9 +252,14 @@ settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result
 - **Some parts of the plan changed before any training**: the networks of the first attempts, their
   training, one edge of the range, and which puts count for gamma. The project owner approved that
   (DEC-071).
+- **The pricer and its training were corrected** just before the first rental (DEC-072). Prices of
+  puts for which it is best to wait for the next dividend fell while the volatility rose, on 3% of
+  random lines. The pricer now stays close to a closed form there. The training had wrong reactions
+  next to the boundary, and its steps got worse near the end because of rounding errors. One new
+  setting of the training still needs the approval of the project owner.
 - **The main risk is the largest error.** In tests with a twentieth of the data, the smallest
-  network had a price RMSE of 3.5e-6 of spot on new problems, close to the limit of 3e-6. Its
-  largest error was 2.0e-4, and the limit is 1e-4. The RMSE of delta was 1.4e-4, and that limit is
+  network had a price RMSE of 2.9e-6 of spot on new problems, just below the limit of 3e-6. Its
+  largest error was 1.9e-4, and the limit is 1e-4. The RMSE of delta was 1.3e-4, and that limit is
   1e-4, too.
 
 **The first speed comparison missed one limit.** For single prices, the network's pricer was 2.7
@@ -272,19 +277,12 @@ with all Greeks. That is 0.2 to 0.3 ms and 0.5 to 0.7 ms on one core. The plan h
 the accuracy is only known after the training. The pricers for a whole stock and the classical method
 are still prototypes outside the repository.
 
-**Next**, the pricer gets a correction, and the first training rental waits for it.
-`scripts/verda_training.py` rents nothing until then. A first test of the shape (gate 6) with a
-small test network found the reason. On 483 of 16,000 random lines, the price of a put fell while the
-volatility rose, by up to 7e-4 of the spot, and gate 6 allows 1e-6. In 481 of these cases, the best
-plan at the beginning of the fall is to wait for the next dividend and to exercise right after it.
-That has a price in closed form. The pricer still takes it from the formula with the network, whose
-small errors depend on the volatility.
-
-After that, the project owner starts the rental, for the dataset and the first four attempts. It is
-approved (DEC-071). Gate 3 then checks each model file. Meanwhile, the pricers for a whole stock, the
-calls, and the check of the range move into the repository. The plan also settles the condition of
-DEC-062: how the pricer passes from the network to another method without a jump, and how a test
-looks at both sides of every switch.
+**Next**, the project owner starts the rental, for the dataset and the first four attempts, if they
+agree with the new setting of the training. The rental itself is approved (DEC-071). Gate 3 then
+checks each model file. Meanwhile, the pricers for a whole stock, the calls, and the check of the
+range move into the repository. The plan also settles the condition of DEC-062: how the pricer
+passes from the network to another method without a jump, and how a test looks at both sides of every
+switch.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes

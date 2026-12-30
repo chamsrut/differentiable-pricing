@@ -311,13 +311,29 @@ void the_late_curve_is_that_of_step_2() {
             }
         }
         expect_near(polynomial.at_longest()[0], found[dp::fast::LastPoints::points], 1e-5, "today");
-        const double shift = 0.01 * life;
-        const auto at = [&](const double time) {
-            return static_cast<double>(polynomial(all<Wide>(time))[0]);
+        const auto slope_at = [&](const double time) {
+            const double shift = 0.1 * time;
+            const auto at = [&](const double moved) {
+                return static_cast<double>(polynomial(all<Wide>(moved))[0]);
+            };
+            return (at(time + shift) - at(time - shift)) / (2.0 * shift);
         };
-        const double slope = (at(0.05 * life + shift) - at(0.05 * life - shift)) / (2.0 * shift);
-        expect_near(polynomial.slope_at_shortest(narrow(0.05 * life))[0], slope,
-                    0.02 * std::abs(slope), "slope at the shortest time");
+        for (const double share : {0.05, 0.2, 0.5, 0.9}) {
+            const double slope = slope_at(share * life);
+            expect_near(polynomial.slope_at(all<Wide>(share * life))[0], slope,
+                        0.02 * std::abs(slope), "slope of the polynomial");
+        }
+        const float shortest = polynomial.slope_at_shortest(narrow(0.05 * life))[0];
+        const float longest = polynomial.slope_at_longest(narrow(life))[0];
+        expect_near(polynomial.slope_at(all<Wide>(0.05 * life))[0], shortest,
+                    1e-4 * std::abs(shortest), "slope at the shortest time");
+        expect_near(polynomial.slope_at(all<Wide>(life))[0], longest, 1e-4 * std::abs(longest),
+                    "slope at the longest time");
+        // The slope from the points alone, without the polynomial.
+        const Wide weights =
+            dp::fast::load_vector<Wide>(dp::fast::slope_at_beginning.weight.data());
+        const double from_points = dp::fast::total(Wide(found * weights)) / life;
+        expect_near(from_points, longest, 0.02 * std::abs(from_points), "slope from the points");
     }
 }
 

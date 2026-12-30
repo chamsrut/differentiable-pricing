@@ -177,22 +177,28 @@ template <bool greeks>
 struct PriceAndDelta {
     double price;
     double delta;
-    [[nodiscard]] bool exercised() const { return delta == -1.0; }
+    // Whether the put would be exercised. If it has to wait, that is where the spot is below
+    // today's boundary.
+    bool exercised;
 };
 
 // One problem at one spot, for any terms.
 class Trial {
    public:
-    Trial(const DividendProblem& problem, const double spot)
+    // `training` leaves out the correction of dividend_waiting.hpp.
+    Trial(const DividendProblem& problem, const double spot, const bool training)
         : put_(terms_of(problem), spot, 1.0, problem.volatility) {
         put_.start();
+        if (training) {
+            put_.leave_out_closed_form();
+        }
     }
     // If the put `waits`, nobody may exercise it right now.
     [[nodiscard]] PriceAndDelta operator()(const std::array<double, terms>& found,
                                            const bool waits) {
         put_.finish(corrections_from<true>(found.data(), put_, true));
         const dp::fast::AllGreeks all = waits ? put_.quote_of_waiting() : put_.quote();
-        return {all.price, all.delta};
+        return {all.price, all.delta, waits ? put_.exercised() : all.delta == -1.0};
     }
     // Calls `action` for the place of each term that this problem uses.
     template <class Action>
@@ -235,9 +241,11 @@ const char* dp_dividend_inputs(const std::size_t rows, const double* const probl
 }
 
 // Prices and deltas: for each problem first the prices at all its spots, and then the deltas. If
-// `waiting` is not null, it says for each of them whether nobody may exercise the put right now. If
-// `step` is positive, `reactions` gets how each of these numbers changes with each term: its change
-// when the term rises by `step`, per unit. All reactions of a put that is exercised are zero.
+// `waiting` is not null, they are for training. Then it says for each of them whether nobody may
+// exercise the put right now, and none gets the correction of dividend_waiting.hpp. If `step` is
+// positive, `reactions` gets how each of these numbers changes with each term: its change when the
+// term rises by `step`, per unit. Where the spot and today's boundary would change sides, there is
+// a kink, so the term falls instead. All reactions of a put that is exercised are zero.
 const char* dp_dividend_prices(const std::size_t rows, const std::size_t spots,
                                const double* const problems, const double* const spot,
                                const std::uint8_t* const waiting, const double* const found,
@@ -251,21 +259,20 @@ const char* dp_dividend_prices(const std::size_t rows, const std::size_t spots,
             std::fill_n(by_price, 2U * spots * terms, 0.0F);
         }
         for (std::size_t place = 0; place < spots; ++place) {
-            Trial trial(problem, spot[row * spots + place]);
+            Trial trial(problem, spot[row * spots + place], waiting != nullptr);
             const bool waits = waiting != nullptr && waiting[row * spots + place] != 0;
             const PriceAndDelta here = trial(moved, waits);
             prices[place] = here.price;
             prices[spots + place] = here.delta;
-            if (by_price == nullptr || (!waits && here.exercised())) {
+            if (by_price == nullptr || (!waits && here.exercised)) {
                 continue;
             }
             trial.each_term([&](const std::size_t term) {
                 const double own = moved[term];
-                // If the put is exercised after the move, the move was too large.
-                for (double move = step; move > 0.05 * step; move *= 0.4) {
+                for (const double move : {step, -step}) {
                     moved[term] = own + move;
                     const PriceAndDelta there = trial(moved, waits);
-                    if (waits || !there.exercised()) {
+                    if (there.exercised == here.exercised) {
                         by_price[place * terms + term] =
                             static_cast<float>((there.price - here.price) / move);
                         by_price[(spots + place) * terms + term] =

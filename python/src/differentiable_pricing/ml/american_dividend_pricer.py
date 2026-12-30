@@ -107,8 +107,9 @@ class Pricer:
     ) -> np.ndarray:
         """The price and delta of each problem at each of its spots: (problems, 2, spots).
 
-        ``waiting`` has the shape of the spots. Where it is true, nobody may exercise the put right
-        now, even if the pricer would.
+        ``waiting`` is only for training, and has the shape of the spots. Where it is true, nobody
+        may exercise the put right now, even if the pricer would. All prices then leave out the
+        correction of dividend_waiting.hpp.
         """
         return self._price(problems, spots, terms, waiting, 0.0, None)
 
@@ -123,7 +124,8 @@ class Pricer:
         """The same, and how each of these numbers changes with each term.
 
         The second array has the shape (problems, 2, spots, terms). The terms rise by ``step``, one
-        at a time. Where a put is exercised, nothing changes.
+        at a time. If today's boundary would pass the spot, where delta has a kink, the term falls
+        instead. Where a put is exercised, nothing changes.
         """
         reactions = np.empty((*spots.shape[:1], 2, *spots.shape[1:], TERMS), np.float32)
         return self._price(problems, spots, terms, waiting, step, reactions), reactions

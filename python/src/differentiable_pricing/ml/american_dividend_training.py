@@ -6,7 +6,9 @@ that the network returns, and the derivatives of the network itself come from Py
 
 Every step is a second-order step (Levenberg and Marquardt) on all problems. The search for a step
 also takes the bend of the errors into account: that is the geodesic acceleration of Transtrum and
-Sethna (2012). In tests of the code it saved many steps.
+Sethna (2012). It works best for long steps, at the beginning. Then the step is corrected a few
+times for the errors at its end, with the same derivatives, as in the method of Shamanskii (1967).
+That costs little, because the derivatives take most of the time, and it works best for short steps.
 """
 
 from __future__ import annotations
@@ -128,6 +130,8 @@ class Settings:
     # more than the second number times its size, it is not used.
     bend_step: float
     most_bend: float
+    # So many times at most, a step is corrected for the errors at its end.
+    most_corrections: int
     # The training ends early if this many steps lowered the loss by less than this part of it.
     patience: int
     least_progress: float
@@ -206,6 +210,11 @@ class Share(ABC):
       weights. This never makes an error of a price smaller.
     - If the label exercises a put, only its price counts, and not its delta.
 
+    Where a put should wait for the first ex-date, the pricer knows its price almost without the
+    network, and corrects its own (cpp/fast/src/dividend_waiting.hpp). Training leaves that out.
+    Otherwise such a put would hardly teach the network anything, or even the opposite of what is
+    right.
+
     ``validation_values`` are those of the pricer, without any of this. So the errors on the
     validation set, which every step reports, also show what these rules hide.
     """
@@ -230,7 +239,7 @@ class Share(ABC):
         self.validation = validation
         self._curvatures = curvatures
         self._index = index
-        # At the weights of the last call of `begin`: the errors, and how much each one counts.
+        # At the weights of the last `begin`: the errors, and how much each one counts.
         self._errors = np.empty(0)
         self._factors = np.empty(0)
 
@@ -265,15 +274,19 @@ class Share(ABC):
     def begin(self, weights: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
         """The loss, the sums of squared errors in price and delta, and half the loss's gradient."""
         self._errors = self.prepare(weights)
-        losses, growth = self.goal.losses(self._errors)
-        self._factors = np.broadcast_to(
-            growth[:, None, None] / self._errors[0].size, self._errors.shape
-        )
-        gradient = self.pull(self._factors * self._errors)
-        return float(losses.sum()), np.sum(self._errors**2, (0, 2)), gradient
+        loss, self._factors, gradient = self._add_up(self._errors)
+        return loss, np.sum(self._errors**2, (0, 2)), gradient
 
-    def loss(self, weights: np.ndarray) -> float:
-        return float(self.goal.losses(self.errors(weights))[0].sum())
+    def look(self, weights: np.ndarray) -> tuple[float, np.ndarray]:
+        """The loss, and half its gradient if the derivatives were those of the last `begin`."""
+        loss, _, gradient = self._add_up(self.errors(weights))
+        return loss, gradient
+
+    def _add_up(self, errors: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
+        """The loss, how much each error counts, and half the gradient of the loss."""
+        losses, growth = self.goal.losses(errors)
+        factors = np.broadcast_to(growth[:, None, None] / errors[0].size, errors.shape)
+        return float(losses.sum()), factors, self.pull(factors * errors)
 
     def bend(self, weights: np.ndarray, step: np.ndarray) -> np.ndarray:
         """The second derivative of the errors along the step, pulled back to the weights."""
@@ -414,6 +427,7 @@ class State:
     history: list[dict[str, Any]] = field(default_factory=list)  # one line for each step
     code: str = ""  # what identifies the code that measured the numbers above
     since: int = 0  # the first line of the history that comes from this code
+    idle: int = 0  # so many steps in a row have brought nothing that rounding errors cannot explain
 
 
 class Trainer:
@@ -455,12 +469,17 @@ class Trainer:
     def close(self) -> None:
         self._workers.close()
 
-    def _loss(self, of_errors: float, weights: Tensor) -> float:
-        """The loss, from what the errors of all problems add up to."""
-        return of_errors / self._problems + float((self._penalty * weights * weights).sum())
+    def _add_up(self, weights: Tensor, found: list[Any]) -> tuple[float, Tensor]:
+        """The loss and half its gradient, from the first and the last number of each worker."""
+        loss = sum(each[0] for each in found) / self._problems
+        gradient = torch.from_numpy(sum(each[-1] for each in found) / self._problems)
+        pulled = self._penalty * weights
+        return loss + float((pulled * weights).sum()), gradient + pulled
 
-    def loss(self, weights: Tensor) -> float:
-        return self._loss(sum(self._workers.run("loss", weights.numpy())), weights)
+    def look(self, weights: Tensor) -> tuple[float, Tensor]:
+        """The loss, and half its gradient if the derivatives were those of the last step."""
+        loss, gradient = self._add_up(weights, self._workers.run("look", weights.numpy()))
+        return (loss if math.isfinite(loss) else math.inf), gradient
 
     def validate(self, weights: Tensor) -> tuple[float, float]:
         """The RMSE of price and delta on the validation set, for the weights of a model file."""
@@ -472,11 +491,13 @@ class Trainer:
         """One step with the best damping that is found."""
         settings, state = self.settings, self.state
         here = state.weights
+        if state.idle == 1:
+            # With much damping, a step gains so little that rounding errors hide it, and the walk
+            # below gets lost. So it starts anew once.
+            state.damping = settings.first_damping
         found = self._workers.run("begin", here.numpy())
-        before = self._loss(sum(each[0] for each in found), here)
+        before, gradient = self._add_up(here, found)
         price, delta = np.sqrt(sum(each[1] for each in found) / self._counts[0])
-        gradient = torch.from_numpy(sum(each[2] for each in found) / self._problems)
-        gradient += self._penalty * here
         self._workers.run("curvature")
         self._workers.run("add_curvatures")
         curvature = torch.from_numpy(self._curvatures[-1]) / self._problems
@@ -485,28 +506,39 @@ class Trainer:
         # diagonal protects weights that seem to have no effect at all.
         diagonal = curvature.diagonal().clone()
         scale = diagonal + 1e-3 * diagonal.mean()
-        trials: dict[int, tuple[float, Tensor, bool]] = {}
+        trials: dict[int, tuple[float, Tensor, int]] = {}
 
-        def try_damping(power: int) -> tuple[float, Tensor, bool]:
+        def try_damping(power: int) -> tuple[float, Tensor, int]:
+            """The lowest loss with this damping, its weights, and after how many corrections."""
+            damping = state.damping * settings.damping_factor**power * scale
             damped = curvature.clone()
-            damped.diagonal().copy_(
-                diagonal + state.damping * settings.damping_factor**power * scale
-            )
+            damped.diagonal().copy_(diagonal + damping)
             factor, failed = torch.linalg.cholesky_ex(damped)
             if int(failed) != 0:
-                return math.inf, here, False
+                return math.inf, here, 0
 
             def solve(right: Tensor) -> Tensor:
                 return -torch.cholesky_solve(right[:, None], factor)[:, 0]
 
             step = solve(gradient)
+            loss, slope = self.look(here + step)
             bend = sum(self._workers.run("bend", here.numpy(), step.numpy())) / self._problems
             correction = 0.5 * solve(torch.from_numpy(bend))
             sizes = [float((each * each * scale).sum()) for each in (correction, step)]
-            bent = math.sqrt(sizes[0]) <= settings.most_bend * math.sqrt(sizes[1])
-            moved = here + step + correction if bent else here + step
-            loss = self.loss(moved)
-            return (loss if math.isfinite(loss) else math.inf), moved, bent
+            if math.sqrt(sizes[0]) <= settings.most_bend * math.sqrt(sizes[1]):
+                # In a short step, the bend is mostly rounding errors, so it does not always help.
+                bent, its_slope = self.look(here + step + correction)
+                if bent < loss:
+                    loss, slope, step = bent, its_slope, step + correction
+            lowest = (loss, here + step, 0)
+            for corrections in range(1, settings.most_corrections + 1):
+                # The same step again, but from the errors that are really found at its end.
+                step = step + solve(slope + damping * step)
+                loss, slope = self.look(here + step)
+                if not loss < lowest[0]:
+                    break
+                lowest = (loss, here + step, corrections)
+            return lowest
 
         def loss_with(power: int) -> float:
             if power not in trials:
@@ -526,9 +558,10 @@ class Trainer:
             or loss_with(best) > before + rounding
         ):
             best += direction
-        after, moved, bent = trials[best]
+        after, moved, corrections = trials[best]
         state.damping = min(state.damping * settings.damping_factor**best, MOST_DAMPING)
         accepted = after <= before + rounding
+        state.idle = 0 if after < before - rounding else state.idle + 1
         if accepted:
             state.weights = moved
         else:
@@ -540,7 +573,7 @@ class Trainer:
             "accepted": accepted,
             "damping": state.damping,
             "trials": len(trials),
-            "bent": bent,
+            "corrections": corrections,
             "price_rmse": float(price * self.goal.price),
             "delta_rmse": float(delta * self.goal.delta),
         }
@@ -549,7 +582,8 @@ class Trainer:
         """Goes on from a saved state.
 
         If other code has saved it, its errors say nothing about this code. Then its weights are
-        measured again, and its progress so far does not count. The time that it used still does.
+        measured again, and its progress so far does not count. The search for the damping starts
+        anew, too. The time that it used still counts.
         """
         self.state = state
         if state.code == code:
@@ -561,6 +595,7 @@ class Trainer:
         for step, weights in found:
             self._keep_if_best(self.validate(weights)[0], step, weights)
         state.code, state.since = code, len(state.history)
+        state.damping, state.idle = self.settings.first_damping, 0
 
     def _keep_if_best(self, price_rmse: float, step: int, weights: Tensor) -> None:
         state = self.state

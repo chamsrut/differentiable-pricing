@@ -43,6 +43,30 @@ struct LastPoints {
 };
 inline const LastPoints last_points;
 
+// How fast a curve changes at the beginning of that time, from its values at `last_points`. The
+// sum of the values with these weights is its derivative in the time that is left, times that time.
+// It is that of the cubic through the beginning and three points. More points, or closer ones,
+// would let rounding errors grow.
+struct SlopeAtBeginning {
+    alignas(64) std::array<float, wide> weight{};
+    SlopeAtBeginning() {
+        constexpr std::array<std::size_t, 3> places{2, 3, 4};
+        double sum_{};
+        for (const std::size_t j : places) {
+            const double at = last_points.past[j];
+            double share = 1.0 / at;
+            for (const std::size_t m : places) {
+                const double other = last_points.past[m];
+                share *= m == j ? 1.0 : other / (other - at);
+            }
+            weight[j] = static_cast<float>(-share);
+            sum_ += share;
+        }
+        weight[LastPoints::points] = static_cast<float>(sum_);
+    }
+};
+inline const SlopeAtBeginning slope_at_beginning;
+
 // The same integral with more points, most of them close to its beginning. If no dividend is left
 // and the spot is close to today's boundary, the integrand is steep there. The boundary at these
 // points follows from the one at `last_points`, by a polynomial in the angle whose sine and cosine
@@ -262,7 +286,16 @@ struct LatePolynomial {
         return (term[0] + x * term[1]) +
                square * ((term[2] + x * term[3]) + square * (term[4] + x * term[5]));
     }
-    // How fast it changes with the time, at the shortest time.
+    // How fast it changes with the time.
+    [[nodiscard]] V slope_at(const Wide time) const {
+        const Wide fourth = square_root(square_root(time));
+        const Wide x = fourth * per_length + shift;
+        const Wide square = x * x;
+        return (0.25F * per_length * fourth * reciprocal(time)) *
+               ((term[1] + x * (2.0F * term[2])) +
+                square * ((3.0F * term[3] + x * (4.0F * term[4])) + square * (5.0F * term[5])));
+    }
+    // The same at the shortest time.
     [[nodiscard]] V slope_at_shortest(const float shortest) const {
         const float per_time = 0.25F * per_length * std::sqrt(std::sqrt(shortest)) / shortest;
         return per_time *

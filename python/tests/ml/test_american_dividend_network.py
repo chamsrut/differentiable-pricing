@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from functools import partial
 from pathlib import Path
 
 import american_dividend_models as models
@@ -214,25 +215,33 @@ def test_reactions_match_prices_after_a_change() -> None:
     assert (np.quantile(differences, 0.98, axis=0) < 0.02 * moved).all()
 
 
-def test_training_can_wait_where_the_network_exercises() -> None:
-    pricer = models.pricer()
-    terms = terms_of(models.random_weights(48, seed=4), 48)
+def training_values(terms: np.ndarray, spots: np.ndarray, waits: bool) -> np.ndarray:
+    """Price and delta in training, at one spot for each problem."""
+    waiting = np.full((90, 1), waits)
+    return models.pricer().prices(PROBLEMS, spots[:, None], terms, waiting)[..., 0]
 
-    def value(spots: np.ndarray, waits: bool) -> np.ndarray:
-        waiting = np.full((90, 1), waits)
-        return pricer.prices(PROBLEMS, spots[:, None], terms, waiting)[..., 0]
 
-    def exercised(spots: np.ndarray) -> np.ndarray:
-        return np.abs(value(spots, False)[:, 0] - (1.0 - spots)) < 1e-12
+def exercised_in_training(terms: np.ndarray, spots: np.ndarray) -> np.ndarray:
+    return np.abs(training_values(terms, spots, False)[:, 0] - (1.0 - spots)) < 1e-12
 
-    # Today's boundary, where exercise pays today at all.
+
+def todays_boundary(terms: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Two spots right below and above today's boundary, and whether exercise pays today at all."""
     low, high = np.full(90, 0.45), np.full(90, 1.1)
-    pays = exercised(low)
+    pays = exercised_in_training(terms, low)
     assert 30 < pays.sum() < 90
     for _ in range(40):
         middle = 0.5 * (low + high)
-        lower = exercised(middle)
+        lower = exercised_in_training(terms, middle)
         low, high = np.where(lower, middle, low), np.where(lower, high, middle)
+    return low, high, pays
+
+
+def test_training_can_wait_where_the_network_exercises() -> None:
+    pricer = models.pricer()
+    terms = terms_of(models.random_weights(48, seed=4), 48)
+    value, exercised = partial(training_values, terms), partial(exercised_in_training, terms)
+    low, high, pays = todays_boundary(terms)
     below, above = low * (1.0 - 2e-6), high * (1.0 + 2e-6)
 
     # There, the delta jumps, but not if the put waits. The price never jumps.
@@ -256,6 +265,37 @@ def test_training_can_wait_where_the_network_exercises() -> None:
     np.testing.assert_array_equal(values, pricer.prices(PROBLEMS, spots, terms, waiting))
     assert not reactions[pays, :, 0].any()
     assert reactions[pays, 0, 1].any(1).all()
+
+
+def test_reactions_stay_on_one_side_of_todays_boundary() -> None:
+    """The delta of a put that waits has a kink there, and may even change its direction."""
+    pricer = models.pricer()
+    terms = terms_of(models.random_weights(48, seed=4), 48)
+    low, high, _ = todays_boundary(terms)
+    spots = np.stack((low * (1.0 - 2e-5), high * (1.0 + 2e-5)), 1)
+    waiting = np.ones(spots.shape, bool)
+    # The terms of the first period move today's boundary.
+    first = slice(LATE_TERMS, LATE_TERMS + PERIOD_TERMS)
+    coarse, fine = (
+        pricer.reactions(PROBLEMS, spots, terms, step, waiting)[1][:, 1, :, first]
+        for step in (0.01, 0.001)
+    )
+    largest = np.abs(fine).max(2, keepdims=True)
+    matters = (np.abs(fine) > 0.1 * largest) & (largest > 0.0)
+    assert matters.any(2).all(1).sum() > 20
+    assert (np.sign(coarse) == np.sign(fine))[matters].mean() > 0.95
+    assert np.median(np.abs(coarse[matters] / fine[matters] - 1.0)) < 0.15
+
+
+def test_training_leaves_out_the_closed_form() -> None:
+    """The pricer knows the price of waiting for the first ex-date almost without the network."""
+    terms = terms_of(models.random_weights(48, seed=4), 48)
+    spots = np.tile([0.8, 1.5], (90, 1))
+    values = models.pricer().prices(PROBLEMS, spots, terms)
+    in_training = models.pricer().prices(PROBLEMS, spots, terms, np.zeros(spots.shape, bool))
+    low, high = np.abs(values - in_training)[:, 0].T
+    assert (low > 1e-6).sum() > 5
+    assert not high.any()
 
 
 def test_quotes_and_prices_agree() -> None:

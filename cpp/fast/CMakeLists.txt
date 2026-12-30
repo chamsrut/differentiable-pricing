@@ -91,7 +91,7 @@ endfunction()
 
 foreach(library dp_fast dp_fast_portable)
     foreach(subject math pricers boundary network dividend_put wide dividend_curves dividend_network
-                    dividend_formula dividend_model)
+                    dividend_waiting dividend_formula dividend_model)
         set(name ${library}_test_${subject})
         add_executable(${name} tests/test_${subject}.cpp)
         target_link_libraries(${name} PRIVATE ${library} dp::core)

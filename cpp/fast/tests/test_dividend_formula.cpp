@@ -412,6 +412,10 @@ void prices_have_no_jumps() {
         const DividendSample sample = sample_row(request, row);
         const DividendProblem& problem = sample.problem;
         const double deviation = problem.volatility * std::sqrt(problem.maturity);
+        // The steps are small for the stock's moves until the first ex-date, too. Within such a
+        // move, the price may pass from the closed form for waiting to what the made-up weights
+        // say. They are much further off than a trained network.
+        const double soon = problem.volatility * std::sqrt(first_date(problem));
         // Not close to the boundary, where made-up weights leave a kink.
         double spot = sample.spots[0];
         const SinglePut<false> put = priced<false>(weights, problem, spot);
@@ -430,7 +434,7 @@ void prices_have_no_jumps() {
                     }),
                     0.0, 1e-6, name + "volatility");
         expect_near(largest_jump([&](const int step) {
-                        return held(problem, spot * std::exp(0.004 * step * deviation));
+                        return held(problem, spot * std::exp(0.004 * step * soon));
                     }),
                     0.0, 1e-6, name + "spot");
         if (has_kink_nearby(problem)) {

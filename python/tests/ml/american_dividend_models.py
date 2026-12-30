@@ -86,15 +86,22 @@ def random_weights(width: int, seed: int) -> Tensor:
 
 
 def labelled(count: int, seed: int) -> Examples:
-    """Problems whose labels come from a network that a trained one could copy exactly."""
-    problems, spots = random_problems(count, seed)
+    """Problems whose labels come from a network that a trained one could copy exactly.
+
+    Its weights are made up, so the correction of dividend_waiting.hpp does not fit them. Training
+    leaves it out, and these are problems that do not need it.
+    """
+    problems, spots = random_problems(2 * count, seed)
     places = spots[:, None] * np.array([0.9, 1.0, 1.1, 1.2])
     late, periods = network.network_terms(
         random_weights(32, seed=8), 32, network.as_seen(pricer().inputs(problems))
     )
     terms = torch.cat((late, periods.flatten(1)), 1).numpy()
-    price, delta = pricer().prices(problems, places, terms).transpose(1, 0, 2)
-    return Examples(problems, places, price, delta)
+    values = pricer().prices(problems, places, terms)
+    in_training = pricer().prices(problems, places, terms, np.zeros(places.shape, bool))
+    same = np.flatnonzero((np.abs(values - in_training) < 1e-9).all((1, 2)))[:count]
+    assert len(same) == count
+    return Examples(problems[same], places[same], *values[same].transpose(1, 0, 2))
 
 
 def random_plain_weights(size: plain.Size, seed: int) -> Tensor:

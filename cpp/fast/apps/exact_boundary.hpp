@@ -8,7 +8,9 @@
 #include "dp/fast/dividend_put.hpp"
 
 // The formula of the pricer for cash dividends, with the exact exercise boundary in place of what a
-// network finds. That leaves only the error of the formula itself (gate 2 of task 10C).
+// network finds. That leaves only the error of the formula itself (gate 2 of task 10C). In the
+// closed form for waiting (see dividend_waiting.hpp), only the slope of the boundary is that of the
+// start curve, as in the pricer.
 
 // Where the solver finds no boundary, nobody exercises at a spot above this one, by its log.
 inline constexpr double lowest_log_boundary = -9.0;
@@ -31,19 +33,25 @@ struct ExactBoundary {
     }
 };
 
-// What a put is worth if nobody exercises it right now. The problem, the solution, and the spot are
-// in units of the strike. The correction at today's boundary (see dividend_quote.hpp) is left out,
-// because it would hide a part of the error.
-[[nodiscard]] inline double price_with_exact_boundary(const dp::fast::DividendProblem& problem,
-                                                      const dp::fast::DividendPut& solution,
-                                                      const double spot) {
+// A put after the pricer got the exact boundary at the beginning and the end of each period. The
+// problem, the solution, and the spot are in units of the strike. The problem has to stay in
+// memory. A test can move the log of the whole boundary by `move`, like a network that is a little
+// wrong.
+[[nodiscard]] inline dp::fast::SinglePut<false> with_exact_boundary(
+    const dp::fast::DividendProblem& problem, const dp::fast::DividendPut& solution,
+    const double spot, const double move = 0.0) {
     const auto& dividends = problem.dividends;
     dp::fast::SinglePut<false> put({problem.rate, problem.yield, problem.maturity, dividends}, spot,
                                    1.0, problem.volatility);
     put.start();
-    dp::fast::SingleCorrections<false> none{};
-    none.gaps = put.start_gaps();
-    put.finish(none);
+    dp::fast::SingleCorrections<false> exact{};
+    for (std::size_t j = 0; j < dp::fast::wide; ++j) {
+        const double root = dp::fast::last_points.root[j];
+        const double level = solution.log_boundary(
+            dividends.size(), root * root * static_cast<double>(put.dates().life));
+        exact.gaps[j] = static_cast<float>(-(level + move) / problem.volatility);
+    }
+    put.finish(exact);
 
     if (put.first() < dividends.size()) {
         // The boundary at both ends of each period decides where the points of the integrals lie.
@@ -54,16 +62,24 @@ struct ExactBoundary {
             const double to = dividends[i].ex_time;
             const double next =
                 i + 1U < dividends.size() ? dividends[i + 1U].ex_time : problem.maturity;
-            const double level = std::exp(solution.log_boundary(i + 1U, next - to));
+            const double level = std::exp(solution.log_boundary(i + 1U, next - to) + move);
             after[i] = static_cast<float>(level);
             const double beginning = solution.log_boundary(i, to - from);
             if (beginning > lowest_log_boundary) {
-                risen[i] = static_cast<float>(beginning - std::log(level + dividends[i].amount));
+                risen[i] =
+                    static_cast<float>(beginning + move - std::log(level + dividends[i].amount));
             }
         }
         put.use(after, risen);
     }
-    const ExactBoundary boundary{solution, -std::log(spot)};
-    return spot * (put.european().value + static_cast<double>(put.premium(boundary)) +
-                   static_cast<double>(put.near_zero()));
+    return put;
+}
+
+// What the put is worth if nobody exercises it right now. The correction at today's boundary (see
+// dividend_quote.hpp) is left out, because it would hide a part of the error.
+[[nodiscard]] inline double price_with_exact_boundary(const dp::fast::DividendProblem& problem,
+                                                      const dp::fast::DividendPut& solution,
+                                                      const double spot, const double move = 0.0) {
+    const auto put = with_exact_boundary(problem, solution, spot, move);
+    return spot * put.held(ExactBoundary{solution, move - std::log(spot)}).value;
 }

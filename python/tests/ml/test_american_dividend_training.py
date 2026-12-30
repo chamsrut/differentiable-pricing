@@ -44,6 +44,7 @@ SETTINGS = Settings(
     most_damping_trials=8,
     bend_step=0.1,
     most_bend=1.5,
+    most_corrections=5,
     patience=1000,
     least_progress=0.01,
 )
@@ -191,14 +192,16 @@ def test_derivatives_predict_a_small_step(share: Share, weights_of: Weights) -> 
     errors = share.errors(weights)
     np.testing.assert_allclose(loss, GOAL.losses(errors)[0].sum())
     np.testing.assert_allclose(squares, (errors**2).sum((0, 2)))
-    assert share.loss(weights) == loss
+    again, same = share.look(weights)
+    assert again == loss
+    np.testing.assert_array_equal(same, gradient)
 
     step = 1e-4 * np.random.default_rng(3).standard_normal(len(weights))
     rows = np.arange(len(errors))
     predicted = (share.derivatives(rows) @ step).reshape(errors.shape)
     real = share.errors(weights + step) - share.errors(weights - step)
     assert np.quantile(np.abs(real / 2.0 - predicted), 0.95) < 0.02 * np.std(predicted)
-    change = share.loss(weights + step) - share.loss(weights - step)
+    change = share.look(weights + step)[0] - share.look(weights - step)[0]
     # The gradient is that of half the loss.
     np.testing.assert_allclose(change / 4.0, gradient @ step, rtol=0.02)
 
@@ -233,6 +236,20 @@ def test_the_bend_of_the_errors(share: Share, weights_of: Weights) -> None:
     _, growth = GOAL.losses(ends[1])
     expected = share.pull(growth[:, None, None] / 8.0 * second)
     np.testing.assert_allclose(share.bend(weights, step), expected, rtol=1e-9)
+
+
+def test_a_look_uses_the_derivatives_of_the_last_beginning(
+    share: Share, weights_of: Weights
+) -> None:
+    share.begin(weights_of(7))
+    there = weights_of(8)
+    errors = share.errors(there)
+    losses, growth = GOAL.losses(errors)
+    loss, gradient = share.look(there)
+    np.testing.assert_allclose(loss, losses.sum())
+    expected = share.pull(growth[:, None, None] / errors[0].size * errors)
+    np.testing.assert_allclose(gradient, expected, rtol=1e-9)
+    assert not np.allclose(gradient, share.begin(there)[2], rtol=1e-2)
 
 
 # --- Processes ------------------------------------------------------------------------------------
@@ -295,7 +312,7 @@ def test_the_number_of_processes_does_not_matter(examples: Examples, scales: Sca
         trainer.state.weights = weights
         validation = trainer.validate(weights)
         line = trainer.step()
-        lines.append([*validation, trainer.loss(trainer.state.weights), *line.values()])
+        lines.append([*validation, trainer.look(trainer.state.weights)[0], *line.values()])
         np.testing.assert_allclose(trainer._curvatures[-1], trainer._curvatures[-1].T)
         trainer.close()
     np.testing.assert_allclose(lines[0], lines[1], rtol=1e-6)
@@ -354,7 +371,7 @@ class Wall(Share):
     """One error that falls with the only weight, but jumps if a step is too long."""
 
     def errors(self, weights: np.ndarray) -> np.ndarray:
-        error = weights[0] if weights[0] > 0.9 else 2.0 + weights[0]
+        error = weights[0] if weights[0] > 0.9 else 2.0 + max(weights[0], 0.0)
         return np.array([[[error], [0.0]]])
 
     prepare = validation_values = errors
@@ -423,7 +440,7 @@ class Line(Share):
 
 def test_the_penalty_counts_in_every_part_of_a_step() -> None:
     trainer = one_problem(Line, penalty=0.25, first_damping=1e-9)
-    before = trainer.loss(trainer.state.weights)
+    before = trainer.look(trainer.state.weights)[0]
     assert before == pytest.approx(0.1**2 / 2.0 + 0.25, rel=1e-4)
     line = trainer.step()
     trainer.close()
@@ -459,6 +476,51 @@ class Hopeless(Line):
     prepare = validation_values = errors
 
 
+class Curve(Line):
+    """One error that falls ever more slowly with the only weight, which should end at 2."""
+
+    def errors(self, weights: np.ndarray) -> np.ndarray:
+        return np.array([[[np.log(weights[0] / 2.0)], [0.0]]])
+
+    prepare = validation_values = errors
+
+
+@pytest.mark.parametrize("most_bend", [0.0, SETTINGS.most_bend])
+def test_a_step_is_corrected_for_the_errors_at_its_end(most_bend: float) -> None:
+    """The derivative is always that of the beginning, where the only weight is 1."""
+    missing = []
+    for most_corrections in range(5):
+        settings = {"most_bend": most_bend, "most_corrections": most_corrections}
+        trainer = one_problem(Curve, first_damping=1e-9, **settings)
+        line = trainer.step()
+        trainer.close()
+        assert line["corrections"] == most_corrections
+        missing.append(2.0 - float(trainer.state.weights[0]))
+    step = np.log(2.0)
+    bend = np.log1p(-((SETTINGS.bend_step * step) ** 2)) / SETTINGS.bend_step**2
+    assert missing[0] == pytest.approx(1.0 - step + 0.5 * bend * (most_bend > 0.0))
+    # Close to the end, the derivative is 0.5 instead of 1. So half of what is missing remains.
+    for before, after in itertools.pairwise(missing):
+        assert 0.0 < after < 0.65 * before
+
+
+class Hidden(Line):
+    """After a step, all errors look larger. So only a long step is visibly worth it."""
+
+    def errors(self, weights: np.ndarray) -> np.ndarray:
+        return 1.01 * Line.errors(self, weights)
+
+
+def test_the_damping_starts_anew_where_no_step_helps() -> None:
+    trainer = one_problem(Hidden)
+    trainer.state.damping = MOST_DAMPING
+    lines = [trainer.step() for _ in range(2)]
+    trainer.close()
+    assert [line["accepted"] for line in lines] == [False, True]
+    assert lines[0]["damping"] == MOST_DAMPING
+    assert lines[1]["after"] < 0.5 * lines[1]["loss"]
+
+
 def test_training_ends_when_no_step_helps() -> None:
     """With the most damping, all further steps would be the same."""
     trainer = one_problem(Hopeless, seconds=60.0)
@@ -478,15 +540,17 @@ def test_what_other_code_has_measured_does_not_count() -> None:
     line = {"after": 1e-9, "accepted": True, "damping": 1.0}
     lines = [{"step": step, **line} for step in range(1, 9)]
     weights = [torch.tensor([each], dtype=torch.float64) for each in (0.3, 0.5)]
-    state = State(weights[0], 1.0, 8, 7.0, 1e-12, 2, weights[1], lines, "with an error")
+    state = State(weights[0], 1.0, 8, 7.0, 1e-12, 2, weights[1], lines, "with an error", 0, 5)
 
     trainer = one_problem(Line, penalty=0.25, seconds=60.0, patience=3)
     trainer.continue_from(replace(state, history=list(lines)), "with an error")
     assert trainer.reason_to_stop() is not None  # what it would do without the correction
     assert trainer.state.best_rmse == 1e-12
+    assert (trainer.state.damping, trainer.state.idle) == (1.0, 5)
 
     trainer.continue_from(replace(state, history=list(lines)), "corrected")
     assert trainer.reason_to_stop() is None
+    assert (trainer.state.damping, trainer.state.idle) == (SETTINGS.first_damping, 0)
     # The error of the second weights is smaller, and more training makes it smaller still.
     errors = [trainer.validate(each)[0] for each in weights]
     assert trainer.state.best_rmse == errors[1] < errors[0]

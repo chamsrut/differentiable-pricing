@@ -77,8 +77,8 @@ TRAINING_CODE: Final = (
         for name in (
             *("dividend_curves", "dividend_dates", "dividend_european", "dividend_first_period"),
             *("dividend_formula", "dividend_near_zero", "dividend_network", "dividend_quote"),
-            *("dividend_shape", "dividend_single", "jet", "late_boundary", "numbers"),
-            *("quick_math", "single", "wide", "wide_math"),
+            *("dividend_shape", "dividend_single", "dividend_waiting", "jet", "late_boundary"),
+            *("numbers", "quick_math", "single", "wide", "wide_math"),
         )
     ),
     "cpp/fast/src/math.cpp",

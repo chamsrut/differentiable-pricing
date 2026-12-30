@@ -41,6 +41,19 @@ template <bool greeks>
             all.theta / (365.0 * spot), 0.01 * all.rho / spot};
 }
 
+// Falls from one to zero while x rises from zero to one. Its first two derivatives have no jumps.
+template <class T>
+[[nodiscard]] inline T smooth_fall(const T& x) {
+    if (jet::value(x) <= 0.0F) {
+        return as<T>(1.0F);
+    }
+    if (jet::value(x) >= 1.0F) {
+        return T{};
+    }
+    const T left = 1.0F - x;
+    return (left * left) * (left * (1.0F + x * (3.0F + 6.0F * x)));
+}
+
 // --- The known error -----------------------------------------------------------------------------
 //
 // At today's boundary, holding a put is worth what exercising it pays. So the pricer can measure
@@ -69,9 +82,7 @@ struct KnownErrorReach {
             per_width.others[1] = -per_width.value / volatility;
             per_width.others[date_input] = 0.5F * per_width.value / maturity;
         }
-        const auto h = distance * per_width;
-        const auto left = 1.0F - h;
-        return error * ((left * left) * (left * (1.0F + h * (3.0F + 6.0F * h))));
+        return error * smooth_fall(DatedSpotNumber<greeks, float>(distance * per_width));
     }
 
     float volatility;
