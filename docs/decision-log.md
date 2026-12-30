@@ -1999,3 +1999,41 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#dataset-and-training),
   DEC-063, DEC-067
+
+### DEC-069 — The range, the network, its training, and the judgement of gamma in task 10C should change
+
+- **Status:** Proposed. It needs the approval of the project owner, and no attempt starts before
+  that
+- **Context:** Two preliminary reviews looked at the code for the first rental. They found three
+  weak points. A few contracts had errors of up to 0.35% of the spot, and most of the RMSE came from
+  them. Theta left out how the boundary changes from day to day. And gate 3 left out the puts next
+  to a kink. The causes that were found are fixed in the code. Some of the fixes change what DEC-063
+  approved, or what DEC-067 and DEC-068 proposed.
+- **Decision:**
+  - **Proposed: a slightly narrower range.** For small dividends, the interest counts less the
+    borrow cost. That takes 2.6% of the random problems out of the promised range. The classical
+    method prices them.
+  - **Proposed: units that grow with their input** in the networks of attempts 1 to 3,
+    $\sqrt{1+x^2}$ instead of $x/\sqrt{1+x^2}$.
+  - **Proposed: four more rules for the training.** A step may raise the goal by no more than
+    rounding errors do. Puts next to today's boundary are treated so that a jump of delta cannot
+    stop the progress. Ripples of the boundary cost something. An attempt ends early if 40 steps
+    lowered the goal by less than 1%.
+  - **Proposed: gamma only counts where the labels and the pricer agree on exercise.** At the
+    boundary, gamma jumps to zero. No method here knows the boundary well enough to keep the limit
+    otherwise, not even the PDE. The limit itself stays, and the report shows the RMSE with all
+    puts, too.
+  - **The pricer is more accurate next to today's boundary.** It uses more points there and finds
+    the ends of its integrals more accurately. Theta now follows the boundary from day to day, so
+    the third exception in DEC-067 is gone. A price takes about 4% more time than before.
+  - **Gate 3 leaves out no put any more.** Where the slope from shifted inputs is not sure enough,
+    it compares averages. At most 2% of the puts may need that.
+- **Consequences:** The proposed values come from tests of the code with 10,000 random problems,
+  although the plan says that no choice may rest on such tests. The project owner has to approve
+  them knowing that. They are the same for every attempt, and no choice between networks rests on
+  them. In the last test, the smallest network had a price RMSE of 3.5e-6 of spot on new problems,
+  against 1.6e-5 before the changes. Its largest error was 2.0e-4, twice the limit. The real
+  training has 20 times as much data and wider networks, but this limit is the main risk.
+- **Authoritative links:**
+  [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#tests-of-the-training),
+  DEC-063, DEC-067, DEC-068

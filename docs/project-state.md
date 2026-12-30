@@ -235,8 +235,8 @@ authoritative for them.
 
 ## Exact next task
 
-**Step 3, cash dividends: write the script for the first rental, and have the training code
-reviewed.**
+**Step 3, cash dividends: the project owner decides about the last changes of the plan and starts the
+first rental.**
 [Task 10C](tasks/active/task-10c-cash-dividends.md) has the plan, and the project owner approved its
 settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result of every gate.
 
@@ -247,10 +247,15 @@ settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result
   limit is 1e-6. It still lacks a trained network, the calls, the check of the range, and the change
   to a classical method.
 - **The code for the training is done**: the generator of the dataset, two kinds of networks, their
-  model file, the training with its record, the check for gate 3, and a script for MLflow. It has
-  only been tried on small random data. There is no dataset yet.
-- **The networks of the first attempts should change, and so should their training.** The project
-  owner has to approve that before an attempt starts (DEC-067, DEC-068).
+  model file, the training with its record, the check for gate 3, a script for MLflow, and the
+  scripts that rent the machine. Two preliminary reviews looked at it, and their findings are fixed.
+  It has only been tried on small random data. There is no dataset yet.
+- **Some parts of the approved plan should change**: the networks of the first attempts, their
+  training, one edge of the range, and which puts count for gamma. The project owner has to approve
+  that before an attempt starts (DEC-067 to DEC-069).
+- **The main risk is the largest error.** In tests with a twentieth of the data, the smallest
+  network had a price RMSE of 3.5e-6 of spot on new problems, close to the limit of 3e-6. Its
+  largest error was 2.0e-4, and the limit is 1e-4.
 
 **The first speed comparison missed one limit.** For single prices, the network's pricer was 2.7
 times as fast as the best classical method, a new one that was written for this comparison. The
@@ -267,8 +272,9 @@ with all Greeks. That is 0.2 to 0.3 ms and 0.5 to 0.7 ms on one core. The plan h
 the accuracy is only known after the training. The pricers for a whole stock and the classical method
 are still prototypes outside the repository.
 
-**Next**, the script that rents the machine for the dataset and the first four attempts, and two
-reviews of the code that runs there. The project owner starts the rental. The plan also settles the
+**Next**, the project owner starts the first rental with `scripts/verda_training.py`, for the dataset
+and the first four attempts. Gate 3 then checks each model file. Meanwhile, the pricers for a whole
+stock, the calls, and the check of the range move into the repository. The plan also settles the
 condition of DEC-062: how the pricer passes from the network to another method without a jump, and
 how a test looks at both sides of every switch.
 
@@ -277,11 +283,12 @@ completion report of task 10A has the command that rebuilds it in about four min
 and compares every file with the frozen manifest.
 
 **Rented machines.** Step 3 uses the CPU machine of step 2's speed test, at
-[Verda](https://verda.com/pricing). `scripts/verda_speed_test.py` rents it, watches it, and deletes
-it. The project owner starts that script on their own computer and approves every rental. A spot
-machine can be stopped at any time, so a run saves its state often, and the state is copied off the
-machine. All 360 virtual cores together priced about 150 times as many contracts per second as one
-core.
+[Verda](https://verda.com/pricing). `scripts/verda_training.py` rents it for training, and
+`scripts/verda_speed_test.py` for a speed test. They watch it, copy its results, and delete it. The
+project owner starts these scripts on their own computer and approves every rental. A spot machine
+can be stopped at any time, so the training saves its state after every step, and the script copies
+the state from the machine about every minute. The next machine goes on from there. All 360 virtual
+cores together priced about 150 times as many contracts per second as one core.
 
 Three tests would show whether the work is good enough for a paper, or useful to a trading
 desk. They are aims, not limits. The specification of each step sets its own limits.
