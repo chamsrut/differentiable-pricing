@@ -2038,3 +2038,44 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#tests-of-the-training),
   DEC-063, DEC-067, DEC-068
+
+### DEC-070 — Last corrections to the pricer, the gates, and the training of task 10C
+
+- **Status:** Proposed. It needs the approval of the project owner, and no attempt starts before
+  that
+- **Context:** Two more preliminary reviews looked at the code after DEC-069. They found that gate 3
+  could miss an error next to the exercise boundary, that the rule for gamma could hide a wrong
+  boundary, and that a corrected attempt would go on with errors that the old code had measured.
+  The new gate 3 then showed that a few integrals of the pricer were not accurate enough.
+- **Decision:**
+  - **Gate 3 also looks next to the boundary.** 1,000 more puts lie up to half a standard deviation
+    above the network's boundary. Only windows in which the put is held everywhere count now.
+  - **More points for a few integrals.** With a borrow cost, exercise can be almost certain in a
+    period until the boundary falls. Sixteen points missed the edge where that begins, by up to
+    2e-6 of spot. Now there are 32. On average, a price takes less than 1% more time.
+  - **The points cover the whole time in which exercise pays.** They used to end where the start
+    curve was out of the stock's reach, although the network can lift the boundary from there. Next
+    to the boundary, theta and rho were wrong for a few puts, by up to half of their value. The RMSE
+    of theta there fell from 2.2e-7 to 8e-8 per day, and that of rho from 4.7e-6 to 6e-7. Prices
+    take as long as before.
+  - **Gate 2 passed again** with the final pricer: its RMSE is 3.3e-7 of spot, and 5.8e-7 near the
+    boundary.
+  - **Proposed: an exact rule for gamma, with a cap.** Gamma counts where the labels and the pricer
+    agree whether a put is exercised, which means that its price is exactly its exercise value. They
+    may disagree for at most 0.1% of the puts. DEC-069 had no such cap. It also said that not even the
+    PDE knows the boundary well enough to do without this rule. That was not measured. What is known:
+    a method would have to know the boundary to less than a thousandth of a standard deviation on
+    average, and in the tests no network did.
+  - **Proposed: two more rules for the training.** After a correction, the new code measures the
+    saved weights again, and the rule for an early end starts anew. An attempt also ends if no step
+    lowers its goal any more. The record says why each attempt ended.
+  - **The scripts for the rented machine** notice an attempt that hangs, let a correction reach a
+    failed attempt while the others train, and never go back to an older version.
+- **Consequences:** No limit and no budget changes. Four networks from tests passed the new gate 3.
+  The RMSE of their Greeks was at most 14% of what is allowed for random puts, and 24% next to the
+  boundary. One weak point stays: if exercise only pays for some more hours, theta and rho can miss
+  their limits. For one of about 6,700 puts next to the boundary, theta was off by up to 9e-6 of spot
+  per day.
+- **Authoritative links:**
+  [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#acceptance-gates),
+  DEC-067, DEC-068, DEC-069

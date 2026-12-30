@@ -133,9 +133,16 @@ the first draft in several places, which DEC-067, DEC-069, and DEC-070 list.
   the date is added as an exact derivative.
 
 Both make the Greeks more accurate than slopes of the computed price, which contain the changing
-error of the integrals. That was measured with a small trained network, on 8,000 random puts. Far
-more points changed the price by an RMSE of 9e-8 of spot, and every Greek by less than 1% of its
-limit. Gate 3 compares all Greeks with shifted inputs.
+error of the integrals. That was measured with four networks from tests, on 20,000 random puts. Far
+more points changed the price by an RMSE of 1e-7 of spot, and every Greek by at most 2% of its
+limit. For puts up to half a standard deviation above the boundary, it was 1.5e-7, and at most 11%.
+Gate 3 compares all Greeks with shifted inputs.
+
+One weak point is known. If exercise only pays for some more hours, a small error of the later
+periods may change a lot within these hours, and theta and rho take the slope of that. In the test,
+one of about 6,700 puts next to the boundary stood out with every network. Its theta was off by up
+to 9e-6 of spot per day, and its rho by up to 5e-5 per percentage point. For all others, that was at
+most 1.4e-6 and 1.9e-5.
 
 ### Exploratory measurements
 
