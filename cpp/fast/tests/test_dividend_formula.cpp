@@ -490,7 +490,8 @@ void prices_do_not_jump_where_the_pricer_switches() {
             });
     }
     expect_true(jumps.count() > 9000U, "enough switches");
-    expect_near(jumps.rmse(), 0.0, 2e-8, "jumps, RMSE");
+    // Where an integral gets more points, the price jumps by the error that the fewer ones had.
+    expect_near(jumps.rmse(), 0.0, 4e-8, "jumps, RMSE");
     expect_near(jumps.largest(), 0.0, 1e-6, "largest jump");  // what gate 6 allows
 }
 
@@ -627,6 +628,54 @@ void greeks_match_shifted_inputs() {
         // In a few cases, the slope of the price is off, and not the Greek. The points of the
         // integrals move with the inputs, and so does the small error of the price.
         expect_near(errors[k].largest(), 0.0, 30.0 * allowed[k], greek_names[k]);
+    }
+}
+
+// Far below the boundary, exercise is certain in a period until the boundary falls. With too few
+// points for that, the price has ripples while the volatility changes, and vega is not its slope.
+void prices_far_in_the_money_have_no_ripples() {
+    struct Case {
+        double spot;
+        DividendProblem problem;
+    };
+    const auto every = [](const std::size_t count, const double first, const double interval,
+                          const double amount) {
+        std::vector<CashDividend> dividends(count);
+        for (std::size_t k = 0; k < count; ++k) {
+            dividends[k] = {first + static_cast<double>(k) * interval, amount};
+        }
+        return dividends;
+    };
+    const std::array<Case, 4> cases{{
+        {0.7992,
+         {0.0798, 0.00325, 0.0861, 0.6068, {{0.0072, 0.00515}, {0.2527, 0.004}, {0.5022, 0.0052}}}},
+        {0.5713, {0.0646, 0.0019, 0.0819, 2.8307, every(12, 0.033, 0.2493, 0.0031)}},
+        {0.8198, {0.0545, 0.0024, 0.0782, 1.5102, every(6, 0.0385, 0.2543, 0.0037)}},
+        {0.6629, {0.0596, 0.0274, 0.1404, 1.3779, {{0.0189, 0.0152}, {1.0519, 0.0149}}}},
+    }};
+    const Weights weights(random_weights<32>(0.02, 3));
+    for (const Case& each : cases) {
+        // What the price gains from step to step, less Simpson's rule for vega.
+        const double step = 0.004 * each.problem.volatility;
+        DividendProblem moved = each.problem;
+        const auto at = [&](const int k) {
+            moved.volatility = each.problem.volatility + k * step;
+            return priced<true>(weights, moved, each.spot).quote();
+        };
+        double rest = 0.0;
+        double lowest = 0.0;
+        double highest = 0.0;
+        AllGreeks before = at(-20);
+        for (int k = -20; k < 20; k += 2) {
+            const AllGreeks middle = at(k + 1);
+            const AllGreeks behind = at(k + 2);
+            rest += behind.price - before.price -
+                    step / 3.0 * (before.vega + 4.0 * middle.vega + behind.vega);
+            lowest = std::min(lowest, rest);
+            highest = std::max(highest, rest);
+            before = behind;
+        }
+        expect_near(highest - lowest, 0.0, 6e-7, "ripples at " + std::to_string(each.spot));
     }
 }
 
@@ -816,6 +865,7 @@ int main() {
          prices_do_not_jump_where_the_pricer_switches},
         {"the_known_error_fades", the_known_error_fades},
         {"greeks_match_shifted_inputs", greeks_match_shifted_inputs},
+        {"prices_far_in_the_money_have_no_ripples", prices_far_in_the_money_have_no_ripples},
         {"gamma_is_the_slope_of_delta_up_to_the_boundary",
          gamma_is_the_slope_of_delta_up_to_the_boundary},
         {"a_waiting_put_does_not_notice_the_boundary", a_waiting_put_does_not_notice_the_boundary},

@@ -241,7 +241,7 @@ class SinglePut {
                                          : placement<false>(option_, curves_, period_times());
             result.used = used(placed);
             result.certain = result.used & bits_of(placed.top < jet::value(curves_.beginning.p));
-            result.rich = result.used & rich_periods() & ~1U;
+            result.rich = result.used & (rich_periods() | placed.demanding) & ~1U;
             result.today = (result.used & 1U) != 0U ? first_points().vectors : 0U;
         }
         return result;
@@ -534,7 +534,7 @@ class SinglePut {
                 result = result + periods<Cost, 0>(in, 0U, 0U, first_points());
             }
         }
-        const std::uint32_t rich = rich_periods();
+        const std::uint32_t rich = rich_periods() | placed.demanding;
         const auto is_rich = [&](const std::size_t i) { return ((rich >> i) & 1U) != 0U; };
         std::uint32_t left = active & ~1U;
         const auto next = [](std::uint32_t& some) {
@@ -547,12 +547,12 @@ class SinglePut {
             return times.from[1] < share * (times.to[1] - times.from[1]);
         };
         if constexpr (Cost) {
-            // Then the points of the first period are better there, too.
+            // Then the points of the first period are better there, too, but it takes more of them.
             const bool soon = begins_soon(0.05F);
             while (left != 0U) {
                 const std::size_t i = next(left);
                 const PointRule& rule =
-                    i == 1U && soon ? (is_rich(i) ? rules.thirty_two : rules.sixteen)
+                    i == 1U && soon ? (is_rich(i) ? rules.sixty_four : rules.thirty_two)
                                     : (is_rich(i) ? rules.even_thirty_two : rules.even_sixteen);
                 result = result + one_period<Cost>(in, i, rule);
             }

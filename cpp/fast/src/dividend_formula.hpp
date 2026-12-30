@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 
 #include "dividend_curves.hpp"
 #include "dividend_dates.hpp"
@@ -293,7 +294,7 @@ struct PointRule {
 inline constexpr float much = 0.02F;
 // So does the first period, if the spot is fewer standard deviations than this away from today's
 // boundary. They are those of the stock until the first ex-date. Along a line in the spot or in the
-// volatility, the price jumps by up to about 1e-7 of the spot there.
+// volatility, the price jumps there, in tests by at most 6e-7 of the spot.
 inline constexpr float close = 1.5F;
 // Even closer than this, it gets four times as many.
 inline constexpr float closest = 0.06F;
@@ -326,6 +327,7 @@ struct Placement {
     Wide top;      // the place that belongs to the last point
     Wide bend;     // below one, the points lie closer together where the period begins
     Wide speed;    // there: how fast the time to the ex-date changes with the place
+    std::uint32_t demanding = 0U;  // periods that need twice as many points, see far_below
 };
 
 // Stock prices that are this many standard deviations away do not matter.
@@ -337,6 +339,12 @@ inline constexpr float reach_up = 4.5F;
 inline constexpr float knee = -2.5F;
 // How many standard deviations of the stock sixteen points can cover: 1.4 between two of them.
 inline constexpr float covered = 21.0F;
+// If the stock is so many standard deviations below the boundary at the end of a period, exercise
+// is almost certain until the boundary falls. The integrand then has a steep shoulder where that
+// begins, because the time hardly changes with the place from there on. Sixteen points miss it by
+// up to 2e-6 of the spot, and the price ripples by as much while the volatility or the spot
+// changes.
+inline constexpr float far_below = 1.5F;
 [[nodiscard]] inline Wide to_even(const Wide y, const Wide m) {
     return ((1.0F + m) * y + (m - 1.0F) * square_root(y * y + m)) * reciprocal(2.0F * m);
 }
@@ -419,6 +427,8 @@ template <bool Cost, bool greeks, class Time>
         at.steep = tail > 0.0F
                        ? minimum(maximum(tail * reciprocal(share), all<Wide>(0.3)), all<Wide>(30.0))
                        : all<Wide>(1.0);
+        const Wide below = (base - times.net_stock - moved) * reciprocal(spread);
+        at.demanding = bits_of((below > far_below) & (at.top > knee));
         const Wide high = to_even(at.top - knee, at.steep);
         at.low = minimum(to_even(lowest_place - knee, at.steep), high);
         at.height = high - at.low;
