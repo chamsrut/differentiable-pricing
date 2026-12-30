@@ -654,8 +654,8 @@ seeing a result.
 | Gate | What was compared | RMSE | Limit |
 |---|---|---:|---:|
 | 1 | 4,000 labels of puts with the PDE | 6.0e-9 | 1e-7 |
-| 2 | 3,636 prices of the formula with the reference | 3.7e-7 | 1e-6 |
-| 2 | 653 more prices, near the boundary | 6.0e-7 | 2e-6 |
+| 2 | 3,636 prices of the formula with the reference | 3.3e-7 | 1e-6 |
+| 2 | 653 more prices, near the boundary | 5.8e-7 | 2e-6 |
 
 ## A change to the roadmap
 

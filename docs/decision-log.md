@@ -2025,7 +2025,8 @@ snapshot, which remains authoritative for the numbers.
     puts, too.
   - **The pricer is more accurate next to today's boundary.** It uses more points there and finds
     the ends of its integrals more accurately. Theta now follows the boundary from day to day, so
-    the third exception in DEC-067 is gone. A price takes about 4% more time than before.
+    the third exception in DEC-067 is gone. A price takes about 4% more time than before. Gate 2
+    passed again with this pricer: its RMSE is 3.3e-7 of spot, against 3.7e-7 before.
   - **Gate 3 leaves out no put any more.** Where the slope from shifted inputs is not sure enough,
     it compares averages. At most 2% of the puts may need that.
 - **Consequences:** The proposed values come from tests of the code with 10,000 random problems,
