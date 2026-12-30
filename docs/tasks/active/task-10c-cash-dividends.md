@@ -759,5 +759,5 @@ session, as described in [../../agent-system.md](../../agent-system.md).
 ## Next step
 
 The project owner starts the first rental, which is approved (DEC-071), if they agree with the
-better steps of the training (DEC-072). Meanwhile, the pricers for a whole stock, the calls, and the
-check of the range move into the repository.
+better steps of the training (DEC-072). Meanwhile, the scripts for gates 4 and 6 and the pricers for
+a whole stock move into the repository.

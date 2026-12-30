@@ -22,8 +22,10 @@ set(
     src/approximations.cpp
     src/boundary.cpp
     src/boundary_table.cpp
+    src/call_steps.cpp
     src/contract_file.cpp
     src/dividend_model.cpp
+    src/dividend_option.cpp
     src/dividend_put.cpp
     src/math.cpp
     src/model_file.cpp
@@ -91,7 +93,7 @@ endfunction()
 
 foreach(library dp_fast dp_fast_portable)
     foreach(subject math pricers boundary network dividend_put wide dividend_curves dividend_network
-                    dividend_waiting dividend_formula dividend_model)
+                    dividend_waiting dividend_formula dividend_model call_steps dividend_option)
         set(name ${library}_test_${subject})
         add_executable(${name} tests/test_${subject}.cpp)
         target_link_libraries(${name} PRIVATE ${library} dp::core)
@@ -131,7 +133,8 @@ foreach(library dp_fast dp_fast_portable)
     target_link_libraries(${name} PRIVATE ${library} Threads::Threads)
     target_compile_options(${name} PRIVATE ${DP_FAST_WARNINGS})
 endforeach()
-foreach(program all_cores benchmark compare_labels price price_dividends time)
+foreach(program all_cores benchmark check_dividend_shape compare_labels price
+                price_dividend_options price_dividends time)
     add_executable(dp_${program} apps/${program}.cpp)
     target_link_libraries(dp_${program} PRIVATE dp_fast dp::core Threads::Threads)
     target_compile_options(dp_${program} PRIVATE ${DP_FAST_WARNINGS})
@@ -170,3 +173,5 @@ foreach(program dp_check_dividend_formula dp_check_dividend_formula_portable)
     add_test(NAME ${program}_runs
              COMMAND sh -c "grep -v grids ${PROJECT_SOURCE_DIR}/tests/dividend_labels.txt | $<TARGET_FILE:${program}>")
 endforeach()
+add_test(NAME dp_check_dividend_shape_runs
+         COMMAND sh -c "grep -v grids ${PROJECT_SOURCE_DIR}/tests/dividend_labels.txt | cat - ${PROJECT_SOURCE_DIR}/tests/dividend_shape.txt | $<TARGET_FILE:dp_check_dividend_shape> ${PROJECT_SOURCE_DIR}/tests/models/dividends_32")

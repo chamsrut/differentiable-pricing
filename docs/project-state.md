@@ -243,8 +243,11 @@ settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result
   1 passed: on 4,000 prices, the PDE differs from it by an RMSE of 6e-9 of spot. The limit is 1e-7.
 - **The pricer for a single put** is done, with all five Greeks (`cpp/fast/src/dividend_single.hpp`),
   and gate 2 passed: with the exact boundary in place of a network, its RMSE is 2.9e-7 of spot. The
-  limit is 1e-6. It still lacks a trained network, the calls, the check of the range, and the change
-  to a classical method.
+  limit is 1e-6. It still lacks a trained network.
+- **Calls, and the edges of the range,** are in the repository, too. Calls need no network: the
+  pricer steps back from ex-date to ex-date (`cpp/fast/src/call_steps.cpp`). `dividend_option.cpp`
+  in the same folder checks the range, and passes gradually to the PDE outside it. Gates 4 and 6
+  judge both. Their C++ programs are done, but the scripts that run them are not.
 - **The code for the training is done**: the generator of the dataset, two kinds of networks, their
   model file, the training with its record, the check for gate 3, a script for MLflow, and the
   scripts that rent the machine. Four preliminary reviews looked at it, and their findings are
@@ -280,10 +283,9 @@ are still prototypes outside the repository.
 
 **Next**, the project owner starts the rental, for the dataset and the first four attempts, if they
 agree with the new setting of the training. The rental itself is approved (DEC-071). Gate 3 then
-checks each model file. Meanwhile, the pricers for a whole stock, the calls, and the check of the
-range move into the repository. The plan also settles the condition of DEC-062: how the pricer
-passes from the network to another method without a jump, and how a test looks at both sides of every
-switch.
+checks each model file. Meanwhile, the scripts for gates 4 and 6 and the pricers for a whole stock
+move into the repository. The plan also settles the condition of DEC-062: how the pricer passes from
+the network to another method without a jump, and how a test looks at both sides of every switch.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes

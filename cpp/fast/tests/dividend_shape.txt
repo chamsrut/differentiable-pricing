@@ -1,0 +1,11 @@
+spot_points 41
+points_near 21
+near 0.1
+volatility_step 0.05
+visible_vega 0.001
+switches 1
+most_rows 200
+edges 1
+steps 2
+step 0.0005
+limit 0.000001
