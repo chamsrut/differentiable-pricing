@@ -2324,3 +2324,53 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#shape-and-switches),
   DEC-062, DEC-069, DEC-071, DEC-074
+
+### DEC-076 — Networks 1 to 3 of task 10C pass gates 3 and 4, and a rule for rho's largest errors
+
+- **Status:** Active, except for the last point of the decision. It is proposed, and no holdout is
+  opened before the project owner has decided about it
+- **Context:** The first rental trained attempts 1 to 4 (DEC-074). The scripts of DEC-075 judged
+  these networks, with the limits that DEC-071 fixed before any training.
+- **Decision:**
+  - **Gate 3 passed for all four networks.** In C++, every model file gives the prices that the
+    training computed, and all exact Greeks agree with numerical ones.
+  - **Gate 4 passed for networks 1 to 3.** On `validation`, they keep every limit: for puts, for
+    calls, and for puts next to the exercise boundary. The RMSEs of their prices are 9.3e-7, 7.4e-7,
+    and 5.9e-7 of spot, and the limit is 3e-6. Their largest errors are 5.1e-5, 2.9e-5, and 4.6e-5,
+    and that limit is 1e-4. The plan has the
+    [whole table](tasks/active/task-10c-cash-dividends.md#all-errors-on-validation).
+  - **The control failed gate 4,** as expected. It misses every limit for puts, and the RMSE of its
+    prices is 7.3e-4. So without the formula, a network with 4,207 weights does not carry over to
+    new contracts.
+  - **Proposed: the 0.1% of options with the largest errors of rho do not count toward its limit.**
+    The limit stays 1e-5, and the report also shows the error with them.
+    - **Why.** At some points, rho itself jumps. One case is a put for which exercising after the
+      first ex-date is worth exactly as much as waiting for the second. There the price has a kink,
+      and the labels average rho over both sides of it. In the other case, the labels hold a put
+      that the network exercises, although both prices are almost the same. Gamma has a similar
+      rule for that case since DEC-071. No limit for the price says anything about rho at such
+      points.
+    - **A handful of puts decides about the limit.** For network 1, the RMSE of rho is 6.7e-6.
+      Without the worst put it is 4.6e-6, without the worst ten 1.1e-6, and with this rule 7.5e-7.
+    - **It is about chance.** All three networks keep the limit without this rule. But of 1,000 sets
+      drawn again from `validation`, 5% to 6% missed it, and with the rule none did. Two holdouts
+      and the final set are still to come. So a good network would fail with a probability of about
+      15%.
+    - **It does not help a bad network.** All other options still have to keep the limit, and the
+      control would miss it by far.
+- **Consequences:** No limit for an error changes before the project owner decides.
+  - **The rule comes after a result.** The errors on `validation` were known when it was written. No
+    holdout was opened, and nothing but rho depends on it.
+  - **A correction of DEC-075.** That entry says that the best small test network passes gate 6 in
+    full size. Only a smaller run had passed at that time. The full-size run, which still had the
+    old grid of the PDE, then failed one check: next to the lowest volatility, 4 of 143,241 prices
+    fell by more than 1e-6 while the volatility rose, the worst by 1.12e-6. With the finer grid of
+    DEC-075, a second run passed every check.
+  - **That network needs the proposed limits for the edges.** In full size, network and PDE differ
+    by more than 1e-6 on 39 to 912 of 2,000 puts at each edge, and by up to 9.8e-5, just within the
+    proposed 1e-4. Their RMSEs are 1.1e-6 to 5.7e-6. With the limits of gate 4 for all puts, such as
+    an RMSE of 3e-6, the network would miss at four of six edges. It was trained on a twentieth of
+    the data. Networks 1 to 3 have not been measured there yet.
+- **Authoritative links:**
+  [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#all-errors-on-validation),
+  [american-dividend-attempts.jsonl](american-dividend-attempts.jsonl), DEC-071, DEC-074, DEC-075

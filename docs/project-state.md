@@ -235,7 +235,7 @@ authoritative for them.
 
 ## Exact next task
 
-**Step 3, cash dividends: judge the networks of the first rental.**
+**Step 3, cash dividends: check the shape and the speed of networks 1 to 3.**
 [Task 10C](tasks/active/task-10c-cash-dividends.md) has the plan, and the project owner approved its
 settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result of every gate.
 
@@ -250,18 +250,21 @@ settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result
 - **The scripts for gates 4 and 6** are done, and so is the one for the errors outside the trained
   range (`scripts/measure_american_dividend_network.py`). They were tried with small test networks.
   What gate 6 means at the edges of the range is open. The project owner decides about that before
-  it judges a trained network (DEC-075).
+  it judges a trained network (DEC-075). With the proposed rule, the best small test network passed
+  every check in full size.
 - **The code for the training is done**: the generator of the dataset, two kinds of networks, their
   model file, the training with its record, the check for gate 3, a script for MLflow, and the
   scripts that rent the machine. Four preliminary reviews looked at it, and their findings are
   fixed.
-- **Attempts 1 to 4 are trained** (DEC-074). On `validation`, the price RMSEs of the first three are
-  9.3e-7, 7.4e-7, and 5.9e-7 of spot, and the limit is 3e-6. The control, a network without the
-  formula, has 7.3e-4. The plan has the
-  [table](tasks/active/task-10c-cash-dividends.md#results-of-the-attempts). All other errors, the
-  shape, and the speed with these networks still have to be measured. The dataset is not in Git.
-  `scripts/generate_american_dividend_dataset.py` rebuilds it, and
+- **Attempts 1 to 4 are trained** (DEC-074), and gate 3 passed for all four. The dataset is not in
+  Git. `scripts/generate_american_dividend_dataset.py` rebuilds it, and
   `docs/american-dividend-dataset.json` has the digest of every file.
+- **Gate 4 passed for networks 1 to 3** (DEC-076). On `validation`, they keep every limit for the
+  price and all five Greeks, also next to the exercise boundary. Their price RMSEs are 9.3e-7,
+  7.4e-7, and 5.9e-7 of spot, and the limit is 3e-6. Their largest errors are 2.9e-5 to 5.1e-5, and
+  that limit is 1e-4. The control, a network without the formula, failed: its price RMSE is 7.3e-4.
+  The plan has the
+  [table](tasks/active/task-10c-cash-dividends.md#all-errors-on-validation).
 - **Some parts of the plan changed before any training**: the networks of the first attempts, their
   training, one edge of the range, and which puts count for gamma. The project owner approved that
   (DEC-071).
@@ -275,11 +278,9 @@ settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result
 - **The project owner approved what this changes** (DEC-074): the better steps of the training
   (DEC-072), training on the finished prices, and a rental before the speed for a whole stock is
   measured again (DEC-073).
-- **The main risk is the accuracy next to the boundary.** In tests with a twentieth of the data, the
-  smallest network had a price RMSE of 1.4e-6 of spot on new problems. The limit is 3e-6. On 10,000
-  random puts, it kept every limit for the price and all five Greeks. Next to the boundary, it still
-  missed those for delta and vega: their RMSEs were 6.5e-4 and 7.1e-4, and the limits are 3e-4 and
-  5e-4. On 192,000 more prices, the largest error was 1.4e-4, and that limit is 1e-4.
+- **The main risk is the speed for a whole stock.** It decides whether the network stays. The risk
+  before was the accuracy next to the boundary, where delta and vega missed their limits in tests
+  with a twentieth of the data. Now they are at 35% or less of them.
 
 **The first speed comparison missed one limit.** For single prices, the network's pricer was 2.7
 times as fast as the best classical method, a new one that was written for this comparison. The
@@ -298,11 +299,13 @@ waiting, and without it, the time stays about the same. With it, all Greeks woul
 which is the limit. What the network does to the accuracy is only known after the training. The
 pricers for a whole stock and the classical method are still prototypes outside the repository.
 
-**Next**, gate 3 checks each model file, and gate 4 measures all errors on `validation`. Then the
-project owner decides what gate 6 means at the edges of the range (DEC-075). Meanwhile, the pricers
-for a whole stock get the new rule, are timed again, and move into the repository. The plan also
-settles the condition of DEC-062: how the pricer passes from the network to another method without a
-jump, and how a test looks at both sides of every switch.
+**Next**, the project owner decides two questions: what gate 6 means at the edges of the range
+(DEC-075), and whether the 0.1% of options with the largest errors of rho count toward its limit
+(DEC-076). The first has to be settled before gate 6 judges networks 1 to 3, and the second before a
+holdout is opened. Meanwhile, the pricers for a whole stock move into the repository and are timed
+again, with the trained networks. The plan also settles the condition of DEC-062: how the pricer
+passes from the network to another method without a jump, and how a test looks at both sides of every
+switch.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes

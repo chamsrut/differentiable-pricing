@@ -9,16 +9,18 @@ classical method for single prices, and the limit is 3 times. **That limit was m
 owner decided to go on, and to let the speed for a [whole stock](#whole-stock) decide instead
 (DEC-065). There, an untrained network keeps the limit: its pricer needs 58% to 76% of the time of
 the fastest classical method, and the limit is 80%. The [first rental](#results-of-the-attempts) made
-the dataset and trained attempts 1 to 4 (DEC-074). On `validation`, the first three keep the limit
-for the typical price error. Everything else about them still has to be measured.
+the dataset and trained attempts 1 to 4 (DEC-074). Gate 3 passed for all four. Gate 4 passed for the
+first three, which keep [every error limit](#all-errors-on-validation) on `validation`, and failed
+for the control (DEC-076). Their shape and their speed still have to be measured.
 
 Some parts of the plan changed before the training: [the networks](#attempts), [their
 training](#dataset-and-training), [one edge of the range](#open-values), and [which puts count for
 gamma](#errors). The project owner approved these changes (DEC-071). Just before the rental, tests
 found two flaws in the pricer and two in the code for the training. They are corrected (DEC-072,
-DEC-073), and the project owner approved what that changes in the training (DEC-074). One question
-about [gate 6](#shape-and-switches) is open and has to be decided before a trained network is judged
-(DEC-075).
+DEC-073), and the project owner approved what that changes in the training (DEC-074). Two questions
+are open: what [gate 6](#shape-and-switches) means at the edges of the range (DEC-075), and how the
+largest [errors of rho](#errors) count (DEC-076). The first has to be decided before gate 6 judges a
+trained network, and the second before a holdout is opened.
 
 This is step 3 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -555,6 +557,44 @@ Attempts 1 to 4 ran at the same time on 2 January 2027, each on 90 virtual cores
   `docs/american-dividend-attempts.jsonl` the record, and `docs/american-dividend-dataset.json` the
   digest of every file of the dataset.
 
+#### All errors on `validation`
+
+This is gate 4: 80,000 puts from 10,000 problems, and 4,069 more next to the exercise boundary. Each
+error is an RMSE if the row does not say anything else. **Networks 1 to 3 pass, and the control
+fails** (DEC-076).
+
+| | Limit | 1 | 2 | 3 | 4, the control |
+|---|---:|---:|---:|---:|---:|
+| Price | 3e-6 | 9.3e-7 | 7.4e-7 | 5.9e-7 | 7.3e-4 |
+| Price, 99th percentile | 1.5e-5 | 4.2e-6 | 3.1e-6 | 2.3e-6 | 3.3e-3 |
+| Price, largest | 1e-4 | 5.1e-5 | 2.9e-5 | 4.6e-5 | 1.6e-2 |
+| Delta | 1e-4 | 1.9e-5 | 1.8e-5 | 5.4e-5 | 3.4e-3 |
+| Gamma, for a move of 1% | 3e-4 | 4.0e-5 | 8.9e-5 | 8.5e-5 | 2.6e-3 |
+| Vega | 2e-4 | 2.4e-5 | 2.4e-5 | 7.1e-5 | 6.4e-3 |
+| Theta, per day | 1e-6 | 1.9e-7 | 1.8e-7 | 1.9e-7 | 1.2e-5 |
+| Rho, per percentage point | 1e-5 | 6.7e-6 | 6.7e-6 | 6.9e-6 | 8.3e-4 |
+| Share of puts that disagree about exercise | 1e-3 | 1.0e-4 | 1.1e-4 | 7.5e-5 | 5.6e-3 |
+| *Near the boundary:* price | 1e-5 | 2.5e-6 | 1.9e-6 | 1.6e-6 | 1.2e-4 |
+| Price, 99th percentile | 5e-5 | 9.3e-6 | 7.0e-6 | 5.9e-6 | 4.5e-4 |
+| Price, largest | 1e-4 | 4.8e-5 | 2.4e-5 | 4.4e-5 | 2.5e-3 |
+| Delta | 3e-4 | 1.0e-4 | 9.4e-5 | 8.5e-5 | 8.8e-3 |
+| Vega | 5e-4 | 1.3e-4 | 1.6e-4 | 1.4e-4 | 9.7e-3 |
+
+- **Calls** need no network, so they are the same for all. On 8,825 calls, every error is at most 8%
+  of its limit. The price has an RMSE of 2.4e-8 and a largest error of 4.8e-7. For the other 1,175,
+  the borrow cost alone may make early exercise worth it, and the PDE prices them.
+- **Next to the boundary,** delta and vega were the main risk. The best test with a twentieth of the
+  data missed both limits there. Now they are at 35% or less of them.
+- **Rho** comes closest to its limit, because of a [handful of puts](#errors).
+- **The labels are exact enough.** On 4,000 of these puts, they differ from the finer solution of
+  the integral equations by an RMSE of 2e-14, and on 500 from the PDE by 2.2e-8. So measured
+  against the PDE, the errors of the networks would be almost the same. For calls, the labels differ
+  from the reference by 2.3e-8.
+- **Where the errors are.** They grow with the number of dividends and with the time to expiry. For
+  the third network, the RMSE of the price is 1.8e-7 without dividends, 4.6e-7 with one, and 1.2e-6
+  with nine or more. It is 2e-7 for puts that expire within three months, and 8.6e-7 for more than a
+  year. Shortly before an ex-date, they are smaller: 3.3e-7 within a week.
+
 ### Dataset and training
 
 - **Partitions.** `train` has 200,000 problems from the trained range. `validation`, both holdouts,
@@ -668,6 +708,13 @@ Prices are in millionths of the spot. Neither set belongs to a partition.
     RMSE with them. Every other limit counts all puts.
   - **What a test gave.** On 15,544 random puts, the small trained network disagreed for 3. With
     them, its RMSE was 1.6e-3, and without them 2.0e-4.
+- **Proposed (DEC-076): which options count for rho.** The 0.1% of the options with the largest
+  errors of rho would not count toward its limit, and the report would also show the error with
+  them. At some points, rho itself jumps: where exercising after one ex-date is worth exactly as
+  much as waiting for the next one, or where the network exercises a put that the labels hold. On
+  `validation`, the RMSE of the first network is 6.7e-6, 1.1e-6 without the worst ten puts, and
+  7.5e-7 with this rule. All three networks keep the limit without it, too. But with other random
+  puts, 5% to 6% of such sets would miss it. The project owner decides before a holdout is opened.
 - **Reference.** A subset fixed in advance is priced once more: puts by the solver of the labels at
   a finer setting, and calls by the PDE on a grid that is eight times as fine, with their delta only
   (DEC-075). Refining both further shows that they are at least three times as accurate as the
@@ -767,6 +814,8 @@ seeing a result.
 | 1 | 4,000 labels of puts with the PDE | 6.0e-9 | 1e-7 |
 | 2 | 3,636 prices of the formula with the reference | 2.7e-7 | 1e-6 |
 | 2 | 653 more prices, near the boundary | 4.9e-7 | 2e-6 |
+| 3 | Prices of each model file in C++ with those of the training | 2.4e-8 or less | 5e-7 |
+| 4 | Networks 1 to 3: 80,000 puts of `validation` with their labels | 5.9e-7 to 9.3e-7 | 3e-6 |
 
 ## A change to the roadmap
 
@@ -840,7 +889,7 @@ session, as described in [../../agent-system.md](../../agent-system.md).
 
 ## Next step
 
-Gate 3 checks the model files of attempts 1 to 4, and gate 4 measures all their errors on
-`validation`. Meanwhile, the speed for a whole stock is measured with the new rule for waiting.
-Before gate 6 judges a trained network, the project owner decides what it means at the edges of the
-range (DEC-075).
+The project owner decides what gate 6 means at the edges of the range (DEC-075), and how the largest
+errors of rho count (DEC-076). Then gate 6 checks the shape of networks 1 to 3. Meanwhile, the
+pricers for a whole stock move into the repository, and their speed is measured again with the
+trained networks.

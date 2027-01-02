@@ -21,7 +21,7 @@ Exactly one forward-looking task is active.
 
 | Task | Spec | State |
 |---|---|---|
-| 10C — cash dividends | [active/task-10c-cash-dividends.md](active/task-10c-cash-dividends.md) | `Active` — step 3 of the roadmap, with approved settings (DEC-063); gates 1 and 2 passed (DEC-067); the limit for single prices was missed (DEC-065); the one for a whole stock holds with an untrained network, so the work goes on (DEC-066); some details changed before any training, and the first rental trained attempts 1 to 4 (DEC-074); what gate 6 means at the edges of the range is open (DEC-075) |
+| 10C — cash dividends | [active/task-10c-cash-dividends.md](active/task-10c-cash-dividends.md) | `Active` — step 3 of the roadmap, with approved settings (DEC-063); gates 1 and 2 passed (DEC-067); the limit for single prices was missed (DEC-065); the one for a whole stock holds with an untrained network, so the work goes on (DEC-066); some details changed before any training, and the first rental trained attempts 1 to 4 (DEC-074); networks 1 to 3 passed gates 3 and 4, and the control failed gate 4 (DEC-076); what gate 6 means at the edges of the range (DEC-075) and how the largest errors of rho count (DEC-076) is open |
 
 Its normative parent is
 [../american-neural-architecture-freeze-v2.4.md](../american-neural-architecture-freeze-v2.4.md).
