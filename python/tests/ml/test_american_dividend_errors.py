@@ -251,6 +251,30 @@ def test_a_missing_number_fails(rows: np.ndarray) -> None:
     assert failed(rows, change) >= {"price_rmse", "price_p99", "price_largest", "rho_rmse"}
 
 
+@pytest.mark.parametrize(
+    ("large", "missing", "passes"), [(0, 0, True), (2, 0, True), (3, 0, False), (0, 1, False)]
+)
+def test_only_the_largest_errors_of_rho_do_not_count(
+    large: int, missing: int, passes: bool, rows: np.ndarray
+) -> None:
+    puts = errors.puts_of(np.tile(rows, 17))  # 2,040 puts, and 0.1% of them are two
+    quotes = puts.labels.copy()
+    quotes[:, 5] += 0.9 * LIMITS["rho_rmse"] * 100.0 * puts.spots
+    quotes[5 : 5 + large, 5] -= 1.0
+    quotes[100 : 100 + missing, 5] = np.nan
+    table = errors.tables(puts, quotes, STRATA)
+    check = errors.checks(table, LIMITS)["rho_rmse"]
+    assert check["passed"] == passes
+    # The report also has the error with all options.
+    found, _ = puts.compare(quotes, puts.labels)
+    everything = pytest.approx(np.sqrt((found[:, 5] ** 2).mean()), nan_ok=True)
+    assert check["with_all"] == everything
+    assert table["all"]["rho"]["rmse"] == everything
+    if large == 2:
+        assert check["with_all"] > 2.0 * check["limit"] > check["value"]
+        assert check["value"] == pytest.approx(0.9 * check["limit"])
+
+
 @pytest.mark.parametrize(("count", "expected"), [(2, set()), (3, {"disagree_about_exercise"})])
 def test_too_many_disagreements_fail(count: int, expected: set[str], rows: np.ndarray) -> None:
     def change(quotes: np.ndarray, spots: np.ndarray) -> None:

@@ -21,6 +21,8 @@ DAY: Final = 1.0 / 365.0
 # A call is in the promised range if the borrow cost alone makes early exercise worth at most this
 # much, relative to the spot.
 MOST_LEFT_OUT: Final = 1e-7
+# The options with the largest errors of rho do not count toward its limit. This is their share.
+RHO_LEFT_OUT: Final = 1e-3
 
 
 @dataclass(frozen=True)
@@ -123,6 +125,18 @@ def summary(found: np.ndarray, agree: np.ndarray, values: Sequence[str] = VALUES
     return result
 
 
+def rho_that_counts(errors: np.ndarray) -> np.ndarray:
+    """The errors of rho without the largest ones (DEC-076, DEC-077).
+
+    Rho itself jumps at some points, and a handful of options next to them would decide about the
+    limit. A missing number always counts.
+    """
+    left_out = int(RHO_LEFT_OUT * len(errors))
+    if left_out == 0 or not np.isfinite(errors).all():
+        return errors
+    return errors[np.argsort(np.abs(errors))[:-left_out]]
+
+
 def groups(options: Options, strata: Sequence[str]) -> dict[str, dict[str, np.ndarray]]:
     """Which options belong together in the tables of a report."""
     problems, spots = options.problems, options.spots
@@ -202,6 +216,7 @@ def tables(options: Options, quotes: np.ndarray, strata: Sequence[str]) -> dict[
         # Gamma's error with the options that do not count, and how far off their prices are.
         "gamma_with_all": describe(found[:, 2]),
         "price_where_they_disagree": describe(found[~agree, 0]) if not agree.all() else {},
+        "rho_that_counts": describe(rho_that_counts(found[:, 5])),
         "groups": {
             title: {name: summary(found[chosen], agree[chosen]) for name, chosen in each.items()}
             for title, each in groups(options, strata).items()
@@ -215,9 +230,12 @@ def checks(
     """Every limit with the value that was measured.
 
     With ``most_disagree``, the labels and the pricer may only disagree about exercise for this
-    share of the options, because gamma does not count for them.
+    share of the options, because gamma does not count for them. The largest errors of rho do not
+    count toward its limit, see rho_that_counts().
     """
-    result = compare_with_limits(table["all"], limits)
+    result = compare_with_limits(table["all"] | {"rho": table["rho_that_counts"]}, limits)
+    if "rho_rmse" in result:
+        result["rho_rmse"]["with_all"] = table["all"]["rho"]["rmse"]
     if most_disagree is not None:
         share = table["all"]["disagree"] / table["all"]["options"]
         result["disagree_about_exercise"] = {

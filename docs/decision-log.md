@@ -2374,3 +2374,29 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#all-errors-on-validation),
   [american-dividend-attempts.jsonl](american-dividend-attempts.jsonl), DEC-071, DEC-074, DEC-075
+
+### DEC-077 — Two rules for judging the networks of task 10C are approved
+
+- **Status:** Active
+- **Context:** DEC-075 proposed what gate 6 asks for at the edges of the range, and DEC-076 how the
+  largest errors of rho count. Both proposals came after some results, so the project owner had to
+  decide. They were told which results were known, that a small test network passes the first rule
+  only just, and that the alternative was to keep the strict rules.
+- **Decision:** The project owner approved both.
+  - **Edges of the range.** At each edge, the returned prices right before it and right behind it
+    agree to 1e-6 of spot. On a line across the whole stretch on which network and PDE are mixed, no
+    price moves the wrong way by more than that. Network and PDE differ by an RMSE of at most 1e-5,
+    by 5e-5 for 99 of 100 puts, and never by more than 1e-4. At all other switches, both ways still
+    have to agree to 1e-6.
+  - **Rho.** In each group of options that is judged, the 0.1% with the largest errors of rho,
+    rounded down, do not count toward its limit of 1e-5. The report also has the error with them. A
+    missing number always counts.
+- **Consequences:** Gate 6 may now judge networks 1 to 3, and a holdout may be opened once gates 4
+  to 6 have passed.
+  - No trained network had been measured at the edges before, and no holdout had been opened.
+  - Gate 4 does not have to be repeated, because all three networks passed it without the rule for
+    rho.
+  - The final report says that both rules came after results, and which ones.
+- **Authoritative links:**
+  [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#shape-and-switches),
+  DEC-062, DEC-071, DEC-075, DEC-076

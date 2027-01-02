@@ -248,10 +248,10 @@ settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result
   pricer steps back from ex-date to ex-date (`cpp/fast/src/call_steps.cpp`). `dividend_option.cpp`
   in the same folder checks the range, and passes gradually to the PDE outside it.
 - **The scripts for gates 4 and 6** are done, and so is the one for the errors outside the trained
-  range (`scripts/measure_american_dividend_network.py`). They were tried with small test networks.
-  What gate 6 means at the edges of the range is open. The project owner decides about that before
-  it judges a trained network (DEC-075). With the proposed rule, the best small test network passed
-  every check in full size.
+  range (`scripts/measure_american_dividend_network.py`). They were tried with small test networks,
+  and the best of them passed every check of gate 6 in full size. Two rules came after results: one
+  for the edges of the range, and one for the largest errors of rho. The project owner approved both
+  (DEC-077).
 - **The code for the training is done**: the generator of the dataset, two kinds of networks, their
   model file, the training with its record, the check for gate 3, a script for MLflow, and the
   scripts that rent the machine. Four preliminary reviews looked at it, and their findings are
@@ -299,13 +299,10 @@ waiting, and without it, the time stays about the same. With it, all Greeks woul
 which is the limit. What the network does to the accuracy is only known after the training. The
 pricers for a whole stock and the classical method are still prototypes outside the repository.
 
-**Next**, the project owner decides two questions: what gate 6 means at the edges of the range
-(DEC-075), and whether the 0.1% of options with the largest errors of rho count toward its limit
-(DEC-076). The first has to be settled before gate 6 judges networks 1 to 3, and the second before a
-holdout is opened. Meanwhile, the pricers for a whole stock move into the repository and are timed
-again, with the trained networks. The plan also settles the condition of DEC-062: how the pricer
-passes from the network to another method without a jump, and how a test looks at both sides of every
-switch.
+**Next**, gate 6 checks the shape of networks 1 to 3. Meanwhile, the pricers for a whole stock move
+into the repository and are timed again, with the trained networks. The plan also settles the
+condition of DEC-062: how the pricer passes from the network to another method without a jump, and
+how a test looks at both sides of every switch.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes

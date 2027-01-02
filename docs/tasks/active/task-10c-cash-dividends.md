@@ -17,10 +17,10 @@ Some parts of the plan changed before the training: [the networks](#attempts), [
 training](#dataset-and-training), [one edge of the range](#open-values), and [which puts count for
 gamma](#errors). The project owner approved these changes (DEC-071). Just before the rental, tests
 found two flaws in the pricer and two in the code for the training. They are corrected (DEC-072,
-DEC-073), and the project owner approved what that changes in the training (DEC-074). Two questions
-are open: what [gate 6](#shape-and-switches) means at the edges of the range (DEC-075), and how the
-largest [errors of rho](#errors) count (DEC-076). The first has to be decided before gate 6 judges a
-trained network, and the second before a holdout is opened.
+DEC-073), and the project owner approved what that changes in the training (DEC-074). After some
+results were known, two rules followed: what [gate 6](#shape-and-switches) asks for at the edges of
+the range, and how the largest [errors of rho](#errors) count. The project owner approved both,
+before any trained network was measured at these edges and before a holdout was opened (DEC-077).
 
 This is step 3 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -466,10 +466,10 @@ its switches (DEC-062):
   price may move the wrong way by at most as much. For the other switches, such as the gap in the
   dividends, the report shows how far both ways differ.
 
-**Proposed (DEC-075): another rule for the edges of the range.** There the pricer does not jump from
-the network to the PDE. It mixes both prices, with shares that change gradually. Network and PDE
-cannot agree to 1e-6 of spot there, because gate 4 allows the network larger errors than that. So
-gate 6 would ask for this at each edge:
+**Changed after a test (DEC-075, DEC-077): another rule for the edges of the range.** There the
+pricer does not jump from the network to the PDE. It mixes both prices, with shares that change
+gradually. Network and PDE cannot agree to 1e-6 of spot there, because gate 4 allows the network
+larger errors than that. So gate 6 asks for this at each edge:
 
 - The price that the pricer returns right before the edge and the one right behind it agree to 1e-6.
 - On a line across the whole stretch on which both prices are mixed, no price moves the wrong way by
@@ -477,7 +477,9 @@ gate 6 would ask for this at each edge:
 - Network and PDE differ by at most what gate 4 allows for the price next to the exercise boundary:
   an RMSE of 1e-5, 5e-5 for 99 of 100 puts, and never more than 1e-4.
 
-The project owner decides about this before gate 6 judges a trained network.
+This rule came after a test with a small network, which passes it only just: its largest difference
+was 9.8e-5 (DEC-076). The project owner knew that and approved the rule, before gate 6 had judged a
+trained network.
 
 Everything that makes up one Greek comes from the same side of a switch.
 
@@ -708,13 +710,14 @@ Prices are in millionths of the spot. Neither set belongs to a partition.
     RMSE with them. Every other limit counts all puts.
   - **What a test gave.** On 15,544 random puts, the small trained network disagreed for 3. With
     them, its RMSE was 1.6e-3, and without them 2.0e-4.
-- **Proposed (DEC-076): which options count for rho.** The 0.1% of the options with the largest
-  errors of rho would not count toward its limit, and the report would also show the error with
-  them. At some points, rho itself jumps: where exercising after one ex-date is worth exactly as
-  much as waiting for the next one, or where the network exercises a put that the labels hold. On
-  `validation`, the RMSE of the first network is 6.7e-6, 1.1e-6 without the worst ten puts, and
-  7.5e-7 with this rule. All three networks keep the limit without it, too. But with other random
-  puts, 5% to 6% of such sets would miss it. The project owner decides before a holdout is opened.
+- **Changed after gate 4, and before any holdout was opened (DEC-076, DEC-077): which options count
+  for rho.** In each group that is judged, the 0.1% of the options with the largest errors of rho do
+  not count toward its limit. The report also shows the error with them. At some points, rho itself
+  jumps: where exercising after one ex-date is worth exactly as much as waiting for the next one, or
+  where the network exercises a put that the labels hold. On `validation`, the RMSE of the first
+  network is 6.7e-6, 1.1e-6 without the worst ten puts, and 7.5e-7 with this rule. All three
+  networks keep the limit without it, too. But with other random puts, 5% to 6% of such sets would
+  miss it.
 - **Reference.** A subset fixed in advance is priced once more: puts by the solver of the labels at
   a finer setting, and calls by the PDE on a grid that is eight times as fine, with their delta only
   (DEC-075). Refining both further shows that they are at least three times as accurate as the
@@ -889,7 +892,5 @@ session, as described in [../../agent-system.md](../../agent-system.md).
 
 ## Next step
 
-The project owner decides what gate 6 means at the edges of the range (DEC-075), and how the largest
-errors of rho count (DEC-076). Then gate 6 checks the shape of networks 1 to 3. Meanwhile, the
-pricers for a whole stock move into the repository, and their speed is measured again with the
-trained networks.
+Gate 6 checks the shape of networks 1 to 3. Meanwhile, the pricers for a whole stock move into the
+repository, and their speed is measured again with the trained networks.
