@@ -1,0 +1,75 @@
+# How the networks for cash dividends are judged (gates 4 and 6 of task 10C), and what the report
+# shows beside that. The limits for the errors are in configs/american_dividend_network_v1.toml.
+#
+# All of this was fixed before any trained network was measured with it. Once a result exists, do
+# not edit this file, not even a comment: the record of attempts holds its digest.
+
+name = "american-dividend-evaluation-v1"
+
+# The labels are not exact. So the first problems of a partition are priced once more at a finer
+# setting, which is the reference. Some of them get an even finer one, which shows how accurate the
+# reference is. Puts come from the integral equations, as in cpp/fast/apps/reprice_dividends.cpp.
+# Calls come from the PDE, with so many intervals in the log of the spot, and only with their delta.
+[reference]
+problems = 500
+puts = "reference"
+call_grid = 12_800
+finer_problems = 100
+finer_puts = "finest"
+finer_call_grid = 25_600
+# It has to be at least this many times as accurate as the labels, by the RMSE of the price, and of
+# delta for calls. An RMSE below 1e-10 is enough in any case.
+times_as_accurate = 3.0
+exact_enough = 1e-10
+# Another method confirms the puts: the PDE, at the first spot of each of these problems. Both may
+# differ by as much as labels and PDE in gate 1, see configs/american_dividend_v1.toml.
+put_grid = 3_200
+
+# How fast the errors grow beyond the range in which a network was trained. For each edge of that
+# range and each distance, there are new problems just beyond that point, each at some random spots.
+# The network prices them alone, without the classical method. A distance of 1 stands for twice an
+# upper limit, or half a lower one. At a distance of zero, the problems lie just inside the range.
+[outside]
+seed = 20270104
+problems = 500
+spots = 8
+distances = [0.0, 0.1, 0.25, 0.5, 1.0]
+width = 0.02 # of the strip that the problems come from, relative to its place
+# Where all dividends together are large for the spot, it is low, and no dividend is small.
+highest_spot_for_dividends = 0.52
+size_for_dividends = [0.3, 0.8]
+
+# How they are drawn, as in configs/american_dividend_dataset_v1.toml.
+[outside.stratum]
+name = "outside"
+weight = 1.0
+rate = [0.0025, 0.1]
+no_borrow_cost = 0.25
+borrow_cost = [0.0, 0.6]
+volatility = [0.04, 1.25]
+maturity = [0.0027397260273972603, 3.5]
+paid = 0.8
+dates_vary = 0.1
+amounts_vary = 0.5
+size = "interest"
+dividend = [0.01, 6.0]
+intervals = [0.08333333333333333, 0.25, 0.5, 1.0]
+
+# Gate 6, see cpp/fast/apps/check_dividend_shape.cpp. All amounts are relative to the spot. At the
+# edges of the range, the network and the PDE may differ by as much as limits.near_boundary of
+# configs/american_dividend_network_v1.toml says for the price.
+[shape]
+seed = 20270105
+rows = 10_000            # puts, and as many calls. Each has a line in the spot and another one in
+                         # the volatility
+spot_points = 401        # on each line in the spot
+points_near = 201        # and so many more near today's boundary,
+near = 0.1               # up to so many standard deviations away
+volatility_step = 0.0025 # on each line in the volatility
+visible_vega = 0.001     # where vega is larger than this, every step has to raise the price
+switches = 2_000         # options at each place where the pricer changes its way of computing
+most_rows = 400_000      # random options in which these are looked for
+edges = 2_000            # options at each edge of the range
+steps = 20               # on each side of a switch or an edge,
+step = 0.0005            # in the volatility or the log of the spot
+limit = 1e-6             # for every move in the wrong direction, and for every jump

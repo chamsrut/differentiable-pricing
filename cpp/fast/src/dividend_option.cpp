@@ -1,6 +1,7 @@
 #include "dividend_option.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 #include "call_steps.hpp"
@@ -11,9 +12,24 @@
 namespace dp::fast {
 namespace {
 
-// Outside the range of the network, prices from this grid had an RMSE of 3e-7 of the spot, and the
-// largest error was 3e-6.
-constexpr PdeSettings grid{800, 400};
+// The grid of the PDE, which takes over outside the range of the network. If the volatility is low
+// for the rate, prices next to the exercise boundary change over a distance of about
+// volatility^2 / rate in the log of the spot. A hundred intervals have to fit into it, with half
+// as many steps in time.
+[[nodiscard]] PdeSettings grid_for(const ExpiryTerms& terms, const double volatility) {
+    const double variance = volatility * volatility;
+    const double drift = std::abs(terms.rate - terms.borrow - 0.5 * variance);
+    // About how much of the log of the spot the grid covers.
+    const double width =
+        10.0 * volatility * square_root(terms.maturity) + 2.0 * drift * terms.maturity;
+    const double needed =
+        std::min(100.0 * width * std::max(terms.rate, terms.borrow) / variance, 6'400.0);
+    // Even numbers, because the PDE also solves on a grid with half as many.
+    const auto even = [](const double number) {
+        return 2 * static_cast<int>(std::ceil(0.5 * number));
+    };
+    return {even(std::max(needed, 1'600.0)), even(std::max(0.5 * needed, 400.0))};
+}
 
 void check(const Contract& contract, const ExpiryTerms& terms) {
     validate(contract);
@@ -55,17 +71,21 @@ void check(const Contract& contract, const ExpiryTerms& terms) {
 template <bool greeks>
 Quote<greeks> pde_quote(const dp::OptionType type, const ExpiryTerms& terms, const double spot,
                         const double strike, const double volatility) {
+    // Prices for shifted inputs share the grid, so that most of its error cancels in the Greeks.
+    const PdeSettings grid = grid_for(terms, volatility);
     const auto solve = [&](const double at, const double rate, const double sigma) {
         return pde({type, {at, strike, terms.maturity, rate, terms.borrow, sigma}}, grid,
                    terms.dividends);
     };
     const PdeResult here = solve(spot, terms.rate, volatility);
+    // It combines two grids, so it may be a little lower than what exercising today pays.
+    const double sign = type == dp::OptionType::call ? 1.0 : -1.0;
+    const double price = std::max(here.price, sign * (spot - strike));
     if constexpr (!greeks) {
-        return here.price;
+        return price;
     } else {
-        const double sign = type == dp::OptionType::call ? 1.0 : -1.0;
-        if (here.price - sign * (spot - strike) <= 1e-9 * strike) {
-            return {here.price, sign, 0.0, 0.0, 0.0, 0.0};  // exercised
+        if (price - sign * (spot - strike) <= 1e-9 * strike) {
+            return {price, sign, 0.0, 0.0, 0.0, 0.0};  // exercised
         }
         // The delta may change quickly before the first ex-date, but a move has to be longer than a
         // step of the grid.
@@ -86,10 +106,9 @@ Quote<greeks> pde_quote(const dp::OptionType type, const ExpiryTerms& terms, con
             (solve(spot, high, volatility).price - solve(spot, low, volatility).price) /
             (high - low);
         const double spread = volatility * spot;
-        const double theta = terms.rate * here.price -
-                             (terms.rate - terms.borrow) * spot * here.delta -
+        const double theta = terms.rate * price - (terms.rate - terms.borrow) * spot * here.delta -
                              0.5 * spread * spread * gamma;
-        return {here.price, here.delta, gamma, vega, theta, rho};
+        return {price, here.delta, gamma, vega, theta, rho};
     }
 }
 template Quote<false> pde_quote<false>(dp::OptionType, const ExpiryTerms&, double, double, double);

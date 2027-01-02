@@ -1,12 +1,17 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <limits>
 #include <vector>
 
 // Prices along a line in the spot or in the volatility: where they move the wrong way.
 
+// The larger number. If one of them is not a number, neither is the result.
+[[nodiscard]] inline double larger(const double one, const double other) {
+    return one > other || std::isnan(one) ? one : other;
+}
 // How far each value lies above the lowest one that follows it.
 [[nodiscard]] inline std::vector<double> falls(std::vector<double> values) {
     double lowest = std::numeric_limits<double>::infinity();

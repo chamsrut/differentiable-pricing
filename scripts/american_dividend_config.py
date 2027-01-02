@@ -8,6 +8,7 @@ from generate_american_dataset import ROOT, digest
 
 CONFIG = ROOT / "configs/american_dividend_v1.toml"
 NETWORKS = ROOT / "configs/american_dividend_network_v1.toml"
+EVALUATION = ROOT / "configs/american_dividend_evaluation_v1.toml"
 
 # In the order of the C++ structs in cpp/fast/apps/dividend_sampling.hpp.
 RANGE = (
@@ -41,6 +42,11 @@ def load_networks(path: Path = NETWORKS) -> dict:
         config[f"{name}_sha256"] = digest((ROOT / config[name]).read_bytes())
     config["ranges"] = ranges(config["problems_settings"], config["dataset_config_settings"])
     return config
+
+
+def load_evaluation(path: Path = EVALUATION) -> dict:
+    """How the networks are judged, with the digest of these settings."""
+    return {**load(path), "sha256": digest(path.read_bytes())}
 
 
 def values(name: str, value: object) -> list[object]:

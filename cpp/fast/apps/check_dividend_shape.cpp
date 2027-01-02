@@ -1,12 +1,13 @@
 // How prices move with the spot and the volatility, and what happens where the pricer changes its
 // way of computing (gate 6 of task 10C).
 //
-//     dp_check_dividend_shape MODEL < settings > results
+//     dp_check_dividend_shape MODEL [lines|switches|edges|borders] < settings > results
 //
 // scripts/measure_american_dividend_network.py runs this program and judges the results. MODEL is a
-// folder that dividend_model.hpp describes. Standard input holds the settings, one per line: those
-// that dividend_rows.hpp reads, and those of `Settings` below. Each line of the output is a JSON
-// object with the results of one test. All amounts are relative to the spot. Runs on every core.
+// folder that dividend_model.hpp describes. Without the name of a part, all of them run. Standard
+// input holds the settings, one per line: those that dividend_rows.hpp reads, and those of
+// `Settings` below. Each line of the output is a JSON object with the results of one test. All
+// amounts are relative to the spot. Runs on every core.
 
 #include <algorithm>
 #include <array>
@@ -70,7 +71,9 @@ class Amounts {
    public:
     void add(const double amount, const double limit, const Option& option) {
         ++count_;
-        squares_ += amount * amount;
+        // A price that keeps a rule with room to spare has a negative amount. That is no violation.
+        const double broken = std::max(amount, 0.0);
+        squares_ += broken * broken;
         above_ += amount <= limit ? 0U : 1U;  // also if it is not a number
         if (count_ == 1U || !(amount <= largest_)) {
             largest_ = amount;
@@ -162,6 +165,16 @@ class Checker {
                                     option.problem.volatility);
     }
 
+    // Vega without the PDE, which would need more prices for it. It only says where a price has to
+    // rise.
+    [[nodiscard]] double fast_vega(const Option& option) const {
+        const ExpiryTerms terms = option.terms();
+        const double volatility = option.problem.volatility;
+        return option.type == OptionType::call
+                   ? dp::fast::stepped_call<true>(terms, option.spot, 1.0, volatility).vega
+                   : network_.quote<true>(terms, option.spot, 1.0, volatility).vega;
+    }
+
     // --- Rules along lines through the promised range ---
 
     enum Rule { bound, floor, wrong_way, chord, no_rise, rules };
@@ -174,6 +187,11 @@ class Checker {
         std::vector<double> places = input == Input::spot ? spots(option) : volatilities(option);
         std::erase_if(places,
                       [&](const double place) { return share(with(option, input, place)) < 1.0; });
+        return check_places(option, input, places);
+    }
+    // The same for the prices at some places on a line, in ascending order.
+    [[nodiscard]] Broken check_places(const Option& option, const Input input,
+                                      const std::vector<double>& places) const {
         Broken broken;
         std::vector<double> prices;
         std::vector<double> stocks;
@@ -183,10 +201,7 @@ class Checker {
             prices.push_back(price(here));
             stocks.push_back(here.spot);
             if (input == Input::volatility) {
-                vegas.push_back(pricer_
-                                    .quote<true>(here.type, here.terms(), here.spot, 1.0,
-                                                 here.problem.volatility)
-                                    .quote.vega);
+                vegas.push_back(fast_vega(here));
             }
         }
         const bool falling = input == Input::spot && option.type == OptionType::put;
@@ -316,14 +331,15 @@ class Checker {
 
     struct Edge {
         std::string name;
-        double both_ways;  // the difference of both pricers at the edge of the promised range
+        double difference;  // of both pricers at the edge of the promised range
         double jump;
-        double wrong_way;
+        Broken broken;  // on a line from one range to beyond the other
         Option option;
     };
-    // The edge that lies in one direction of an option in the promised range.
-    [[nodiscard]] std::optional<Edge> edge(const Option& option, const Input input,
-                                           const double farthest) const {
+    // The edge that lies in one direction of an option in the promised range, if it is `wanted`.
+    [[nodiscard]] std::optional<Edge> edge(
+        const Option& option, const Input input, const double farthest,
+        const std::function<bool(const std::string&)>& wanted) const {
         const double start =
             input == Input::spot ? std::log(option.spot) : option.problem.volatility;
         const auto share_at = [&](const double place) { return share(with(option, input, place)); };
@@ -332,6 +348,11 @@ class Checker {
         }
         const auto promised =
             narrow(start, farthest, [&](const double at) { return share_at(at) == 1.0; });
+        const Option here = with(option, input, promised.first);
+        std::string name = edge_name(here);
+        if (!wanted(name)) {
+            return std::nullopt;  // because the rest needs many prices of the PDE
+        }
         const auto trained =
             narrow(start, farthest, [&](const double at) { return share_at(at) > 0.0; });
         const double direction = farthest > start ? 1.0 : -1.0;
@@ -351,15 +372,19 @@ class Checker {
             return direction * (place - start) < 0.0 || direction * (farthest - place) < 0.0;
         });
         std::ranges::sort(line);
-        const Option here = with(option, input, promised.first);
+        // The fine and the coarse steps meet.
+        const auto same = [&](const double one, const double other) {
+            return other - one < 1e-6 * settings_.step;
+        };
+        line.erase(std::unique(line.begin(), line.end(), same), line.end());
         const Option there = with(option, input, trained.first);
         const auto jump = [&](const std::pair<double, double>& at) {
             return std::abs(price(with(option, input, at.second)) -
                             price(with(option, input, at.first)));
         };
-        return Edge{edge_name(here), both_ways(here),
-                    std::max(jump(promised) / here.spot, jump(trained) / there.spot),
-                    wrong_way_on(option, input, line), here};
+        return Edge{std::move(name), difference(here),
+                    larger(jump(promised) / here.spot, jump(trained) / there.spot),
+                    check_places(option, input, line), here};
     }
 
     // --- Switches that neither the spot nor the volatility can cross ---
@@ -404,10 +429,11 @@ class Checker {
         }
         return inside(option) ? std::optional(option) : std::nullopt;
     }
-    [[nodiscard]] double both_ways(const Option& option) const {
+    // How far the finished pricer lies above the PDE, relative to the spot.
+    [[nodiscard]] double difference(const Option& option) const {
         const double other = dp::fast::pde_quote<false>(option.type, option.terms(), option.spot,
                                                         1.0, option.problem.volatility);
-        return std::abs(price(option) - other) / option.spot;
+        return (price(option) - other) / option.spot;
     }
 
     [[nodiscard]] Range search_range(const Option& option, const Input input) const {
@@ -534,7 +560,7 @@ class Checker {
         const std::vector<double> wrong = falls(values);
         double largest = 0.0;
         for (std::size_t point = 0; point < places.size(); ++point) {
-            largest = std::max(largest, wrong[point] / with(option, input, places[point]).spot);
+            largest = larger(largest, wrong[point] / with(option, input, places[point]).spot);
         }
         return largest;
     }
@@ -596,14 +622,17 @@ void test_lines(const Checker& checker, const DividendRequest& request) {
         for (std::size_t i = 0; i < 2U; ++i) {
             for (std::size_t rule = 0; rule < Checker::rules; ++rule) {
                 Amounts all;
+                std::size_t lines = 0;  // with at least one amount
                 for (const auto& row : rows) {
                     all.add(row[t][i][rule]);
+                    lines += row[t][i][rule].count() > 0U ? 1U : 0U;
                 }
                 if (all.count() > 0U) {
                     std::cout << "{\"test\": \"lines\", \"type\": \"" << name_of(both_types[t])
                               << "\", \"input\": \"" << input_names[static_cast<int>(inputs[i])]
                               << "\", \"rule\": \"" << Checker::rule_names[rule]
-                              << "\", \"amounts\": " << all.json() << "}\n";
+                              << "\", \"lines\": " << lines << ", \"amounts\": " << all.json()
+                              << "}\n";
                 }
             }
         }
@@ -619,9 +648,13 @@ void test_switches(const Checker& checker, const DividendRequest& request,
             std::array<Amounts, Checker::choices> wrong_ways;
             std::size_t first = 0;
             const auto enough = [&] {
-                return std::ranges::all_of(jumps, [&](const Amounts& amounts) {
-                    return amounts.count() >= settings.switches;
-                });
+                for (std::size_t way = 0; way < Checker::choices; ++way) {
+                    const bool exists = *Checker::way_name(type, way) != '\0';
+                    if (exists && jumps[way].count() < settings.switches) {
+                        return false;
+                    }
+                }
+                return true;
             };
             for (; first < settings.most_rows && !enough(); first += block) {
                 std::vector<std::vector<Checker::Switch>> found(block);
@@ -656,9 +689,11 @@ void test_switches(const Checker& checker, const DividendRequest& request,
 void test_edges(const Checker& checker, const DividendRequest& request, const Settings& settings) {
     struct Results {
         std::string name;
+        std::size_t rows;  // random options until there are enough
         Amounts both_ways;
+        std::vector<double> differences;
         Amounts jumps;
-        Amounts wrong_ways;
+        Checker::Broken broken;
     };
     constexpr std::size_t block = 256;
     for (const OptionType type : both_types) {
@@ -671,6 +706,10 @@ void test_edges(const Checker& checker, const DividendRequest& request, const Se
                 continue;
             }
             std::vector<Results> results;
+            const auto wanted = [&](const std::string& name) {
+                const auto place = std::ranges::find(results, name, &Results::name);
+                return place == results.end() || place->jumps.count() < settings.edges;
+            };
             for (std::size_t first = 0; first < settings.most_rows; first += block) {
                 std::vector<std::optional<Checker::Edge>> found(block);
                 on_all_cores(block, [&](const std::size_t row) {
@@ -678,7 +717,7 @@ void test_edges(const Checker& checker, const DividendRequest& request, const Se
                     const double farthest = input == Input::volatility ? (up ? 1.3 : 0.035)
                                             : up ? std::log(request.range.spot.high)
                                                  : std::log(request.range.spot.low);
-                    found[row] = checker.edge(option, input, farthest);
+                    found[row] = checker.edge(option, input, farthest, wanted);
                 });
                 for (const auto& each : found) {
                     if (!each) {
@@ -686,13 +725,18 @@ void test_edges(const Checker& checker, const DividendRequest& request, const Se
                     }
                     auto place = std::ranges::find(results, each->name, &Results::name);
                     if (place == results.end()) {
-                        results.push_back({each->name, {}, {}, {}});
+                        results.push_back({each->name, 0, {}, {}, {}, {}});
                         place = results.end() - 1;
                     }
                     if (place->jumps.count() < settings.edges) {
-                        place->both_ways.add(each->both_ways, settings.limit, each->option);
+                        place->rows = first + block;
+                        place->both_ways.add(std::abs(each->difference), settings.limit,
+                                             each->option);
+                        place->differences.push_back(each->difference);
                         place->jumps.add(each->jump, settings.limit, each->option);
-                        place->wrong_ways.add(each->wrong_way, settings.limit, each->option);
+                        for (std::size_t rule = 0; rule < Checker::rules; ++rule) {
+                            place->broken[rule].add(each->broken[rule]);
+                        }
                     }
                 }
                 if (!results.empty() && std::ranges::all_of(results, [&](const Results& each) {
@@ -704,10 +748,15 @@ void test_edges(const Checker& checker, const DividendRequest& request, const Se
             for (const Results& each : results) {
                 std::cout << "{\"test\": \"edges\", \"type\": \"" << name_of(type)
                           << "\", \"input\": \"" << input_names[static_cast<int>(input)]
-                          << "\", \"switch\": \"" << each.name
-                          << "\", \"both_ways\": " << each.both_ways.json()
-                          << ", \"jump\": " << each.jumps.json()
-                          << ", \"wrong_way\": " << each.wrong_ways.json() << "}\n";
+                          << "\", \"switch\": \"" << each.name << "\", \"rows\": " << each.rows
+                          << ", \"both_ways\": " << each.both_ways.json()
+                          << ", \"differences\": " << numbers(each.differences)
+                          << ", \"jump\": " << each.jumps.json() << ", \"line\": {";
+                for (std::size_t rule = 0; rule < Checker::rules; ++rule) {
+                    std::cout << (rule > 0U ? ", \"" : "\"") << Checker::rule_names[rule]
+                              << "\": " << each.broken[rule].json();
+                }
+                std::cout << "}}\n";
             }
         }
     }
@@ -731,7 +780,7 @@ void test_borders(const Checker& checker, const DividendRequest& request,
             found.resize(std::min(found.size(), settings.edges - all.count()));
             std::vector<double> amounts(found.size());
             on_all_cores(found.size(), [&](const std::size_t index) {
-                amounts[index] = checker.both_ways(*found[index]);
+                amounts[index] = std::abs(checker.difference(*found[index]));
             });
             for (std::size_t index = 0; index < found.size(); ++index) {
                 all.add(amounts[index], settings.limit, *found[index]);
@@ -743,7 +792,7 @@ void test_borders(const Checker& checker, const DividendRequest& request,
     }
 }
 
-void run(const std::string& folder) {
+void run(const std::string& folder, const std::string& part) {
     Settings settings{};
     const DividendRequest request = read_request(
         std::cin,
@@ -766,21 +815,33 @@ void run(const std::string& folder) {
                    read("step", settings.step) || read("limit", settings.limit);
         });
     const Checker checker(dp::fast::read_dividend_model(folder), request, settings);
-    test_lines(checker, request);
-    test_switches(checker, request, settings);
-    test_edges(checker, request, settings);
-    test_borders(checker, request, settings);
+    const auto wanted = [&](const char* const name) { return part.empty() || part == name; };
+    if (wanted("lines")) {
+        test_lines(checker, request);
+    }
+    if (wanted("switches")) {
+        test_switches(checker, request, settings);
+    }
+    if (wanted("edges")) {
+        test_edges(checker, request, settings);
+    }
+    if (wanted("borders")) {
+        test_borders(checker, request, settings);
+    }
 }
 
 }  // namespace
 
 int main(const int count, const char* const* const arguments) {
-    if (count != 2) {
-        std::cerr << "usage: dp_check_dividend_shape MODEL < settings > results\n";
+    const std::array<std::string, 4> parts{"lines", "switches", "edges", "borders"};
+    const std::string part = count == 3 ? arguments[2] : "";
+    if (count != 2 && (count != 3 || std::ranges::find(parts, part) == parts.end())) {
+        std::cerr << "usage: dp_check_dividend_shape MODEL [lines|switches|edges|borders] "
+                     "< settings > results\n";
         return 2;
     }
     try {
-        run(arguments[1]);
+        run(arguments[1], part);
     } catch (const std::exception& error) {
         std::cerr << "dp_check_dividend_shape: " << error.what() << '\n';
         return 1;

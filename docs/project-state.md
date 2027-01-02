@@ -235,7 +235,7 @@ authoritative for them.
 
 ## Exact next task
 
-**Step 3, cash dividends: the project owner starts the first rental.**
+**Step 3, cash dividends: judge the networks of the first rental.**
 [Task 10C](tasks/active/task-10c-cash-dividends.md) has the plan, and the project owner approved its
 settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result of every gate.
 
@@ -243,15 +243,25 @@ settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result
   1 passed: on 4,000 prices, the PDE differs from it by an RMSE of 6e-9 of spot. The limit is 1e-7.
 - **The pricer for a single put** is done, with all five Greeks (`cpp/fast/src/dividend_single.hpp`),
   and gate 2 passed: with the exact boundary in place of a network, its RMSE is 2.7e-7 of spot. The
-  limit is 1e-6. It still lacks a trained network.
+  limit is 1e-6.
 - **Calls, and the edges of the range,** are in the repository, too. Calls need no network: the
   pricer steps back from ex-date to ex-date (`cpp/fast/src/call_steps.cpp`). `dividend_option.cpp`
-  in the same folder checks the range, and passes gradually to the PDE outside it. Gates 4 and 6
-  judge both. Their C++ programs are done, but the scripts that run them are not.
+  in the same folder checks the range, and passes gradually to the PDE outside it.
+- **The scripts for gates 4 and 6** are done, and so is the one for the errors outside the trained
+  range (`scripts/measure_american_dividend_network.py`). They were tried with small test networks.
+  What gate 6 means at the edges of the range is open. The project owner decides about that before
+  it judges a trained network (DEC-075).
 - **The code for the training is done**: the generator of the dataset, two kinds of networks, their
   model file, the training with its record, the check for gate 3, a script for MLflow, and the
   scripts that rent the machine. Four preliminary reviews looked at it, and their findings are
-  fixed. It has only been tried on small random data. There is no dataset yet.
+  fixed.
+- **Attempts 1 to 4 are trained** (DEC-074). On `validation`, the price RMSEs of the first three are
+  9.3e-7, 7.4e-7, and 5.9e-7 of spot, and the limit is 3e-6. The control, a network without the
+  formula, has 7.3e-4. The plan has the
+  [table](tasks/active/task-10c-cash-dividends.md#results-of-the-attempts). All other errors, the
+  shape, and the speed with these networks still have to be measured. The dataset is not in Git.
+  `scripts/generate_american_dividend_dataset.py` rebuilds it, and
+  `docs/american-dividend-dataset.json` has the digest of every file.
 - **Some parts of the plan changed before any training**: the networks of the first attempts, their
   training, one edge of the range, and which puts count for gamma. The project owner approved that
   (DEC-071).
@@ -288,11 +298,11 @@ waiting, and without it, the time stays about the same. With it, all Greeks woul
 which is the limit. What the network does to the accuracy is only known after the training. The
 pricers for a whole stock and the classical method are still prototypes outside the repository.
 
-**Next**, the project owner starts the first rental, for the dataset and the first four attempts
-(DEC-074). Gate 3 then checks each model file. Meanwhile, the pricers for a whole stock get the new
-rule and are timed again. They and the scripts for gates 4 and 6 move into the repository. The plan
-also settles the condition of DEC-062: how the pricer passes from the network to another method
-without a jump, and how a test looks at both sides of every switch.
+**Next**, gate 3 checks each model file, and gate 4 measures all errors on `validation`. Then the
+project owner decides what gate 6 means at the edges of the range (DEC-075). Meanwhile, the pricers
+for a whole stock get the new rule, are timed again, and move into the repository. The plan also
+settles the condition of DEC-062: how the pricer passes from the network to another method without a
+jump, and how a test looks at both sides of every switch.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes

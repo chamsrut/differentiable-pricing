@@ -8,13 +8,17 @@ comparison](#first-speed-comparison), the network's pricer was 2.7 times as fast
 classical method for single prices, and the limit is 3 times. **That limit was missed.** The project
 owner decided to go on, and to let the speed for a [whole stock](#whole-stock) decide instead
 (DEC-065). There, an untrained network keeps the limit: its pricer needs 58% to 76% of the time of
-the fastest classical method, and the limit is 80%. No network has been trained, no dataset exists,
-and no machine has been rented for this task. Some parts of the plan changed before that: [the
-networks](#attempts), [their training](#dataset-and-training), [one edge of the
-range](#open-values), and [which puts count for gamma](#errors). The project owner approved these
-changes, and the first rental (DEC-071). Before it started, tests found two flaws in the pricer and
-two in the code for the training. They are corrected (DEC-072, DEC-073), and the project owner
-approved what that changes in the training (DEC-074).
+the fastest classical method, and the limit is 80%. The [first rental](#results-of-the-attempts) made
+the dataset and trained attempts 1 to 4 (DEC-074). On `validation`, the first three keep the limit
+for the typical price error. Everything else about them still has to be measured.
+
+Some parts of the plan changed before the training: [the networks](#attempts), [their
+training](#dataset-and-training), [one edge of the range](#open-values), and [which puts count for
+gamma](#errors). The project owner approved these changes (DEC-071). Just before the rental, tests
+found two flaws in the pricer and two in the code for the training. They are corrected (DEC-072,
+DEC-073), and the project owner approved what that changes in the training (DEC-074). One question
+about [gate 6](#shape-and-switches) is open and has to be decided before a trained network is judged
+(DEC-075).
 
 This is step 3 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -460,7 +464,22 @@ its switches (DEC-062):
   price may move the wrong way by at most as much. For the other switches, such as the gap in the
   dividends, the report shows how far both ways differ.
 
+**Proposed (DEC-075): another rule for the edges of the range.** There the pricer does not jump from
+the network to the PDE. It mixes both prices, with shares that change gradually. Network and PDE
+cannot agree to 1e-6 of spot there, because gate 4 allows the network larger errors than that. So
+gate 6 would ask for this at each edge:
+
+- The price that the pricer returns right before the edge and the one right behind it agree to 1e-6.
+- On a line across the whole stretch on which both prices are mixed, no price moves the wrong way by
+  more than 1e-6.
+- Network and PDE differ by at most what gate 4 allows for the price next to the exercise boundary:
+  an RMSE of 1e-5, 5e-5 for 99 of 100 puts, and never more than 1e-4.
+
+The project owner decides about this before gate 6 judges a trained network.
+
 Everything that makes up one Greek comes from the same side of a switch.
+
+`configs/american_dividend_evaluation_v1.toml` has the numbers of lines, options, and steps.
 
 ### Attempts
 
@@ -510,6 +529,31 @@ An attempt is one training run, or one weight edit together with its comparison.
 - **Tests of the code** use at most 10,000 random contracts of their own and take minutes at most.
   They are not attempts, and no choice may rest on them. The project owner approved [one
   exception](#tests-of-the-training).
+
+### Results of the attempts
+
+Attempts 1 to 4 ran at the same time on 2 January 2027, each on 90 virtual cores of an AMD EPYC
+9655. These are RMSEs in millionths of the spot, for the step with the smallest price error on
+`validation`:
+
+| No. | Minutes | Step | Price, `train` | Price, `validation` | Delta, `validation` |
+|---|---:|---:|---:|---:|---:|
+| 1 | 24 | 77 of 114 | 1.37 | 0.93 | 19 |
+| 2 | 39 | 103 of 140 | 1.11 | 0.74 | 19 |
+| 3 | 71 | 83 of 96 | 0.81 | 0.59 | 54 |
+| 4, the control | 114 | 34 of 194 | 119 | 733 | 3,370 |
+
+- **The limit** for the price is 3, and for delta 100. The early stop needs a network with at most 6
+  on `validation`, so it does not apply.
+- **`train` covers a wider range** than `validation`, with harder problems. So the errors of the first
+  three are larger there.
+- **Why they ended.** The loss of the first three did not get smaller any more. The control used all
+  of its time.
+- **The control learned its own problems, but not the others.** After its last step, its error on
+  `train` was down to 9.2, and the one on `validation` was up to 2,196.
+- **Files.** `cpp/fast/models/american-dividend-network-v1-attempts/` has the networks,
+  `docs/american-dividend-attempts.jsonl` the record, and `docs/american-dividend-dataset.json` the
+  digest of every file of the dataset.
 
 ### Dataset and training
 
@@ -625,8 +669,10 @@ Prices are in millionths of the spot. Neither set belongs to a partition.
   - **What a test gave.** On 15,544 random puts, the small trained network disagreed for 3. With
     them, its RMSE was 1.6e-3, and without them 2.0e-4.
 - **Reference.** A subset fixed in advance is priced once more: puts by the solver of the labels at
-  a finer setting, and calls by the PDE on a finer grid. Refining both further shows that they are
-  at least three times as accurate as the labels.
+  a finer setting, and calls by the PDE on a grid that is eight times as fine, with their delta only
+  (DEC-075). Refining both further shows that they are at least three times as accurate as the
+  labels, and the PDE confirms the one for puts. `configs/american_dividend_evaluation_v1.toml` has
+  the settings.
 - **PDE.** The labels, the formula, and the classical rival use the same integral equations. So on
   the final set the PDE prices every put once more, at one of its spots. The limits hold against the
   labels, and the report shows the differences between network, labels, and PDE.
@@ -794,6 +840,7 @@ session, as described in [../../agent-system.md](../../agent-system.md).
 
 ## Next step
 
-The project owner starts the first rental (DEC-074). It writes the dataset and trains attempts 1 to
-4, and gate 3 then checks each model file. Meanwhile, the speed for a whole stock is measured with
-the new rule for waiting, and the scripts for gates 4 and 6 move into the repository.
+Gate 3 checks the model files of attempts 1 to 4, and gate 4 measures all their errors on
+`validation`. Meanwhile, the speed for a whole stock is measured with the new rule for waiting.
+Before gate 6 judges a trained network, the project owner decides what it means at the edges of the
+range (DEC-075).

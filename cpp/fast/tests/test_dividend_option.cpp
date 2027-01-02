@@ -19,6 +19,8 @@
 #include "../src/dividend_option.hpp"
 #include "check.hpp"
 #include "dividend_problems.hpp"
+#include "dp/fast/dividend_put.hpp"
+#include "dp/fast/pde.hpp"
 
 namespace {
 
@@ -349,6 +351,82 @@ void inside_the_range_nothing_is_mixed() {
     expect_true(from_pde > 10, "hardly any call needs the PDE");
 }
 
+// The PDE combines the prices of two grids, and the result may be below what exercising pays.
+void no_price_is_below_what_exercising_today_pays() {
+    std::vector<dp::CashDividend> dividends;
+    for (int k = 0; k < 8; ++k) {
+        dividends.push_back({0.05 + 0.25 * k, 0.003});
+    }
+    const dp::fast::ExpiryTerms terms{0.08, 0.0, 2.0, dividends};
+    double lowest = 0.0;
+    for (int k = 0; k <= 20; ++k) {
+        const double spot = 0.79 + 0.001 * k;
+        const double pays = 1.0 - spot;
+        const double alone = dp::fast::pde({OptionType::put, {spot, 1.0, 2.0, 0.08, 0.0, 0.2}},
+                                           {1'600, 400}, dividends)
+                                 .price;
+        const double price = dp::fast::pde_quote<false>(OptionType::put, terms, spot, 1.0, 0.2);
+        const AllGreeks quote = dp::fast::pde_quote<true>(OptionType::put, terms, spot, 1.0, 0.2);
+        lowest = std::min(lowest, alone - pays);
+        expect_near(price, std::max(alone, pays), 0.0, "price");
+        expect_near(quote.price, price, 0.0, "price with Greeks");
+        if (alone < pays) {
+            expect_near(quote.delta, -1.0, 0.0, "delta");
+            expect_near(quote.vega, 0.0, 0.0, "vega");
+        }
+    }
+    expect_true(lowest < -2e-6, "the PDE is never below what exercising pays");
+    // A call on a stock that costs more to borrow than the strike earns.
+    lowest = 0.0;
+    for (int k = 0; k <= 20; ++k) {
+        const double spot = 1.2 + 0.004 * k;
+        const dp::fast::ExpiryTerms costly{0.02, 0.09, 2.0, {}};
+        const double alone =
+            dp::fast::pde({OptionType::call, {spot, 1.0, 2.0, 0.02, 0.09, 0.2}}, {1'600, 400}, {})
+                .price;
+        const AllGreeks quote = dp::fast::pde_quote<true>(OptionType::call, costly, spot, 1.0, 0.2);
+        lowest = std::min(lowest, alone - (spot - 1.0));
+        expect_near(quote.price, std::max(alone, spot - 1.0), 0.0, "price of a call");
+        if (alone < spot - 1.0) {
+            expect_near(quote.delta, 1.0, 0.0, "delta of a call");
+            expect_near(quote.vega, 0.0, 0.0, "vega of a call");
+        }
+    }
+    expect_true(lowest < -1e-7, "the PDE is never below what exercising a call pays");
+}
+
+// On a grid of 800 intervals, prices of this put are off by up to 1e-5, and one falls by 1e-6
+// although the volatility rises.
+void a_low_volatility_gets_a_finer_grid() {
+    const double rate = 0.0707;
+    const double borrow = 0.0088;
+    const double maturity = 2.1276;
+    const double spot = 0.9791;
+    const std::vector<dp::CashDividend> dividends{
+        {0.0359, 0.00165}, {0.2871, 0.00149}, {0.5371, 0.0014},
+        {0.7951, 0.00152}, {1.0255, 0.00148}, {1.2853, 0.00154},
+        {1.5534, 0.00145}, {1.7817, 0.00163}, {2.0104, 0.00162}};
+    const dp::fast::ExpiryTerms terms{rate, borrow, maturity, dividends};
+    double before = 0.0;
+    double coarse = 0.0;
+    for (int k = 0; k <= 20; ++k) {
+        const double volatility = 0.04 + 0.0005 * k;
+        const dp::fast::DividendPut exact({rate, borrow, volatility, maturity, dividends},
+                                          dp::fast::dividend_put_reference);
+        const double wanted = exact.at(spot).price;
+        const double price =
+            dp::fast::pde_quote<false>(OptionType::put, terms, spot, 1.0, volatility);
+        expect_near(price, wanted, 1.5e-6, "price at a low volatility");
+        expect_true(price > before - 1e-7, "a price falls although the volatility rises");
+        before = price;
+        const dp::fast::Contract put{OptionType::put,
+                                     {spot, 1.0, maturity, rate, borrow, volatility}};
+        const double other = dp::fast::pde(put, {800, 400}, dividends).price;
+        coarse = std::max(coarse, std::abs(other - wanted));
+    }
+    expect_true(coarse > 5e-6, "a coarse grid would do");
+}
+
 void outside_the_range_the_pde_takes_over() {
     // Too many dividends for the formulas, a borrow cost above the rate, and no interest.
     std::vector<dp::CashDividend> many;
@@ -487,6 +565,9 @@ int main() {
         {"the_limits_are_those_of_the_plan", the_limits_are_those_of_the_plan},
         {"shares_have_exact_derivatives", shares_have_exact_derivatives},
         {"inside_the_range_nothing_is_mixed", inside_the_range_nothing_is_mixed},
+        {"no_price_is_below_what_exercising_today_pays",
+         no_price_is_below_what_exercising_today_pays},
+        {"a_low_volatility_gets_a_finer_grid", a_low_volatility_gets_a_finer_grid},
         {"outside_the_range_the_pde_takes_over", outside_the_range_the_pde_takes_over},
         {"greeks_of_the_pde_are_close", greeks_of_the_pde_are_close},
         {"greeks_of_a_mix_are_derivatives", greeks_of_a_mix_are_derivatives},

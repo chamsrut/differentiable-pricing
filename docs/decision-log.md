@@ -2250,3 +2250,77 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md), DEC-065,
   DEC-071, DEC-072, DEC-073
+
+### DEC-075 — How the networks of task 10C are judged, and what gate 6 means at the edges of the range
+
+- **Status:** Active, except for the last point of the decision. It is proposed, and gate 6 judges
+  no trained network before the project owner has decided about it
+- **Context:** The scripts that judge the networks (gates 4 and 6) were written before any result of
+  the first rental was known. They were tried with small test networks, on problems from no
+  partition. When this entry went into the repository, the log of the rental was known. It shows the
+  typical errors of the prices on `validation`, and nothing about calls, Greeks, or gate 6.
+- **Decision:**
+  - **One file has all their settings,** `configs/american_dividend_evaluation_v1.toml`. Its digest
+    goes into the record with every result, and after the first result it no longer changes. The
+    limits for the errors stay where they are, in the file that DEC-071 fixed.
+  - **The reference for calls is the PDE on a grid of 12,800 intervals,** eight times as fine as the
+    one of the labels. Twice as fine was not enough: on four sets of 100 random calls, it was
+    between 0.7 and 9 times as accurate as the labels, because the error of the PDE swings as its
+    grid gets finer. The roadmap asks for at least three times. A grid of 25,600 intervals shows how
+    accurate the reference is, and the script stops if it is less than three times as accurate as
+    the labels. Only prices and deltas of calls are compared, because the PDE gets all other Greeks
+    from shifted inputs.
+  - **The PDE confirms the reference for puts,** because another solution of the same integral
+    equations would share their errors. Both may differ by an RMSE of 1e-7 of spot, as in gate 1.
+  - **The pricer alone does not say which calls count.** Calls count for gate 4 if the borrow cost
+    alone makes early exercise worth at most 1e-7 of spot. The script computes that bound itself,
+    and no call that the pricer leaves out may be within it.
+  - **Gate 6 does not judge the control,** attempt 4. It predicts the prices of puts without the
+    formula, to show whether the formula is necessary. So it is never chosen, no matter how accurate
+    it is.
+  - **Outside the range of the network, the pricer uses the PDE more carefully.** Two things were
+    wrong next to the exercise boundary, and both made prices move the wrong way at the lowest
+    volatility:
+    - The PDE combines two grids, and the result could be up to 1e-5 of the strike below what
+      exercising today pays. Now it never is below that.
+    - The grid was too coarse if the volatility is low for the rate. It always had 800 intervals and
+      400 steps. Now it has at least 1,600 and 400, and up to 6,400 and 3,200 for low volatilities.
+      In a test with 600 puts, that reduced the largest fall from 1.1e-6 of spot to 1.1e-7. Such a
+      price takes about 5 ms, or 9 ms at the lowest volatilities. Before, it took about 2 ms.
+  - **Proposed: another rule for the edges of the range.** The plan says that both ways of computing
+    have to agree to 1e-6 of spot wherever the pricer changes from one to the other, and it counts
+    the edges of the range among these places. Read literally, network and PDE would have to agree
+    to 1e-6 there. No network can promise that whose errors may have an RMSE of 3e-6, as gate 4
+    allows. That is why the pricer does not jump at these edges. It mixes both prices, with shares
+    that change gradually up to the edge of the range in which the network was trained. So gate 6
+    would ask for three things at each edge:
+    - The returned price right before the edge and the one right behind it agree to 1e-6.
+    - No price moves the wrong way by more than 1e-6 on a line across the whole stretch on which
+      both prices are mixed.
+    - Network and PDE differ by at most what gate 4 allows for puts next to the exercise boundary:
+      an RMSE of 1e-5, 5e-5 for 99 of 100 puts, and never more than 1e-4. The first two rules
+      alone would not be enough, because the mix is so gradual. In a test, a network that was made
+      wrong on purpose passed both, although its prices at the edges were off by up to 1.3% of the
+      spot.
+
+    The report also shows whether the prices on that stretch stay convex in the spot and above the
+    European price. That does not count, because nothing is promised beyond the edge, and the PDE is
+    not exact there either: next to the exercise boundary, it had an RMSE of 7e-7 in a test, and its
+    largest error was 1.4e-5. At all other switches that the spot or the volatility can cross, both
+    ways still have to agree to 1e-6.
+- **Consequences:** No limit for an error changes.
+  - **This reading came after a test.** The best small test network and the PDE differed by more
+    than 1e-6 on 30 to 936 of 2,000 puts at each edge, by up to 8.7e-5. So it could look like a
+    limit that was loosened to fit a result, and the project owner has to decide about it before a
+    trained network is judged.
+  - **With this reading, that network passes gate 6** in full size: 10,000 lines each in the spot
+    and the volatility, for puts and for calls, and 2,000 options at every switch and every edge.
+    It also passes gate 4 on 600 random problems. Next to the boundary, its delta comes closest to a
+    limit, with an RMSE of 2.7e-4 against 3e-4.
+  - **Beyond the trained range,** its errors grow slowly at most edges. At twice the largest rate or
+    the longest time to expiry, they are four to fifteen times as large as at the edge. In the gap,
+    where a dividend is about as large as the interest, they explode: a price can be off by several
+    percent of the spot. The network is never used there.
+- **Authoritative links:**
+  [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#shape-and-switches),
+  DEC-062, DEC-069, DEC-071, DEC-074

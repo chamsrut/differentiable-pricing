@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -81,12 +82,17 @@ template <class Other>
                : sample(request.strata, request.range, 2U, random);
 }
 
+// What is not finite gets the name that Python's JSON reader knows.
 [[nodiscard]] inline std::string numbers(const std::vector<double>& values) {
     std::string text = "[";
     for (const double value : values) {
         char number[32];
-        std::snprintf(number, sizeof(number), "%s%.17g", text.size() > 1U ? ", " : "", value);
-        text += number;
+        std::snprintf(number, sizeof(number), "%.17g", value);
+        text += text.size() > 1U ? ", " : "";
+        text += std::isfinite(value) ? number
+                : std::isnan(value)  ? "NaN"
+                : value > 0.0        ? "Infinity"
+                                     : "-Infinity";
     }
     return text + "]";
 }

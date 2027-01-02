@@ -33,6 +33,7 @@ from torch import Tensor
 
 ROOT = Path(__file__).resolve().parents[3]
 FOLDER = ROOT / "cpp/fast/tests/models"
+CALL_GRID = 200  # a coarse one for the calls of the tests
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import american_dividend_config  # noqa: E402
@@ -116,6 +117,24 @@ def labelled_by_the_solver(count: int, seed: int) -> Examples:
     program = build("dp_generate_dividends")
     found = subprocess.run([program], input=asked, stdout=subprocess.PIPE, check=True).stdout
     return examples_of(np.frombuffer(found, fields(columns("train", dataset["spots"]))))
+
+
+@cache
+def measured_rows(count: int, seed: int) -> np.ndarray:
+    """Random problems of the promised range, with all the labels that `validation` has."""
+    config = american_dividend_config.load_networks()
+    spots = 2
+    asked = american_dividend_config.request(
+        config["ranges"]["promised"],
+        config["problems_settings"]["strata"],
+        [
+            *(("seed", seed), ("partition", 0), ("first_row", 0), ("rows", count), ("corners", 0)),
+            *(("spots", spots), ("everything", 1), ("call_grid", CALL_GRID)),
+        ],
+    )
+    program = build("dp_generate_dividends")
+    found = subprocess.run([program], input=asked, stdout=subprocess.PIPE, check=True).stdout
+    return np.frombuffer(found, fields(columns("validation", spots)))
 
 
 def trained_weights(width: int = 32) -> Tensor:
