@@ -262,7 +262,7 @@ settings (DEC-063). `docs/american-dividend-attempts.jsonl` has the whole result
   280 random lines. The pricer now treats these errors differently. With the better of two test
   networks, none of a million lines was bent by more than the limit, and with the weaker one, 3
   were, the worst by about twice the limit. A single price takes one and a half times as long.
-- **The project owner still has to approve three points:** the better steps of the training
+- **The project owner approved what this changes** (DEC-074): the better steps of the training
   (DEC-072), training on the finished prices, and a rental before the speed for a whole stock is
   measured again (DEC-073).
 - **The main risk is the accuracy next to the boundary.** In tests with a twentieth of the data, the
@@ -288,12 +288,11 @@ waiting, and without it, the time stays about the same. With it, all Greeks woul
 which is the limit. What the network does to the accuracy is only known after the training. The
 pricers for a whole stock and the classical method are still prototypes outside the repository.
 
-**Next**, the project owner starts the rental, for the dataset and the first four attempts, if they
-agree with the three open points. The rental itself is approved (DEC-071). Gate 3 then checks each
-model file. Meanwhile, the pricers for a whole stock get the new rule and are timed again. They and
-the scripts for gates 4 and 6 move into the repository. The plan also settles the condition of
-DEC-062: how the pricer passes from the network to another method without a jump, and how a test
-looks at both sides of every switch.
+**Next**, the project owner starts the first rental, for the dataset and the first four attempts
+(DEC-074). Gate 3 then checks each model file. Meanwhile, the pricers for a whole stock get the new
+rule and are timed again. They and the scripts for gates 4 and 6 move into the repository. The plan
+also settles the condition of DEC-062: how the pricer passes from the network to another method
+without a jump, and how a test looks at both sides of every switch.
 
 **If the dataset is gone.** It is not in Git, and a cloud machine is temporary. The
 completion report of task 10A has the command that rebuilds it in about four minutes

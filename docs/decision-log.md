@@ -2232,3 +2232,21 @@ snapshot, which remains authoritative for the numbers.
 - **Authoritative links:**
   [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md#exact-form),
   DEC-065, DEC-066, DEC-068, DEC-071, DEC-072
+
+### DEC-074 — The corrected training and the first rental of task 10C are approved
+
+- **Status:** Active
+- **Context:** DEC-072 and DEC-073 changed the training that DEC-071 had approved, and no attempt
+  was to start before the project owner had agreed. They also had to decide whether to rent a
+  machine before the speed for a whole stock is measured again. They knew the results of the tests,
+  the risks for the accuracy next to the boundary and for that speed, and the price.
+- **Decision:** The project owner approved all three points and starts the first rental:
+  - **Better steps.** Every step of the training is corrected up to five times (DEC-072).
+  - **Finished prices.** The errors are those of the price that the pricer returns (DEC-073).
+  - **The rental comes first.** The speed for a whole stock is measured again during or after it.
+- **Consequences:** From the first attempt on, the settings no longer change (DEC-071). The limit of
+  80% for a whole stock stays. If the network misses it, the network is dropped (DEC-065), and the
+  rental was for nothing. Every later rental needs its own approval.
+- **Authoritative links:**
+  [tasks/active/task-10c-cash-dividends.md](tasks/active/task-10c-cash-dividends.md), DEC-065,
+  DEC-071, DEC-072, DEC-073

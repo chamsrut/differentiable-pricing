@@ -13,7 +13,8 @@ and no machine has been rented for this task. Some parts of the plan changed bef
 networks](#attempts), [their training](#dataset-and-training), [one edge of the
 range](#open-values), and [which puts count for gamma](#errors). The project owner approved these
 changes, and the first rental (DEC-071). Before it started, tests found two flaws in the pricer and
-two in the code for the training. They are corrected (DEC-072, DEC-073).
+two in the code for the training. They are corrected (DEC-072, DEC-073), and the project owner
+approved what that changes in the training (DEC-074).
 
 This is step 3 of
 [../../american-neural-architecture-freeze-v2.4.md](../../american-neural-architecture-freeze-v2.4.md)
@@ -569,9 +570,9 @@ An attempt is one training run, or one weight edit together with its comparison.
 
 These settings, the units of the network, and the edge of the range come from tests of the code,
 although no choice may rest on such tests. The project owner knew that and approved the exception
-(DEC-071). The better steps of DEC-072 and the finished prices of DEC-073 came later and need their
-own approval. All settings are the same for every attempt, and no choice between networks rests on
-these tests.
+(DEC-071). The better steps of DEC-072 and the finished prices of DEC-073 came later and were
+approved as well (DEC-074). All settings are the same for every attempt, and no choice between
+networks rests on these tests.
 
 The tests trained the smallest network on 10,000 random problems, a twentieth of the real dataset,
 for 40 to 100 steps. This table shows its errors on 10,000 other problems from the promised range.
@@ -793,7 +794,6 @@ session, as described in [../../agent-system.md](../../agent-system.md).
 
 ## Next step
 
-The first rental is approved (DEC-071), and the project owner starts it if they also agree with
-three points: the better steps of the training (DEC-072), training on the finished prices, and a
-rental before the speed for a whole stock is measured again (both DEC-073). Meanwhile, that speed is
-measured with the new rule for waiting, and the scripts for gates 4 and 6 move into the repository.
+The project owner starts the first rental (DEC-074). It writes the dataset and trains attempts 1 to
+4, and gate 3 then checks each model file. Meanwhile, the speed for a whole stock is measured with
+the new rule for waiting, and the scripts for gates 4 and 6 move into the repository.
