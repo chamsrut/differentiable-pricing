@@ -16,6 +16,7 @@ documents disagree.
 | Append-only decision record | [decision-log.md](decision-log.md) | Append only | A decision is made that a later task must not relitigate. Never edit or delete a past entry; add a new entry and cross-link if a decision is superseded |
 | Append-only record of attempts | `american-network-attempts.jsonl` | Never by hand | The scripts of task 10B add an entry when an attempt, a gate, or a use of a holdout starts or ends. Each entry holds the digest of everything before it |
 | The same for cash dividends | `american-dividend-attempts.jsonl` | Never by hand | The scripts of task 10C add an entry in the same way |
+| Manifest of the dataset for cash dividends | `american-dividend-dataset.json` | Never by hand | The first rental of task 10C wrote it. Every machine that rebuilds the dataset compares its files with it |
 | Speed comparison that counts | `american-network-speed.json` | Never by hand | A copy of the report from the rented machine (DEC-058). `scripts/measure_american_network.py choose` writes it, once |
 | Speed comparison that does not count | `american-network-speed-elsewhere.json` | Never by hand | A copy of the report that `scripts/benchmark_american_network.py` writes on the machine of the cloud session. The limits count on another machine (DEC-058) |
 | Shape of the chosen network | `american-network-shape.json` | Never by hand | A copy of the report that `scripts/measure_american_network.py shape 8` wrote. It has the slopes at the exercise boundary, which the record of attempts does not (DEC-062) |

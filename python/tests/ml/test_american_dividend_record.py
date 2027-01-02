@@ -10,6 +10,7 @@ from differentiable_pricing.ml.american_network_record import AlreadyRecordedErr
 
 ROOT = Path(__file__).resolve().parents[3]
 RECORD = ROOT / "docs/american-dividend-attempts.jsonl"
+MODELS = ROOT / "cpp/fast/models/american-dividend-network-v1-attempts"
 
 
 @pytest.fixture
@@ -64,3 +65,28 @@ def test_the_record_in_git_says_that_a_gate_passed(gate, script, monkeypatch) ->
     last = [entry for entry in read_record(RECORD) if entry.get("gate") == gate][-1]
     assert last["passed"] is True
     assert set(last["checks"]) == importlib.import_module(script).CHECKS
+
+
+def test_the_models_in_git_are_those_of_the_record() -> None:
+    finished = [entry for entry in read_record(RECORD) if entry["event"] == "attempt_finished"]
+    digests = {f"attempt-{entry['attempt']:02d}": entry["model_sha256"] for entry in finished}
+    assert {folder.name for folder in MODELS.iterdir()} == set(digests)
+    for name, expected in digests.items():
+        manifest = (MODELS / name / "model/manifest.txt").read_bytes()
+        assert hashlib.sha256(manifest).hexdigest() == expected
+        lines = dict(line.split(" ", 1) for line in manifest.decode().splitlines())
+        for part, file in (("weights", "weights.bin"), ("test_vectors", "test_vectors.csv")):
+            content = (MODELS / name / "model" / file).read_bytes()
+            assert hashlib.sha256(content).hexdigest() == lines[f"{part}_sha256"]
+
+
+def test_every_attempt_used_the_dataset_and_the_settings_in_git(monkeypatch) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    train = importlib.import_module("train_american_dividend_network")
+    config = importlib.import_module("american_dividend_config").load_networks()
+    dataset = train.dataset_digest(config, ROOT / config["dataset_manifest"])
+    started = [entry for entry in read_record(RECORD) if entry["event"] == "attempt_started"]
+    assert started
+    for entry in started:
+        assert entry["dataset_sha256"] == dataset
+        assert entry["config_sha256"] == config["sha256"]

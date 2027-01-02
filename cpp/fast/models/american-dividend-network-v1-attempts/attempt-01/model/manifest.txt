@@ -1,0 +1,17 @@
+format american-dividend-network/1
+name american-dividend-network-v1 attempt 1
+dataset american-dividend-v1
+attempt 1
+selected_step 77
+source scripts/train_american_dividend_network.py
+commit 09277d1d5a265d141cba281ebe891cd79d2e4c7f
+limits configs/american_dividend_network_v1.toml f3df5c74e009598b867dd8551b98f4cb1839d34cab3eeb832f20e14c3c2cebb1
+form corrects_start_curve
+widths 32
+activation sqrt(1+x^2)
+promised 0.05 1.0 0.0027397260273972603 3.0 1.0 0.005 0.08 0.0 0.5 12.0 0.0005 0.03 0.1 3.0 0.7 1.0 0.5 2.0 1.0
+trained 0.04 1.25 0.0027397260273972603 3.5 1.2 0.0025 0.1 0.0 0.6 14.0 0.0003 0.035 0.12 0.0 0.8 0.0 0.5 2.0 1.0
+number_format float32
+weights_sha256 2ffe49878cb9d2535882f7a0ddfc833a264a7d45bf717dd1058ed61de6789fc5
+test_vectors_sha256 a38a09a169814701e32bcc9ad8bf13d746ff6c4f08928502afcb9675e943ef9a
+sha256 0cdd5a4c742a954cd9fc97f0398723111e38849e38a5ab45d83c2b2a95a9d7f3
